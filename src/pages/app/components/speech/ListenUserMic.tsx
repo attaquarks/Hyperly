@@ -10,6 +10,13 @@ type ListenUserMicProps = {
   onPartial: (text: string) => void;
   onUtterance: (text: string) => void;
   onError: (message: string) => void;
+  /** Live mic WebSocket: post-AEC frames + utterance boundary + fallback
+      switch. See useVoiceInput's VoiceInputOptions doc. */
+  micStreamEnabled?: boolean;
+  onMicFrame?: (frame: Float32Array) => void;
+  onUtteranceEnd?: () => void;
+  batchFallbackEnabled?: boolean;
+  onAecActiveChange?: (active: boolean) => void;
 };
 
 /**
@@ -30,6 +37,11 @@ export const ListenUserMic = ({
   onPartial,
   onUtterance,
   onError,
+  micStreamEnabled,
+  onMicFrame,
+  onUtteranceEnd,
+  batchFallbackEnabled,
+  onAecActiveChange,
 }: ListenUserMicProps) => {
   useVoiceInput({
     active: capturing,
@@ -41,6 +53,14 @@ export const ListenUserMic = ({
     // partials, and the whole-buffer re-uploads were the HTTP 408
     // SLOW_UPLOAD storms competing with the final that matters.
     partialsEnabled: false,
+    // LIVE MIC STREAMING (Option A): frames only reach the WebSocket while
+    // GTCRN is confirmed active; the batch queue is skipped only while the
+    // WebSocket is live, and becomes the fallback when AEC or the WS fails.
+    micStreamEnabled,
+    onMicFrame,
+    onUtteranceEnd,
+    batchFallbackEnabled,
+    onAecActiveChange,
   });
   return null;
 };

@@ -77,6 +77,34 @@ export interface VoiceInputOptions {
   onUtterance: (text: string) => void;
   /** Load failures and failed transcriptions. */
   onError?: (message: string) => void;
+  /**
+   * LIVE MICROPHONE STREAMING (feat/live-mic-websocket). When true and the
+   * GTCRN AEC is CONFIRMED ACTIVE (Option A — never raw audio), every
+   * post-AEC 16 kHz frame is handed to `onMicFrame` BEFORE the accumulating
+   * gate, so the WebSocket gets the continuous stream including silence
+   * (Deepgram needs it for endpointing). The frames are copies of the same
+   * audio the batch path consumes: vad-web's own resampler output.
+   */
+  micStreamEnabled?: boolean;
+  onMicFrame?: (frame: Float32Array) => void;
+  /**
+   * The VAD utterance boundary. Listen's streaming path uses it to flush the
+   * assembled mic utterance exactly once; the batch path ignores it.
+   */
+  onUtteranceEnd?: () => void;
+  /**
+   * Whether the batch queue still receives the utterance audio. False while
+   * the mic WebSocket is live (streaming owns transcription); flipped back
+   * to true when the AEC or the WebSocket fails, which IS the batch
+   * fallback.
+   */
+  batchFallbackEnabled?: boolean;
+  /**
+   * GTCRN availability transitions: true = confirmed active (the only state
+   * in which streaming may run), false = bypass/off/unavailable. The owner
+   * starts/suspends the mic WebSocket from this signal.
+   */
+  onAecActiveChange?: (active: boolean) => void;
 }
 
 export interface VoiceInputState {
@@ -151,6 +179,11 @@ export const useVoiceInput = ({
   partialsEnabled = true,
   onUtterance,
   onError,
+  micStreamEnabled = false,
+  onMicFrame,
+  onUtteranceEnd,
+  batchFallbackEnabled = true,
+  onAecActiveChange,
 }: VoiceInputOptions): VoiceInputState => {
   const { selectedSttProvider, allSttProviders, selectedAudioDevices } =
     useApp();
@@ -163,6 +196,26 @@ export const useVoiceInput = ({
   // need to change identity.
   const onPartialRef = useRef(onPartial);
   const partialsEnabledRef = useRef(partialsEnabled);
+  const micStreamEnabledRef = useRef(micStreamEnabled);
+  const onMicFrameRef = useRef(onMicFrame);
+  const onUtteranceEndRef = useRef(onUtteranceEnd);
+  const batchFallbackEnabledRef = useRef(batchFallbackEnabled);
+  const onAecActiveChangeRef = useRef(onAecActiveChange);
+  // GTCRN availability as last published — the mic streaming gate reads this
+  // synchronously on the audio callback, and transition notifications only
+  // fire when it CHANGES.
+  const aecActiveRef = useRef(false);
+
+  /** Publish an AEC status everywhere it matters, on change only. */
+  const publishAecStatus = (status: AecStatus | undefined): void => {
+    setAecStatus(status);
+    setAecStatusState(status);
+    const isActive = status?.state === "active";
+    if (isActive !== aecActiveRef.current) {
+      aecActiveRef.current = isActive;
+      onAecActiveChangeRef.current?.(isActive);
+    }
+  };
   const onUtteranceRef = useRef(onUtterance);
   const onErrorRef = useRef(onError);
   const providerRef = useRef(selectedSttProvider);
@@ -171,7 +224,20 @@ export const useVoiceInput = ({
   useEffect(() => {
     onPartialRef.current = onPartial;
     partialsEnabledRef.current = partialsEnabled;
-  }, [onPartial, partialsEnabled]);
+    micStreamEnabledRef.current = micStreamEnabled;
+    onMicFrameRef.current = onMicFrame;
+    onUtteranceEndRef.current = onUtteranceEnd;
+    batchFallbackEnabledRef.current = batchFallbackEnabled;
+    onAecActiveChangeRef.current = onAecActiveChange;
+  }, [
+    onPartial,
+    partialsEnabled,
+    micStreamEnabled,
+    onMicFrame,
+    onUtteranceEnd,
+    batchFallbackEnabled,
+    onAecActiveChange,
+  ]);
   useEffect(() => {
     onUtteranceRef.current = onUtterance;
   }, [onUtterance]);
@@ -381,8 +447,7 @@ export const useVoiceInput = ({
       }
       const session = createMicAec(source, readAecEnabled());
       micAecRef.current = session;
-      setAecStatus(session.status);
-      setAecStatusState(session.status);
+      publishAecStatus(session.status);
       const context = audioContextRef.current;
       if (context) {
         // Do not hold up vad-web startup while the local worker loads. activate
@@ -390,15 +455,12 @@ export const useVoiceInput = ({
         // it with the AEC route only after the worker and worklet are ready.
         void (async () => {
           await session.activate(context, getActiveAecReferenceFeed(), (nextStatus) => {
-            setAecStatus(nextStatus);
-            setAecStatusState(nextStatus);
+            publishAecStatus(nextStatus);
           });
-          setAecStatus(session.status);
-          setAecStatusState(session.status);
+          publishAecStatus(session.status);
         })().catch((error) => {
           console.warn("[aec] background activation failed; microphone startup continues:", error);
-          setAecStatus(session.status);
-          setAecStatusState(session.status);
+          publishAecStatus(session.status);
         });
       }
       const track = source.getAudioTracks()[0];
@@ -466,8 +528,7 @@ export const useVoiceInput = ({
             const session = micAecRef.current;
             if (session?.output === stream) {
               releaseMicAecSession(session);
-              setAecStatus(undefined);
-              setAecStatusState(undefined);
+              publishAecStatus(undefined);
               if (micAecRef.current === session) micAecRef.current = null;
               return;
             }
@@ -501,6 +562,15 @@ export const useVoiceInput = ({
               );
             }
 
+            // LIVE MIC STREAMING (Option A): only while GTCRN is CONFIRMED
+            // ACTIVE. The frame is the exact post-AEC 16 kHz audio the batch
+            // path uploads — a copy, never a tap that could block or delay
+            // the AEC chain. Silence flows too: Deepgram's endpointing needs
+            // the continuous stream to finalize utterances.
+            if (micStreamEnabledRef.current && aecActiveRef.current) {
+              onMicFrameRef.current?.(frame);
+            }
+
             if (!accumulatingRef.current) return;
             framesRef.current.push(frame);
 
@@ -531,12 +601,26 @@ export const useVoiceInput = ({
           },
           onSpeechEnd: (audio) => {
             accumulatingRef.current = false;
+            // The utterance boundary is ALSO the streaming assembler's flush
+            // signal (exactly-once submission), so it fires in both modes.
+            onUtteranceEndRef.current?.();
             // Phase 4 R2: the queue takes ownership of the audio here, so
             // clearing the accumulator can no longer lose the utterance. Its
             // `transcribe` is the same provider call as before; a failure now
             // means retry-then-dead-letter instead of silent loss.
             framesRef.current = [];
-            getQueue().enqueue("microphone", audio);
+            // While the mic WebSocket is live AND GTCRN is active, streaming
+            // owns transcription — the batch hop would transcribe the same
+            // audio a second time. The AEC-active term matters: between
+            // capture start and GTCRN activation no frames reach the
+            // websocket, so the batch path must keep those early utterances.
+            const streamingOwnsUtterance =
+              !batchFallbackEnabledRef.current &&
+              micStreamEnabledRef.current &&
+              aecActiveRef.current;
+            if (!streamingOwnsUtterance) {
+              getQueue().enqueue("microphone", audio);
+            }
           },
         });
       } catch (error) {
@@ -544,8 +628,7 @@ export const useVoiceInput = ({
         // a device change, and nothing here latches the mic off.
         const session = micAecRef.current;
         releaseMicAecSession(session);
-        setAecStatus(undefined);
-        setAecStatusState(undefined);
+        publishAecStatus(undefined);
         micAecRef.current = null;
         if (disposed) return;
         setLoading(false);
@@ -578,8 +661,7 @@ export const useVoiceInput = ({
       const micAec = micAecRef.current;
       micAecRef.current = null;
       releaseMicAecSession(micAec);
-      setAecStatus(undefined);
-      setAecStatusState(undefined);
+      publishAecStatus(undefined);
       // We supplied the context, so vad-web's own close — guarded by
       // `ownsAudioContext` — never runs. The pool owns the close now (Phase 4
       // R11): it closes only when the LAST holder releases, so this instance

@@ -33,6 +33,8 @@ export const SystemAudio = (props: useSystemAudioType) => {
   const {
     capturing,
     sttStreaming,
+    micProvisional,
+    micStream,
     isProcessing,
     isAIProcessing,
     lastAIResponse,
@@ -230,6 +232,11 @@ export const SystemAudio = (props: useSystemAudioType) => {
             onPartial={setUserMicPartial}
             onUtterance={submitUserUtterance}
             onError={setError}
+            micStreamEnabled={micStream.enabled}
+            onMicFrame={micStream.onMicFrame}
+            onUtteranceEnd={micStream.onUtteranceEnd}
+            batchFallbackEnabled={micStream.batchFallbackEnabled}
+            onAecActiveChange={micStream.onAecActiveChange}
           />
         </Suspense>
       </ErrorBoundary>
@@ -343,6 +350,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
             segments={transcriptSegments}
             livePartial={livePartial}
             userPartial={userMicPartial}
+            userProvisional={micProvisional}
             micWithSystem={micWithSystem}
             onToggleMic={() => setMicWithSystem(!micWithSystem)}
             collapsed={transcriptCollapsed}

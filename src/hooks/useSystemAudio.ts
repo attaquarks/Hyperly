@@ -38,6 +38,7 @@ import {
   type DedupCandidate,
 } from "@/lib/mic-echo-dedup";
 import { stripEcho } from "@/lib/echo-align";
+import { MicPcmPump, MicUtteranceAssembler } from "@/lib/mic-stream";
 import { PartialTracker } from "@/lib/partial-tracking";
 import {
   CaptureBehavior,
@@ -248,6 +249,40 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // React-state mirror so the Listen room can SHOW the streaming state —
   // the user must be able to see that the WebSocket path is live.
   const [sttStreaming, setSttStreaming] = useState<boolean>(false);
+  // LIVE MIC STREAMING (feat/live-mic-websocket): an INDEPENDENT microphone
+  // WebSocket fed with post-AEC frames (Option A — only while GTCRN is
+  // confirmed active). While it is live the batch mic hop is skipped; when
+  // GTCRN or the websocket fails, the batch path resumes. `micProvisional`
+  // is the echo-stripped interim text shown as provisional UI — never
+  // dispatched.
+  const [micStreamingActive, setMicStreamingActive] = useState(false);
+  const micStreamingActiveRef = useRef(false);
+  const [micProvisional, setMicProvisional] = useState("");
+  const micProvisionalRef = useRef("");
+  const micPumpRef = useRef<MicPcmPump | null>(null);
+  const micAssemblerRef = useRef<MicUtteranceAssembler>(
+    new MicUtteranceAssembler()
+  );
+  const micFlushTimerRef = useRef<number | null>(null);
+  const micStreamConfigRef = useRef<{
+    base_url: string;
+    api_key: string;
+    model: string;
+  } | null>(null);
+  // Fresh handle for the registered-once streaming flush path.
+  const submitUtteranceRef = useRef<
+    ((text: string) => Promise<void>) | null
+  >(null);
+  // Quiet window after the last WS final before the utterance is flushed even
+  // without a vad utterance-end (covers a late/duplicated boundary).
+  const MIC_FINAL_QUIET_MS = 600;
+  // STALE-EVENT GUARD: a mic event already sitting in the Tauri queue when a
+  // session tears down must not update the NEXT session (stop → start
+  // mid-flight). Teardown stamps a short ignore window; the mic handlers
+  // check it alongside the active flag.
+  const micIgnoreEventsUntilRef = useRef(0);
+  const micStreamEventAllowed = (): boolean =>
+    micStreamingActiveRef.current && Date.now() >= micIgnoreEventsUntilRef.current;
   const stopRequestedRef = useRef<boolean>(false);
   // Guards the async spawn against a concurrent start.
   const startingRef = useRef<boolean>(false);
@@ -331,12 +366,33 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       return false;
     }
   });
+  // Mirror so registered-once callbacks read the current toggle.
+  const micWithSystemRef = useRef<boolean>(micWithSystem);
+  useEffect(() => {
+    micWithSystemRef.current = micWithSystem;
+  }, [micWithSystem]);
   const setMicWithSystem = useCallback((next: boolean) => {
     setMicWithSystemState(next);
+    micWithSystemRef.current = next;
     try {
       safeLocalStorage.setItem(MIC_WITH_SYSTEM_KEY, String(next));
     } catch {
       // A storage failure only costs the persisted preference.
+    }
+    // Live mic streaming follows the toggle: turning the mic on mid-capture
+    // opens the mic channel; turning it off closes it and returns the mic to
+    // the batch path.
+    if (next) {
+      if (
+        engineActiveRef.current &&
+        micStreamConfigRef.current &&
+        !micStreamingActiveRef.current
+      ) {
+        void startMicStream(micStreamConfigRef.current);
+      }
+    } else if (micStreamingActiveRef.current) {
+      flushMicUtterance(true);
+      teardownMicStream();
     }
   }, []);
 
@@ -646,6 +702,150 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         isPartial: false,
       },
     ]);
+  };
+
+  // ---- Live microphone streaming helpers -----------------------------------
+  //
+  // The mic WebSocket is an independent channel: its own session, its own
+  // events ("channel": "microphone"), its own lifecycle. Audio reaches it
+  // ONLY through vad-web's post-AEC frames (Option A); the pipeline below is
+  // display/assembly only and never touches the AEC chain.
+
+  const clearMicFlushTimer = (): void => {
+    if (micFlushTimerRef.current !== null) {
+      window.clearTimeout(micFlushTimerRef.current);
+      micFlushTimerRef.current = null;
+    }
+  };
+
+  /**
+   * Echo-strip + display for one mic transcript segment. Returns the KEPT
+   * text ("" when the whole segment was echo). Shared by the batch utterance
+   * path and the WS final assembler — one echo-protection implementation,
+   * never a second pipeline.
+   */
+  const ingestMicTranscript = (transcript: string): string => {
+    const nowSeconds = elapsedSeconds();
+    const systemCandidates: DedupCandidate[] = [
+      ...systemHistoryRef.current,
+      ...(livePartialRef.current.trim()
+        ? [{ atSeconds: nowSeconds, text: livePartialRef.current.trim() }]
+        : []),
+    ];
+    const strip = stripEcho(
+      transcript,
+      systemCandidates.map((candidate) => candidate.text)
+    );
+    if (strip.fullyEchoed) {
+      const echo = findMicEcho(transcript, systemCandidates, nowSeconds);
+      if (echo && echo.atSeconds === nowSeconds) {
+        micConfirmedRef.current = { atSeconds: echo.atSeconds, text: transcript };
+      }
+      return "";
+    }
+    const kept = strip.keptText.trim();
+    if (kept) pushUserSegment(kept);
+    return kept;
+  };
+
+  /**
+   * Flush the assembled mic utterance EXACTLY ONCE. `holdForRound` is the
+   * Stop case: the words ride the round composite (System + User blocks in
+   * one trip) instead of opening a new one.
+   */
+  const flushMicUtterance = (holdForRound: boolean): void => {
+    clearMicFlushTimer();
+    const text = micAssemblerRef.current.take();
+    setMicProvisional("");
+    micProvisionalRef.current = "";
+    if (!text) return;
+    if (holdForRound) {
+      const kept = ingestMicTranscript(text);
+      if (!kept) return;
+      pendingUserRef.current = pendingUserRef.current
+        ? `${pendingUserRef.current} ${kept}`
+        : kept;
+      return;
+    }
+    // Normal utterance end: the existing pipeline (strip, dedup, plan,
+    // dispatch) owns everything after this.
+    void submitUtteranceRef.current?.(text);
+  };
+
+  const scheduleMicFlush = (): void => {
+    clearMicFlushTimer();
+    micFlushTimerRef.current = window.setTimeout(() => {
+      micFlushTimerRef.current = null;
+      flushMicUtterance(false);
+    }, MIC_FINAL_QUIET_MS);
+  };
+
+  /** Provisional UI text: the CURRENT segment only, echo-stripped. */
+  const handleMicInterim = (text: string): void => {
+    const systemTexts = [
+      ...systemHistoryRef.current.map((candidate) => candidate.text),
+      ...(livePartialRef.current.trim() ? [livePartialRef.current.trim()] : []),
+    ];
+    const strip = stripEcho(text, systemTexts);
+    const next = strip.fullyEchoed ? "" : strip.keptText.trim();
+    if (next !== micProvisionalRef.current) {
+      micProvisionalRef.current = next;
+      setMicProvisional(next);
+    }
+  };
+
+  /** Option A teardown: stop feeding AND close the mic channel. The batch
+   * path resumes (batchFallbackEnabled flips with micStreamingActive). */
+  const teardownMicStream = (): void => {
+    clearMicFlushTimer();
+    micAssemblerRef.current.clear();
+    setMicProvisional("");
+    micProvisionalRef.current = "";
+    micPumpRef.current?.close();
+    micPumpRef.current = null;
+    micStreamingActiveRef.current = false;
+    micIgnoreEventsUntilRef.current = Date.now() + 500;
+    setMicStreamingActive(false);
+    void invoke("configure_stt_streaming", {
+      config: null,
+      channel: "microphone",
+    }).catch(() => {});
+  };
+
+  const startMicStream = async (config: {
+    base_url: string;
+    api_key: string;
+    model: string;
+  }): Promise<void> => {
+    micStreamConfigRef.current = config;
+    try {
+      await invoke("configure_stt_streaming", {
+        config: {
+          base_url: config.base_url,
+          api_key: config.api_key,
+          model: config.model,
+        },
+        channel: "microphone",
+      });
+      micPumpRef.current = new MicPcmPump((audioB64) =>
+        invoke("feed_stt_streaming_audio", {
+          channel: "microphone",
+          audioB64,
+        })
+      );
+      micStreamingActiveRef.current = true;
+      setMicStreamingActive(true);
+      console.info(
+        "[listen] mic streaming STT active (post-AEC frames, Option A)"
+      );
+    } catch (error) {
+      console.warn(
+        "[listen] mic streaming unavailable; batch fallback stays:",
+        error
+      );
+      micStreamingActiveRef.current = false;
+      setMicStreamingActive(false);
+    }
   };
 
   // ---- Phase 4 R2: durable speech blocks (the room's side) ------------------
@@ -1096,9 +1296,26 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         // through applyTranscription — with NO audio upload or fetchSTT.
         const statusUnlisten = await listen<{
           active: boolean;
+          channel?: string;
           reason?: string;
         }>("stt-stream-status", (event) => {
           if (disposed) return;
+          const channel = event.payload.channel ?? "system";
+          if (channel === "microphone") {
+            // The mic channel has its own lifecycle: losing it must resume
+            // the batch mic path and must NEVER touch the system stream.
+            if (!event.payload.active && micStreamingActiveRef.current) {
+              console.warn(
+                "Mic STT stream ended; batch fallback:",
+                event.payload.reason
+              );
+              micPumpRef.current?.close();
+              micPumpRef.current = null;
+              micStreamingActiveRef.current = false;
+              setMicStreamingActive(false);
+            }
+            return;
+          }
           const wasActive = streamingActiveRef.current;
           streamingActiveRef.current = event.payload.active;
           setSttStreaming(event.payload.active);
@@ -1114,10 +1331,20 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         }
         unlistens.push(statusUnlisten);
 
-        const streamPartialUnlisten = await listen<{ text: string }>(
-          "stt-stream-partial",
-          (event) => {
-            if (disposed || !streamingActiveRef.current) return;
+        const streamPartialUnlisten = await listen<{
+          text: string;
+          channel?: string;
+        }>("stt-stream-partial", (event) => {
+            if (disposed) return;
+            // MIC INTERIMS: provisional UI ONLY — echo-stripped for display,
+            // never accumulated into the utterance, never dispatched.
+            if ((event.payload.channel ?? "system") === "microphone") {
+              if (!micStreamEventAllowed()) return;
+              const interim = event.payload.text.trim();
+              if (interim) handleMicInterim(interim);
+              return;
+            }
+            if (!streamingActiveRef.current) return;
             const text = event.payload.text.trim();
             if (!text) return;
             // STREAMING PARTIALS ARE CUMULATIVE: Deepgram's interim carries
@@ -1140,10 +1367,26 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         }
         unlistens.push(streamPartialUnlisten);
 
-        const streamFinalUnlisten = await listen<{ text: string }>(
-          "stt-stream-final",
-          (event) => {
-            if (disposed || !streamingActiveRef.current) return;
+        const streamFinalUnlisten = await listen<{
+          text: string;
+          channel?: string;
+        }>("stt-stream-final", (event) => {
+            if (disposed) return;
+            // MIC FINALS: one Deepgram utterance may produce several
+            // cumulative segments — they assemble here and flush EXACTLY
+            // ONCE (vad utterance end, or the quiet window below). The
+            // flushed text goes through the normal mic pipeline unchanged.
+            if ((event.payload.channel ?? "system") === "microphone") {
+              if (!micStreamEventAllowed()) return;
+              const finalText = event.payload.text.trim();
+              if (!finalText) return;
+              micAssemblerRef.current.addFinal(finalText);
+              setMicProvisional("");
+              micProvisionalRef.current = "";
+              scheduleMicFlush();
+              return;
+            }
+            if (!streamingActiveRef.current) return;
             const text = event.payload.text.trim();
             if (!text) return;
             // The provider's own final: persist + plan + send with NO queue,
@@ -1567,6 +1810,13 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // `stopCapture`, which belongs to Auto's Stop button.
   const stopAndSend = useCallback(
     async (text: string, source: TranscriptSource) => {
+      // LIVE MIC: any assembled-but-unflushed words ride this round. The
+      // hold keeps them in the User block of the composite below instead of
+      // opening a second trip. The mic channel then closes with the capture.
+      if (micStreamingActiveRef.current) {
+        flushMicUtterance(true);
+        teardownMicStream();
+      }
       // Round model: the triggering utterance folds into ITS channel's
       // accumulator, and ONE trip carries both blocks — `System: <room>` and
       // `User: <user>` — however long the pause between them was. A block is
@@ -1686,51 +1936,14 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       const transcript = text.trim();
       if (!transcript) return;
 
-      // D1 Gap 3 (dedup half): the mic frequently re-captures room audio
-      // through the speakers when echo suppression is imperfect. If this
-      // utterance is a near-duplicate of recent room text, it is
-      // bleed-through, not the user — suppress it BEFORE it reaches the
-      // transcript or the AI. The candidate set includes the room's LIVE
-      // partial: the mic path is fast, and its copy of the room's words
-      // often lands BEFORE the room's own final does — that ordering was
-      // exactly the "user label shows the same transcription, but faster
-      // than the system label" report (and its flip side, "sometimes it
-      // vanished on stop", was this dedup winning the race).
-      const systemCandidates = livePartialRef.current.trim()
-        ? [
-            ...systemHistoryRef.current,
-            {
-              atSeconds: elapsedSeconds(),
-              text: livePartialRef.current.trim(),
-            },
-          ]
-        : systemHistoryRef.current;
-      const nowSeconds = elapsedSeconds();
-      // SUB-SEGMENT ECHO CANCELLATION (user spec, 2026-11-18): the mic always
-      // hears some room audio, so its transcript is stripped against the
-      // room's words — finals AND the live partial — BEFORE anything is
-      // displayed. Matching spans are dropped; only genuinely novel words
-      // survive. If nothing novel survives, the user did not speak this
-      // turn and the whole transcript is dropped. This is why the User
-      // transcript appears with a delay: it shows only after the strip.
-      const systemTexts = systemCandidates.map((c) => c.text);
-      const strip = stripEcho(transcript, systemTexts);
-      if (strip.fullyEchoed) {
-        // Whole utterance echoed. If the match was the room's LIVE partial,
-        // the room's final has NOT been dispatched yet — record the
-        // confirmation so that final goes to the model as "User: ..." (the
-        // close mic is the stronger evidence of whose words these are).
-        const echo = findMicEcho(transcript, systemCandidates, nowSeconds);
-        if (echo && echo.atSeconds === nowSeconds) {
-          micConfirmedRef.current = { atSeconds: echo.atSeconds, text: transcript };
-        }
-        return;
-      }
-      // Original casing and punctuation preserved (see echo-align.ts).
-      const kept = strip.keptText;
-      if (!kept.trim()) return;
-
-      pushUserSegment(kept);
+      // SUB-SEGMENT ECHO CANCELLATION (user spec): the mic always hears some
+      // room audio, so its transcript is stripped against the room's words —
+      // finals AND the live partial — BEFORE anything is displayed. The
+      // shared `ingestMicTranscript` is the ONE implementation (the WS final
+      // path uses it too), preserving casing and recording the mic-confirm
+      // retag when the match was the room's live partial.
+      const kept = ingestMicTranscript(transcript);
+      if (!kept) return;
 
       // D1 Gap 2: the microphone path. Passing `source: "microphone"` is
       // what keeps "Auto · On questions" from answering the user's own
@@ -1779,6 +1992,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       useSystemPrompt,
     ]
   );
+
+  // Registered-once listeners read the live handles through refs.
+  useEffect(() => {
+    submitUtteranceRef.current = submitUserUtterance;
+  }, [submitUserUtterance]);
 
   const startCapture = useCallback(async () => {
     try {
@@ -1917,12 +2135,23 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
               api_key: streamSessionConfig.api_key,
               model: streamSessionConfig.model,
             },
+            channel: "system",
           });
         } catch (streamError) {
           console.warn("Streaming STT unavailable, using batch mode:", streamError);
         }
       } else {
-        void invoke("configure_stt_streaming", { config: null }).catch(() => {});
+        void invoke("configure_stt_streaming", {
+          config: null,
+          channel: "system",
+        }).catch(() => {});
+      }
+      // LIVE MIC CHANNEL: an independent session on the same provider. It
+      // opens here; feeding is gated on GTCRN being confirmed active inside
+      // useVoiceInput (Option A), so no audio can reach it before then.
+      micStreamConfigRef.current = streamSessionConfig ?? null;
+      if (streamSessionConfig && micWithSystemRef.current) {
+        await startMicStream(streamSessionConfig);
       }
       // The engine may emit events from this point on; the listeners gate on
       // the engine lifetime, not on the React state that flips a render later.
@@ -1946,6 +2175,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // controller whose signal never reached the request, so Stop was a no-op
       // for anything already in flight (R6).
       getAiTurns().cancel();
+      // Full teardown: no dispatch happens after a cancel, so the live mic
+      // channel closes and its unflushed assembly is discarded.
+      if (micStreamingActiveRef.current) {
+        teardownMicStream();
+      }
 
       // Stop the audio capture
       await stopReferenceTap();
@@ -2022,6 +2256,13 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     livePartialRef.current = "";
     stopRequestedRef.current = true;
     stopFlushSeenRef.current = false;
+
+    // LIVE MIC: flush assembled words into the round composite (held, not
+    // dispatched) and close the mic channel with the capture.
+    if (micStreamingActiveRef.current) {
+      flushMicUtterance(true);
+      teardownMicStream();
+    }
 
     await stopReferenceTap();
     try {
@@ -2313,6 +2554,40 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   return {
     capturing,
     sttStreaming,
+    // Live mic streaming: the Listen room wires this into ListenUserMic
+    // (frame feed + utterance boundary + batch-fallback switch) and renders
+    // the stripped provisional text.
+    micProvisional,
+    micStream: {
+      enabled: micStreamingActive,
+      onMicFrame: (frame: Float32Array) => {
+        micPumpRef.current?.push(frame);
+      },
+      onUtteranceEnd: () => {
+        flushMicUtterance(false);
+      },
+      batchFallbackEnabled: !micStreamingActive,
+      onAecActiveChange: (active: boolean) => {
+        if (active) {
+          // GTCRN confirmed healthy again (e.g. the next mic session) —
+          // resume streaming if the mic is on and a provider supports it.
+          if (
+            micWithSystemRef.current &&
+            micStreamConfigRef.current &&
+            !micStreamingActiveRef.current
+          ) {
+            void startMicStream(micStreamConfigRef.current);
+          }
+        } else if (micStreamingActiveRef.current) {
+          // OPTION A: GTCRN is gone. Stop feeding the websocket and let the
+          // existing batch path (post-fallback audio + echo strip) take over.
+          console.warn(
+            "[listen] GTCRN inactive; suspending mic streaming (batch fallback)"
+          );
+          teardownMicStream();
+        }
+      },
+    },
     isProcessing,
     isAIProcessing,
     lastTranscription,

@@ -200,7 +200,11 @@ assert.match(
   /unlistens\.forEach\(\(unlisten\) => unlisten\(\)\);\s*\n\s*\};\s*\n\s*\}, \[\]\);/,
   "the speech listener effect must register once per mount (empty deps)"
 );
-assert.match(hook, /setAecStatus\(session\.status\)/);
+// The status publish moved behind publishAecStatus (it also drives the live
+// mic-streaming gate and the transition callback); the invariant is unchanged:
+// the AEC session's status reaches the shared store.
+assert.match(hook, /const publishAecStatus = \(status: AecStatus \| undefined\): void => \{\s*\n\s*setAecStatus\(status\);/);
+assert.match(hook, /publishAecStatus\(session\.status\)/);
 assert.match(hook, /releaseMicAecSession\(session\)/);
 assert.match(toggle, /does not guarantee echo removal/);
 console.log("  ok    enabled mic path consumes the shared reference, resamples to 16 kHz, and sends hops to the worker");

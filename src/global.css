@@ -1613,3 +1613,13 @@ html:not(.dark) .hyperly-aurora::before {
 .hyperly-transcript-block-user .hyperly-transcript-speaker {
   color: var(--hyperly-live);
 }
+
+/* Provisional live mic text: echo-stripped interims from the microphone
+   WebSocket. Distinctly provisional — italic with a soft emerald tint — and
+   replaced by the confirmed segment when the utterance finalizes. */
+.hyperly-transcript-provisional {
+  margin: 0;
+  color: var(--hyperly-live);
+  font-style: italic;
+  opacity: 0.85;
+}

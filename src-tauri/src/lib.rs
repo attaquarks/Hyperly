@@ -35,10 +35,13 @@ pub struct AudioState {
     /// which is what truncated the transcript the LLM received. Aborting
     /// remains the backstop for a stalled stream.
     stop_requested: Arc<std::sync::atomic::AtomicBool>,
-    /// The live streaming-STT session (Tier 2): when Some, the capture loop
-    /// feeds hops into it and transcripts arrive as `stt-stream-*` text
-    /// events instead of the batch audio round trip.
-    stt_streaming: Arc<Mutex<Option<SttStreamingSession>>>,
+    /// The live streaming-STT sessions (Tier 2), keyed by CHANNEL
+    /// ("system" | "microphone"). Each channel owns an independent
+    /// WebSocket/task/forwarder: starting, stopping or failing one must never
+    /// touch the other. The system channel is fed inside the Rust capture
+    /// loop; the microphone channel is fed by the frontend feeder with
+    /// post-AEC 16 kHz PCM.
+    stt_streaming: Arc<Mutex<std::collections::HashMap<String, SttStreamingSession>>>,
 }
 
 /// The app-side handle for one streaming-STT session: the Tauri-free engine
@@ -54,29 +57,37 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Turn the streaming-STT session on/off for the next capture. The frontend
-/// calls this at session start with the selected provider's BYOK config when
-/// streaming was detected for it, and with `None` at stop.
+/// Turn ONE channel's streaming-STT session on/off. The frontend calls this
+/// per channel at session start with the selected provider's config when
+/// streaming was detected for it, and with `None` at stop. Channels are
+/// INDEPENDENT: tearing down "system" never touches "microphone".
 #[tauri::command]
 async fn configure_stt_streaming(
     app: tauri::AppHandle,
     config: Option<stt_stream::SttStreamConfig>,
+    channel: String,
 ) -> Result<(), String> {
     let state = app.state::<AudioState>();
-    let mut session = state.stt_streaming.lock().map_err(|e| e.to_string())?;
-    // Tear down any previous session first.
-    if let Some(old) = session.take() {
+    let mut sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
+    // Tear down THIS channel's previous session only.
+    if let Some(old) = sessions.remove(&channel) {
         old.engine.task.abort();
         old.forwarder.abort();
-        let _ = app.emit("stt-stream-status", serde_json::json!({ "active": false }));
+        let _ = app.emit(
+            "stt-stream-status",
+            serde_json::json!({ "active": false, "channel": channel }),
+        );
     }
-    *session = match config {
+    match config {
         Some(config) => {
             let (engine_session, mut event_rx) =
                 stt_stream::spawn_session(config)
                     .map_err(|e| format!("Streaming session failed to start: {}", e))?;
-            // Forward the engine's transcript events onto the window events.
+            // Forward the engine's transcript events onto the window events,
+            // tagged with the channel so the two sessions can never be
+            // mistaken for each other.
             let app_for_events = app.clone();
+            let channel_for_events = channel.clone();
             let forwarder = tauri::async_runtime::spawn(async move {
                 while let Some(event) = event_rx.recv().await {
                     // The engine reports lifecycle failures as __status__ text.
@@ -85,6 +96,7 @@ async fn configure_stt_streaming(
                             "stt-stream-status",
                             serde_json::json!({
                                 "active": false,
+                                "channel": channel_for_events,
                                 "reason": event
                                     .text
                                     .trim_start_matches("__status__:")
@@ -97,22 +109,68 @@ async fn configure_stt_streaming(
                             } else {
                                 "stt-stream-partial"
                             },
-                            serde_json::json!({ "text": event.text, "is_final": event.is_final }),
+                            serde_json::json!({
+                                "text": event.text,
+                                "is_final": event.is_final,
+                                "channel": channel_for_events
+                            }),
                         );
                     }
                 }
             });
-            let _ = app.emit("stt-stream-status", serde_json::json!({ "active": true }));
-            Some(SttStreamingSession {
-                engine: engine_session,
-                forwarder,
-            })
+            let _ = app.emit(
+                "stt-stream-status",
+                serde_json::json!({ "active": true, "channel": channel }),
+            );
+            sessions.insert(
+                channel,
+                SttStreamingSession {
+                    engine: engine_session,
+                    forwarder,
+                },
+            );
         }
         None => {
-            let _ = app.emit("stt-stream-status", serde_json::json!({ "active": false }));
-            None
+            let _ = app.emit(
+                "stt-stream-status",
+                serde_json::json!({ "active": false, "channel": channel }),
+            );
         }
+    }
+    Ok(())
+}
+
+/// Push one PCM chunk into a channel's streaming session. The frontend
+/// microphone feeder sends post-AEC 16 kHz mono samples as base64 of
+/// little-endian i16 bytes (~100 ms per chunk). The system channel is fed
+/// inside the Rust capture loop and never comes through here.
+#[tauri::command]
+fn feed_stt_streaming_audio(
+    app: tauri::AppHandle,
+    channel: String,
+    audio_b64: String,
+) -> Result<(), String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio_b64.as_bytes())
+        .map_err(|e| format!("Bad PCM chunk: {}", e))?;
+    if bytes.len() % 2 != 0 {
+        return Err("PCM chunk has an odd byte length".to_string());
+    }
+    let samples: Vec<f32> = bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
+        .collect();
+    let state = app.state::<AudioState>();
+    let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
+    let Some(session) = sessions.get(&channel) else {
+        return Err(format!("No streaming session on channel {}", channel));
     };
+    session
+        .engine
+        .audio_tx
+        .send(samples)
+        .map_err(|_| "Streaming session closed".to_string())?;
     Ok(())
 }
 
@@ -224,6 +282,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             configure_stt_streaming,
+            feed_stt_streaming_audio,
             byok_test_streaming,
             window::set_window_size,
             window::open_dashboard,

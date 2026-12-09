@@ -534,7 +534,7 @@ async fn run_vad_capture(
             // transcripts arrive as `stt-stream-*` TEXT events, so the
             // frontend skips the batch STT round trip entirely.
             if let Ok(streaming_guard) = app.state::<crate::AudioState>().stt_streaming.try_lock() {
-                if let Some(session) = streaming_guard.as_ref() {
+                if let Some(session) = streaming_guard.get("system") {
                     let down = resample_to_stt_rate(&mono, sr);
                     let _ = session.engine.audio_tx.send(down);
                 }
@@ -1013,11 +1013,16 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     // Tear down the streaming-STT session: dropping the audio sender closes
     // the WebSocket politely from the task side, and the status event tells
     // the frontend to fall back to batch mode.
-    if let Ok(mut session) = state.stt_streaming.lock() {
-        if let Some(session) = session.take() {
+    if let Ok(mut sessions) = state.stt_streaming.lock() {
+        // The system capture owns the "system" channel; the microphone
+        // channel is torn down by the frontend session lifecycle.
+        if let Some(session) = sessions.remove("system") {
             session.engine.task.abort();
             session.forwarder.abort();
-            let _ = app.emit("stt-stream-status", serde_json::json!({ "active": false }));
+            let _ = app.emit(
+                "stt-stream-status",
+                serde_json::json!({ "active": false, "channel": "system" }),
+            );
         }
     }
 

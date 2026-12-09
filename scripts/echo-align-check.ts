@@ -142,7 +142,7 @@ expect(
   "the hook must import the sub-segment echo strip"
 );
 expect(
-  /const strip = stripEcho\(transcript, systemTexts\)/.test(hook) &&
+  /const strip = stripEcho\(\s*transcript,/.test(hook) &&
     /if \(strip\.fullyEchoed\)/.test(hook) &&
     /const kept = strip\.keptText/.test(hook),
   "useSystemAudio submitUserUtterance",

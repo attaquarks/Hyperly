@@ -16,6 +16,10 @@ type Props = {
       which is mostly room audio — can never flash under the User label. The
       prop stays wired for the auto-scroll effect only. */
   userPartial?: string;
+  /** ECHO-STRIPPED provisional mic text (live WebSocket interims). Rendered
+      as provisional UI only — muted/italic, visually distinct from confirmed
+      segments, never dispatched. */
+  userProvisional?: string;
   /** Whether the browser mic is captured alongside system audio. */
   micWithSystem?: boolean;
   onToggleMic?: () => void;
@@ -39,6 +43,7 @@ export const TranscriptThread = ({
   segments,
   livePartial,
   userPartial,
+  userProvisional,
   micWithSystem = false,
   onToggleMic,
   collapsed,
@@ -58,7 +63,13 @@ export const TranscriptThread = ({
     if (el && pinnedRef.current && !collapsed) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [visibleSegments.length, livePartial, userPartial, collapsed]);
+  }, [
+    visibleSegments.length,
+    livePartial,
+    userPartial,
+    userProvisional,
+    collapsed,
+  ]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -202,23 +213,35 @@ export const TranscriptThread = ({
                           </div>
                         </div>
                       ) : null}
-                      {userSegments.length > 0 ? (
+                      {userSegments.length > 0 ||
+                      (userProvisional?.trim() && isCurrentRound) ? (
                         <div className="hyperly-transcript-block hyperly-transcript-block-user">
                           <div className="hyperly-transcript-block-head">
                             <span className="hyperly-transcript-speaker">
-                              {transcriptLabel(userSegments[0])}
+                              {userSegments[0]
+                                ? transcriptLabel(userSegments[0])
+                                : transcriptSourceLabel("microphone")}
                             </span>
                             <time className="hyperly-transcript-time">
                               {formatTimestamp(userSegments[0]?.timestamp ?? 0)}
-                              {userSegments.length > 1
-                                ? ` · ${userSegments.length} lines`
-                                : ""}
+                              {userProvisional?.trim() && isCurrentRound
+                                ? " · provisional"
+                                : userSegments.length > 1
+                                  ? ` · ${userSegments.length} lines`
+                                  : ""}
                             </time>
                           </div>
                           <div className="hyperly-transcript-block-body">
                             {userSegments.map((segment) => (
                               <p key={segment.id}>{segment.text}</p>
                             ))}
+                            {/* Provisional live text: echo-stripped interims.
+                                Visually distinct; never dispatched. */}
+                            {userProvisional?.trim() && isCurrentRound ? (
+                              <p className="hyperly-transcript-provisional">
+                                {userProvisional}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
                       ) : null}
