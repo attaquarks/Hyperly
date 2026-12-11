@@ -8,49 +8,11 @@ import {
 import type { Message, TYPE_PROVIDER } from "@/types";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import curl2Json from "@bany/curl-to-json";
-// Imported from the modules that define them rather than the `@/lib` barrel:
-// this is a low-level request module, and the barrel drags the whole app
-// (database, analytics, contexts) into its graph for four small helpers.
-import { getResponseSettings } from "../storage/response-settings.storage.ts";
-import { composeSystemPromptWithContext } from "../storage/personal-context.storage.ts";
-import { RESPONSE_LENGTHS, LANGUAGES } from "../response-settings.constants.ts";
-import { MARKDOWN_FORMATTING_INSTRUCTIONS } from "../../config/constants.ts";
-
-function buildEnhancedSystemPrompt(baseSystemPrompt?: string): string {
-  const responseSettings = getResponseSettings();
-  const sections: string[] = [];
-
-  // Personal / interview context is prepended first so the AI treats it
-  // as the highest-priority system instruction.
-  const contextPrompt = composeSystemPromptWithContext(baseSystemPrompt);
-  if (contextPrompt && contextPrompt.trim()) {
-    sections.push(contextPrompt);
-  } else if (baseSystemPrompt) {
-    sections.push(baseSystemPrompt);
-  }
-
-  const lengthOption = RESPONSE_LENGTHS.find(
-    (l) => l.id === responseSettings.responseLength
-  );
-  if (lengthOption?.prompt?.trim()) {
-    sections.push(lengthOption.prompt);
-  }
-
-  const languageOption = LANGUAGES.find(
-    (l) => l.id === responseSettings.language
-  );
-  if (languageOption?.prompt?.trim()) {
-    sections.push(languageOption.prompt);
-  }
-
-  // Add markdown formatting instructions
-  sections.push(MARKDOWN_FORMATTING_INSTRUCTIONS);
-
-  // Join with double newline so each section is clearly delimited.
-  // A single space made the personal context, base prompt, and formatting
-  // rules run together into one run-on line that models struggle to parse.
-  return sections.join("\n\n");
-}
+// The composition lives in its own module (pure composer + storage-reading
+// wrapper) so the context-freshness guard drives the REAL function: personal
+// context first, then the base prompt, then the response style (length +
+// language), then markdown rules — all values read at REQUEST time.
+import { buildEnhancedSystemPrompt } from "../system-prompt-builder.ts";
 
 export async function* fetchAIResponse(params: {
   provider: TYPE_PROVIDER | undefined;

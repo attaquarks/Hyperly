@@ -988,9 +988,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         return;
       }
 
-      const baseSystemPrompt = useSystemPrompt
-        ? systemPrompt || DEFAULT_SYSTEM_PROMPT
-        : contextContent || DEFAULT_SYSTEM_PROMPT;
+      // System prompt is the SINGLE context source the dashboard controls.
+      // The legacy SYSTEM_AUDIO_CONTEXT override is retired: its UI no longer
+      // exists, so a stale stored value could silently replace every prompt
+      // edit with old, invisible text.
+      const baseSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
       const effectiveSystemPrompt = composeListenPrompt(
         baseSystemPrompt,
         listenModeRef.current
@@ -1537,9 +1539,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     // Typed input joins the transcript labeled "User".
     pushUserSegment(action);
 
-    const baseSystemPrompt = useSystemPrompt
-      ? systemPrompt || DEFAULT_SYSTEM_PROMPT
-      : contextContent || DEFAULT_SYSTEM_PROMPT;
+    // System prompt is the SINGLE context source the dashboard controls
+    // (the legacy SYSTEM_AUDIO_CONTEXT override is retired — see the other
+    // Listen prompt sites).
+    const baseSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
     const effectiveSystemPrompt = composeListenPrompt(baseSystemPrompt, listenMode);
 
     // Include the most recent transcription in conversation history if it exists
@@ -1894,9 +1897,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         .filter(Boolean)
         .join("\n");
 
-      const baseSystemPrompt = useSystemPrompt
-        ? systemPrompt || DEFAULT_SYSTEM_PROMPT
-        : contextContent || DEFAULT_SYSTEM_PROMPT;
+      // System prompt is the SINGLE context source the dashboard controls.
+      // The legacy SYSTEM_AUDIO_CONTEXT override is retired: its UI no longer
+      // exists, so a stale stored value could silently replace every prompt
+      // edit with old, invisible text.
+      const baseSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
       const effectiveSystemPrompt = composeListenPrompt(
         baseSystemPrompt,
         listenModeRef.current
@@ -1967,9 +1972,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
       // The model's source tag is applied at the processWithAI call below;
       // the stored record carries the same label (see processWithAI).
-      const baseSystemPrompt = useSystemPrompt
-        ? systemPrompt || DEFAULT_SYSTEM_PROMPT
-        : contextContent || DEFAULT_SYSTEM_PROMPT;
+      // System prompt is the SINGLE context source the dashboard controls.
+      // The legacy SYSTEM_AUDIO_CONTEXT override is retired: its UI no longer
+      // exists, so a stale stored value could silently replace every prompt
+      // edit with old, invisible text.
+      const baseSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
       const effectiveSystemPrompt = composeListenPrompt(
         baseSystemPrompt,
         listenModeRef.current

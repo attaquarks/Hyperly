@@ -132,30 +132,66 @@ export const useSystemPrompts = () => {
   }, [fetchPrompts]);
 
   /**
-   * Load selected prompt on mount and when prompts change
+   * Make a prompt the EFFECTIVE one everywhere: dashboard state, the stored
+   * copy the overlay reads, and the selection marker.
+   *
+   * THE STALENESS BUG THIS FIXES: this used to only call the React setter.
+   * The overlay window reads localStorage[SYSTEM_PROMPT] (and a restart
+   * reloads exactly that), so an EDIT to the selected prompt — which updates
+   * the database row and this list, not the stored copy — never reached the
+   * model: the overlay kept the previous interview details even across a full
+   * restart. Persisting here makes the dashboard edit live (the overlay's
+   * storage listener reloads) and durable (restart reads the new text).
+   */
+  const applyEffectivePrompt = useCallback(
+    (prompt: SystemPrompt) => {
+      setSystemPrompt(prompt.prompt);
+      setSelectedPromptId(prompt.id);
+      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, prompt.prompt);
+      safeLocalStorage.setItem(
+        STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID,
+        String(prompt.id)
+      );
+      // Clear any selected Hyperly preset when an explicit prompt wins.
+      safeLocalStorage.removeItem("selected_hyperly_prompt");
+    },
+    [setSystemPrompt]
+  );
+
+  /**
+   * Keep the effective prompt in sync with the database on load and after
+   * every edit (fetchPrompts changes the list identity).
+   *
+   * With exactly ONE prompt and no stored selection, that prompt is the only
+   * candidate the user can edit — treating it as effective makes the edit
+   * actually apply instead of silently changing a row nothing reads.
    */
   useEffect(() => {
-    if (selectedPromptId && prompts.length > 0) {
-      const selectedPrompt = prompts.find((p) => p.id === selectedPromptId);
-      if (selectedPrompt) {
-        setSystemPrompt(selectedPrompt.prompt);
-      } else {
-        // Selected prompt was deleted, reset to default
-        setSelectedPromptId(null);
-        safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
-        const currentPrompt = safeLocalStorage.getItem(
-          STORAGE_KEYS.SYSTEM_PROMPT
-        );
-        if (!currentPrompt) {
-          setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
-          safeLocalStorage.setItem(
-            STORAGE_KEYS.SYSTEM_PROMPT,
-            DEFAULT_SYSTEM_PROMPT
-          );
-        }
+    if (prompts.length === 0) return;
+
+    if (!selectedPromptId) {
+      if (prompts.length === 1) {
+        applyEffectivePrompt(prompts[0]);
       }
+      return;
     }
-  }, [prompts, selectedPromptId, setSystemPrompt]);
+
+    const selectedPrompt = prompts.find((p) => p.id === selectedPromptId);
+    if (selectedPrompt) {
+      applyEffectivePrompt(selectedPrompt);
+      return;
+    }
+
+    // Selected prompt was deleted: drop the marker; keep whatever stored copy
+    // exists (or fall back to the default).
+    setSelectedPromptId(null);
+    safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
+    const currentPrompt = safeLocalStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT);
+    if (!currentPrompt) {
+      setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
+      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT);
+    }
+  }, [prompts, selectedPromptId, setSystemPrompt, applyEffectivePrompt]);
 
   /**
    * Handle selecting a prompt
@@ -164,21 +200,10 @@ export const useSystemPrompts = () => {
     (promptId: number) => {
       const selectedPrompt = prompts.find((p) => p.id === promptId);
       if (selectedPrompt) {
-        setSystemPrompt(selectedPrompt.prompt);
-        setSelectedPromptId(promptId);
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SYSTEM_PROMPT,
-          selectedPrompt.prompt
-        );
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID,
-          promptId.toString()
-        );
-        // Clear any selected Hyperly prompt when user selects their own prompt
-        safeLocalStorage.removeItem("selected_hyperly_prompt");
+        applyEffectivePrompt(selectedPrompt);
       }
     },
-    [prompts, setSystemPrompt]
+    [prompts, applyEffectivePrompt]
   );
 
   return {

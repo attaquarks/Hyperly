@@ -48,52 +48,60 @@ const assert = (condition: boolean, message: string): void => {
 // --- A. the single composition point -----------------------------------------
 {
   const ai = code(read("src/lib/functions/ai-response.function.ts"));
-  // Extract buildEnhancedSystemPrompt's full body by brace counting (a naive
-  // first-} slice ends at the first inner statement).
-  const fnAnchor = ai.indexOf("function buildEnhancedSystemPrompt");
-  assert(fnAnchor !== -1, "ai-response.function.ts: buildEnhancedSystemPrompt missing");
-  let fnBody = "";
-  if (fnAnchor !== -1) {
-    const open = ai.indexOf("{", fnAnchor);
-    let depth = 0;
-    for (let i = open; i < ai.length; i += 1) {
-      if (ai[i] === "{") depth += 1;
-      else if (ai[i] === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          fnBody = ai.slice(fnAnchor, i + 1);
-          break;
-        }
-      }
-    }
-  }
-  const contextFirst = fnBody.indexOf("composeSystemPromptWithContext");
-  const lengthSecond = fnBody.indexOf("RESPONSE_LENGTHS");
-  const languageThird = fnBody.indexOf("LANGUAGES");
-  const markdownLast = fnBody.indexOf("MARKDOWN_FORMATTING_INSTRUCTIONS");
+  const builder = code(read("src/lib/system-prompt-builder.ts"));
+  const composer = code(read("src/lib/system-prompt-composer.ts"));
+
+  // The builder owns the composition and reads EVERY input at call time.
+  assert(
+    /function buildEnhancedSystemPrompt/.test(builder),
+    "system-prompt-builder.ts: buildEnhancedSystemPrompt missing"
+  );
+  assert(
+    /getPersonalContext\(\)/.test(builder) && /isInterviewContextEnabled\(\)/.test(builder),
+    "system-prompt-builder.ts: the personal context inputs are not read"
+  );
+  assert(
+    /RESPONSE_LENGTHS/.test(builder) &&
+      /LANGUAGES/.test(builder) &&
+      /MARKDOWN_FORMATTING_INSTRUCTIONS/.test(builder),
+    "system-prompt-builder.ts: response length / language / markdown instructions missing"
+  );
+  assert(
+    /composeEnhancedSystemPrompt\(/.test(builder),
+    "system-prompt-builder.ts: the builder must delegate to the pure composer"
+  );
+
+  // The ORDER is the contract, and it lives in the pure composer:
+  // personal context FIRST, then the base prompt, then length, then language,
+  // then markdown rules.
+  const contextFirst = composer.indexOf("if (context) {");
+  const lengthSecond = composer.indexOf("input.lengthPrompts.find");
+  const languageThird = composer.indexOf("input.languagePrompts.find");
+  const markdownLast = composer.indexOf("sections.push(input.markdownInstructions)");
   assert(
     contextFirst !== -1,
-    "ai-response.function.ts: the personal context composer is not called in buildEnhancedSystemPrompt"
+    "system-prompt-composer.ts: the personal context is not handled first"
   );
   assert(
     lengthSecond !== -1 && languageThird !== -1 && markdownLast !== -1,
-    "ai-response.function.ts: response length / language / markdown instructions missing from buildEnhancedSystemPrompt"
+    "system-prompt-composer.ts: response length / language / markdown sections missing"
   );
   assert(
     contextFirst !== -1 &&
       contextFirst < lengthSecond &&
       lengthSecond < languageThird &&
       languageThird < markdownLast,
-    "ai-response.function.ts: composition order changed — personal context must be prepended FIRST (highest priority), then length, language, markdown"
+    "system-prompt-composer.ts: composition order changed — personal context must be first (highest priority), then length, language, markdown"
   );
-  // buildEnhancedSystemPrompt is actually invoked on the request path.
+
+  // The composition is actually invoked on the request path, per turn.
   assert(
     /buildEnhancedSystemPrompt\(/.test(ai.slice(ai.indexOf("export async function* fetchAIResponse"))),
     "ai-response.function.ts: fetchAIResponse no longer applies buildEnhancedSystemPrompt to the outgoing system prompt"
   );
 
-  // The composer itself: gated by the enable flag, sourced from storage,
-  // prepended (context first, then the base prompt).
+  // The legacy composer stays gated + sourcing + prepending (the Personal
+  // Context page's preview uses it).
   const storage = code(read("src/lib/storage/personal-context.storage.ts"));
   const composerAnchor = storage.indexOf("composeSystemPromptWithContext");
   const composerBody =
@@ -106,8 +114,12 @@ const assert = (condition: boolean, message: string): void => {
     /getPersonalContext\(\)/.test(composerBody),
     "personal-context.storage.ts: composeSystemPromptWithContext no longer reads getPersonalContext"
   );
+  // Prepend check without regex (template-literal patterns broke across
+  // lines): the context interpolation must come BEFORE the base prompt.
   assert(
-    /\`\$\{context\}\s*\n\s*\n\s*\$\{basePrompt\}\`/.test(composerBody),
+    composerBody.indexOf("${context}") !== -1 &&
+      composerBody.indexOf("${basePrompt}") !== -1 &&
+      composerBody.indexOf("${context}") < composerBody.indexOf("${basePrompt}"),
     "personal-context.storage.ts: the context must be PREPENDED before the base prompt, not appended"
   );
 }
@@ -136,15 +148,21 @@ const assert = (condition: boolean, message: string): void => {
 // --- C. the Listen base prompt always has a fallback ---------------------------
 {
   const listen = code(read("src/hooks/useSystemAudio.ts"));
-  // All three Listen prompt builders share the same selection rule; it must
-  // never produce an empty base (DEFAULT_SYSTEM_PROMPT fallback) and must
-  // always route through composeListenPrompt (the channel legend).
+  // Every Listen prompt builder resolves the dashboard system prompt with a
+  // DEFAULT fallback and routes through composeListenPrompt (the channel
+  // legend). The legacy SYSTEM_AUDIO_CONTEXT override is RETIRED: its UI no
+  // longer exists, and a stale stored value could silently replace prompt
+  // edits with old, invisible text (the stale-interview report).
   const selections = listen.match(
-    /useSystemPrompt\s*\?\s*systemPrompt \|\| DEFAULT_SYSTEM_PROMPT\s*:\s*contextContent \|\| DEFAULT_SYSTEM_PROMPT/g
+    /const baseSystemPrompt = systemPrompt \|\| DEFAULT_SYSTEM_PROMPT;/g
   );
   assert(
-    selections !== null && selections.length >= 3,
-    `useSystemAudio.ts: expected >= 3 Listen base-prompt selections with the DEFAULT fallback (room, quick action, stop-and-send/mic), found ${selections ? selections.length : 0}`
+    selections !== null && selections.length >= 4,
+    `useSystemAudio.ts: expected >= 4 Listen base-prompt sites resolving systemPrompt with the DEFAULT fallback, found ${selections ? selections.length : 0}`
+  );
+  assert(
+    !/: contextContent \|\| DEFAULT_SYSTEM_PROMPT/.test(listen),
+    "useSystemAudio.ts: the invisible SYSTEM_AUDIO_CONTEXT override must not return"
   );
   assert(
     (listen.match(/composeListenPrompt\(/g) ?? []).length >= 4,
