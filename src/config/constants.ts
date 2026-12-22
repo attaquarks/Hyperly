@@ -26,6 +26,10 @@ export const STORAGE_KEYS = {
   SELECTED_AUDIO_DEVICES: "selected_audio_devices",
   RESPONSE_SETTINGS: "response_settings",
   SUPPORTS_IMAGES: "supports_images",
+  // Per-provider/model vision checks from the dashboard (providerId::model ->
+  // boolean), so a preconfigured provider can be verified or overridden
+  // without editing its built-in curl template.
+  AI_PROVIDER_VISION_OVERRIDES: "ai_provider_vision_overrides",
 
   // Personal context injected into every AI request so the assistant
   // can answer interview/meeting questions using the user's own

@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from "@/config";
 import { TYPE_PROVIDER } from "@/types";
+import { visionOverrideKey, type VisionOverrides } from "../provider-vision";
 
 export function getCustomAiProviders(): TYPE_PROVIDER[] {
   try {
@@ -66,6 +67,51 @@ export function updateCustomAiProvider(
     console.error("Error updating custom AI provider:", error);
     return false;
   }
+}
+
+export function getVisionOverrides(): VisionOverrides {
+  try {
+    if (typeof window === "undefined") return {};
+    const saved = localStorage.getItem(
+      STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES
+    );
+    if (!saved) return {};
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const overrides: VisionOverrides = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "boolean") overrides[key] = value;
+    }
+    return overrides;
+  } catch (error) {
+    console.error("Error retrieving vision overrides:", error);
+    return {};
+  }
+}
+
+export function setVisionOverride(
+  providerId: string,
+  model: string,
+  supported: boolean
+): VisionOverrides {
+  const overrides = getVisionOverrides();
+  const next = {
+    ...overrides,
+    [visionOverrideKey(providerId, model)]: supported,
+  };
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(
+        STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES,
+        JSON.stringify(next)
+      );
+    }
+  } catch (error) {
+    console.error("Error saving vision override:", error);
+  }
+  return next;
 }
 
 export function removeCustomAiProvider(id: string): boolean {

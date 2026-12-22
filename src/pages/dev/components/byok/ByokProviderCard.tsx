@@ -1,10 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Card, Button, Header, TextInput } from "@/components";
 import { useApp } from "@/contexts";
-import { addCustomAiProvider } from "@/lib/storage/ai-providers";
-import { addCustomSttProvider } from "@/lib/storage/stt-providers";
+import {
+  addCustomAiProvider,
+  updateCustomAiProvider,
+} from "@/lib/storage/ai-providers";
+import {
+  addCustomSttProvider,
+  updateCustomSttProvider,
+} from "@/lib/storage/stt-providers";
+import type { TYPE_PROVIDER } from "@/types";
 import { buildByokProvider, normalizeByokBase, ByokForm } from "@/lib/byok";
+import {
+  testProviderVision,
+  visionProbeProviderFromForm,
+  type VisionProbeResult,
+} from "@/lib/vision-probe";
 
 /**
  * The simple BYOK form: base URL + API key + model. No curl, no JSON, no
@@ -31,19 +43,40 @@ const PLACEHOLDERS: Record<"ai" | "stt", { url: string; model: string }> = {
   },
 };
 
-const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
+const ByokFormFields = ({
+  kind,
+  editing = null,
+  onSaved,
+}: {
+  kind: "ai" | "stt";
+  editing?: TYPE_PROVIDER | null;
+  onSaved?: () => void;
+}) => {
   const { loadData } = useApp();
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("");
-  const [streaming, setStreaming] = useState(kind === "ai");
+  const editingId = editing?.id ?? null;
+  const [name, setName] = useState(editing?.name ?? "");
+  const [baseUrl, setBaseUrl] = useState(editing?.byok?.baseUrl ?? "");
+  const [apiKey, setApiKey] = useState(editing?.byok?.apiKey ?? "");
+  const [model, setModel] = useState(editing?.byok?.model ?? "");
+  const [streaming, setStreaming] = useState(
+    editing?.streaming ?? kind === "ai"
+  );
+  const [supportsImages, setSupportsImages] = useState(
+    kind === "ai" &&
+      (editing
+        ? editing.supportsImages ?? editing.curl.includes("{{IMAGE}}")
+        : false)
+  );
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ByokTestResult | null>(null);
   const [saveError, setSaveError] = useState("");
   const [detectingStreaming, setDetectingStreaming] = useState(false);
   const [streamingMessage, setStreamingMessage] = useState("");
   const [streamingDetected, setStreamingDetected] = useState(false);
+  const [checkingVision, setCheckingVision] = useState(false);
+  const [visionResult, setVisionResult] = useState<VisionProbeResult | null>(
+    null
+  );
 
   const detectStreaming = async () => {
     setDetectingStreaming(true);
@@ -97,6 +130,23 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
     }
   };
 
+  const checkVision = async () => {
+    if (!baseUrl.trim() || !model.trim()) return;
+    setCheckingVision(true);
+    setVisionResult(null);
+    const probe = visionProbeProviderFromForm({
+      name: name.trim(),
+      baseUrl,
+      apiKey,
+      model,
+    });
+    const outcome = await testProviderVision(probe, {});
+    setVisionResult(outcome);
+    if (outcome.status === "supported") setSupportsImages(true);
+    if (outcome.status === "unsupported") setSupportsImages(false);
+    setCheckingVision(false);
+  };
+
   const save = () => {
     setSaveError("");
     if (!name.trim() || !baseUrl.trim() || !model.trim()) {
@@ -109,10 +159,14 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
       apiKey: apiKey.trim(),
       model: model.trim(),
       streaming,
+      ...(kind === "ai" ? { supportsImages } : {}),
     };
     const record = buildByokProvider(form, kind);
-    const saved =
-      kind === "stt"
+    const saved = editingId
+      ? kind === "stt"
+        ? updateCustomSttProvider(editingId, record)
+        : updateCustomAiProvider(editingId, record)
+      : kind === "stt"
         ? addCustomSttProvider(record)
         : addCustomAiProvider(record);
     if (!saved) {
@@ -125,6 +179,8 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
     setApiKey("");
     setModel("");
     setResult(null);
+    setVisionResult(null);
+    if (editingId) onSaved?.();
   };
 
   const label =
@@ -133,7 +189,7 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
   return (
     <Card className="p-3 border !bg-transparent border-input/50 space-y-3">
       <Header
-        title="Bring your own key"
+        title={editing ? "Edit provider" : "Bring your own key"}
         description={
           kind === "stt"
             ? `Connect any OpenAI-compatible STT endpoint — local servers (Ollama, freellmapi, LM Studio) or cloud. Test it here before using the overlay.`
@@ -219,6 +275,49 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
       )}
 
       {kind === "ai" && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <input
+              id={`byok-vision-toggle-${kind}`}
+              type="checkbox"
+              checked={supportsImages}
+              onChange={(e) => setSupportsImages(e.target.checked)}
+              className="accent-primary"
+            />
+            <label
+              htmlFor={`byok-vision-toggle-${kind}`}
+              className="text-xs text-muted-foreground"
+            >
+              Vision support — model accepts screenshots and image attachments
+            </label>
+          </div>
+          <div className="flex items-start gap-2">
+            <Button
+              variant="outline"
+              className="text-xs shrink-0"
+              disabled={checkingVision || !baseUrl.trim() || !model.trim()}
+              onClick={() => void checkVision()}
+            >
+              {checkingVision ? "Checking…" : "Check vision"}
+            </Button>
+            {visionResult && (
+              <p
+                className={`text-xs ${
+                  visionResult.status === "supported"
+                    ? "text-green-500"
+                    : visionResult.status === "unsupported"
+                      ? "text-red-500"
+                      : "text-muted-foreground"
+                }`}
+              >
+                {visionResult.message}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {kind === "ai" && (
         <div className="flex items-center gap-2">
           <input
             id="byok-streaming-toggle"
@@ -274,7 +373,7 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
           Test connection
         </Button>
         <Button className="text-xs" onClick={save}>
-          Save provider
+          {editing ? "Update provider" : "Save provider"}
         </Button>
       </div>
 
@@ -295,8 +394,19 @@ const ByokFormFields = ({ kind }: { kind: "ai" | "stt" }) => {
  * The collapsed-by-default entry point: the page shows the provider
  * selection list first; this button (and the form behind it) appears below.
  */
-export const ByokProviderCard = ({ kind }: { kind: "ai" | "stt" }) => {
-  const [open, setOpen] = useState(false);
+export const ByokProviderCard = ({
+  kind,
+  editing = null,
+  onFinishEdit,
+}: {
+  kind: "ai" | "stt";
+  editing?: TYPE_PROVIDER | null;
+  onFinishEdit?: () => void;
+}) => {
+  const [open, setOpen] = useState(Boolean(editing));
+  useEffect(() => {
+    if (editing) setOpen(true);
+  }, [editing?.id]);
   const label = kind === "stt" ? "custom STT provider" : "custom AI provider";
   if (!open) {
     return (
@@ -307,13 +417,26 @@ export const ByokProviderCard = ({ kind }: { kind: "ai" | "stt" }) => {
   }
   return (
     <div className="space-y-2">
-      <ByokFormFields kind={kind} />
+      <ByokFormFields
+        key={editing?.id ?? "new"}
+        kind={kind}
+        editing={editing}
+        onSaved={() => {
+          if (editing) {
+            setOpen(false);
+            onFinishEdit?.();
+          }
+        }}
+      />
       <Button
         variant="outline"
         className="text-xs w-full"
-        onClick={() => setOpen(false)}
+        onClick={() => {
+          setOpen(false);
+          onFinishEdit?.();
+        }}
       >
-        Hide the {label} form
+        {editing ? `Cancel editing the ${label}` : `Hide the ${label} form`}
       </Button>
     </div>
   );

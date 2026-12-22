@@ -4,8 +4,14 @@ import {
   SPEECH_TO_TEXT_PROVIDERS,
   STORAGE_KEYS,
 } from "@/config";
-import { getPlatform, safeLocalStorage } from "@/lib";
-import { getShortcutsConfig } from "@/lib/storage";
+import { getPlatform, safeLocalStorage, updateCustomAiProvider } from "@/lib";
+import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
+import { buildByokProvider } from "@/lib/byok";
+import {
+  providerModelValue,
+  resolveProviderVisionSupport,
+} from "@/lib/provider-vision";
+import type { VisionOverrides } from "@/lib/provider-vision";
 import {
   getCustomizableState,
   setCustomizableState,
@@ -141,6 +147,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     safeLocalStorage.setItem(STORAGE_KEYS.SUPPORTS_IMAGES, String(value));
   };
 
+  // Per-provider/model vision overrides saved by the dashboard check.
+  const [visionOverrides, setVisionOverrides] = useState<VisionOverrides>(() =>
+    getVisionOverrides()
+  );
+
   useEffect(() => {
     // Sync shortcut config to the backend on startup.
     const syncShortcuts = async () => {
@@ -193,6 +204,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       aiList = validateAndProcessCurlProviders(savedAi, "AI");
     }
     setCustomAiProviders(aiList);
+    setVisionOverrides(getVisionOverrides());
 
     // Load custom STT providers
     const savedStt = safeLocalStorage.getItem(
@@ -373,6 +385,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       if (
         e.key === STORAGE_KEYS.CUSTOM_AI_PROVIDERS ||
         e.key === STORAGE_KEYS.SELECTED_AI_PROVIDER ||
+        e.key === STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES ||
         e.key === STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS ||
         e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER ||
         e.key === STORAGE_KEYS.SYSTEM_PROMPT ||
@@ -387,19 +400,31 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
 
-  // Check if the current AI provider/model supports images:
-  // a provider supports image input iff its curl template contains {{IMAGE}}
+  // Check if the current AI provider/model supports images: an explicit
+  // provider capability wins, then a per-model override from the dashboard's
+  // vision check, then the request template's {{IMAGE}} slot.
   useEffect(() => {
     const provider = allAiProviders.find(
       (p) => p.id === selectedAIProvider.provider
     );
     if (provider) {
-      const hasImageSupport = provider.curl?.includes("{{IMAGE}}") ?? false;
-      setSupportsImages(hasImageSupport);
+      setSupportsImages(
+        resolveProviderVisionSupport(
+          provider,
+          selectedAIProvider.variables,
+          visionOverrides
+        )
+      );
     } else {
       setSupportsImages(true);
     }
-  }, [selectedAIProvider.provider]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    selectedAIProvider.provider,
+    selectedAIProvider.variables?.model,
+    customAiProviders,
+    visionOverrides,
+  ]);
 
   // Sync selected AI to localStorage
   useEffect(() => {
@@ -474,13 +499,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
     // Update supportsImages immediately when provider changes
     const selectedProvider = allAiProviders.find((p) => p.id === provider);
-    if (selectedProvider) {
-      const hasImageSupport =
-        selectedProvider.curl?.includes("{{IMAGE}}") ?? false;
-      setSupportsImages(hasImageSupport);
-    } else {
-      setSupportsImages(true);
-    }
+    setSupportsImages(
+      resolveProviderVisionSupport(
+        selectedProvider,
+        variables,
+        visionOverrides
+      )
+    );
 
     setSelectedAIProvider((prev) => ({
       ...prev,
@@ -503,6 +528,47 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
 
     setSelectedSttProvider((prev) => ({ ...prev, provider, variables }));
+  };
+
+  // Persist the vision capability for a provider/model. Custom providers get
+  // their stored template rebuilt (BYOK records) or their explicit capability
+  // flag updated; preconfigured providers store a per-model override.
+  const setProviderVisionSupport = (
+    providerId: string,
+    supported: boolean
+  ): boolean => {
+    const provider = allAiProviders.find((p) => p.id === providerId);
+    if (!provider) return false;
+    if (provider.isCustom) {
+      if (provider.byok) {
+        const rebuilt = buildByokProvider(
+          {
+            name: provider.name ?? provider.byok.baseUrl,
+            baseUrl: provider.byok.baseUrl,
+            apiKey: provider.byok.apiKey,
+            model: provider.byok.model,
+            streaming: provider.streaming ?? false,
+            supportsImages: supported,
+          },
+          "ai"
+        );
+        const ok = updateCustomAiProvider(providerId, rebuilt);
+        if (ok) loadData();
+        return ok;
+      }
+      if (supported && !(provider.curl ?? "").includes("{{IMAGE}}")) {
+        return false;
+      }
+      const ok = updateCustomAiProvider(providerId, {
+        supportsImages: supported,
+      });
+      if (ok) loadData();
+      return ok;
+    }
+    const model = providerModelValue(provider, selectedAIProvider.variables);
+    const next = setVisionOverride(providerId, model, supported);
+    setVisionOverrides(next);
+    return true;
   };
 
   // Toggle handlers
@@ -566,6 +632,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setCursorType,
     supportsImages,
     setSupportsImages,
+    setProviderVisionSupport,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

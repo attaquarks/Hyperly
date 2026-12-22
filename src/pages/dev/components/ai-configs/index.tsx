@@ -1,10 +1,12 @@
 import { Header } from "@/components";
-import { UseSettingsReturn } from "@/types";
+import { UseSettingsReturn, TYPE_PROVIDER } from "@/types";
+import { useState } from "react";
 import { Providers } from "./Providers";
 import { ByokProviderCard } from "../byok/ByokProviderCard";
 import { CustomProviderList } from "../byok/CustomProviderList";
 
 export const AIProviders = (settings: UseSettingsReturn) => {
+  const [editing, setEditing] = useState<TYPE_PROVIDER | null>(null);
   return (
     <div id="ai-providers" className="space-y-3">
       <Header
@@ -15,10 +17,17 @@ export const AIProviders = (settings: UseSettingsReturn) => {
 
       {/* Providers Selection (built-ins + saved custom providers, by name) */}
       <Providers {...settings} />
-      {/* Delete icons for saved custom providers */}
-      <CustomProviderList kind="ai" />
-      {/* Simple BYOK form, collapsed until the user asks for it */}
-      <ByokProviderCard kind="ai" />
+      {/* Edit / delete icons for saved custom providers */}
+      <CustomProviderList
+        kind="ai"
+        onEdit={(provider) => setEditing(provider)}
+      />
+      {/* Simple BYOK form, collapsed until the user asks for it or edits one */}
+      <ByokProviderCard
+        kind="ai"
+        editing={editing}
+        onFinishEdit={() => setEditing(null)}
+      />
     </div>
   );
 };

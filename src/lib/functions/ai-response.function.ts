@@ -25,6 +25,9 @@ export async function* fetchAIResponse(params: {
   userMessage: string;
   imagesBase64?: string[];
   signal?: AbortSignal;
+  /** Skip personal context + response-style composition (used by the
+   * dashboard's vision probe so a capability test sends no extra user context). */
+  rawSystemPrompt?: boolean;
   /**
    * The HTTP client to use. Defaults to the Tauri client for http(s) URLs (see
    * the fetch-selection note below); injectable so the check script can drive
@@ -42,6 +45,7 @@ export async function* fetchAIResponse(params: {
       imagesBase64 = [],
       signal,
       fetchImpl,
+      rawSystemPrompt,
     } = params;
 
     // Check if already aborted
@@ -49,7 +53,9 @@ export async function* fetchAIResponse(params: {
       return;
     }
 
-    const enhancedSystemPrompt = buildEnhancedSystemPrompt(systemPrompt);
+    const enhancedSystemPrompt = rawSystemPrompt
+      ? systemPrompt || ""
+      : buildEnhancedSystemPrompt(systemPrompt);
 
     if (!provider) {
       throw new Error(`Provider not provided`);
@@ -87,7 +93,10 @@ export async function* fetchAIResponse(params: {
     if (!userMessage) {
       throw new Error("User message is required");
     }
-    if (imagesBase64.length > 0 && !provider.curl.includes("{{IMAGE}}")) {
+    if (
+      imagesBase64.length > 0 &&
+      (provider.supportsImages === false || !provider.curl.includes("{{IMAGE}}"))
+    ) {
       throw new Error(
         `Provider ${provider?.id ?? "unknown"} does not support image input`
       );

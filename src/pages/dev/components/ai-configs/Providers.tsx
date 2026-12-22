@@ -1,9 +1,14 @@
-import { Button, Header, Input, Selection, TextInput } from "@/components";
+import { Button, Header, Input, Selection, Switch, TextInput } from "@/components";
 import { UseSettingsReturn } from "@/types";
+import { useApp } from "@/contexts";
 import curl2Json, { ResultJSON } from "@bany/curl-to-json";
 import { KeyIcon, RefreshCwIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
+import {
+  testProviderVision,
+  type VisionProbeResult,
+} from "@/lib/vision-probe";
 
 export const Providers = ({
   allAiProviders,
@@ -15,6 +20,60 @@ export const Providers = ({
 }: UseSettingsReturn) => {
   const [localSelectedProvider, setLocalSelectedProvider] =
     useState<ResultJSON | null>(null);
+  const { supportsImages, setProviderVisionSupport } = useApp();
+  const [checkingVision, setCheckingVision] = useState(false);
+  const [visionResult, setVisionResult] = useState<VisionProbeResult | null>(
+    null
+  );
+  const selectedProvider = allAiProviders?.find(
+    (provider) => provider?.id === selectedAIProvider?.provider
+  );
+
+  const handleToggleVision = (supported: boolean) => {
+    if (!selectedProvider?.id) return;
+    setVisionResult(null);
+    const ok = setProviderVisionSupport(selectedProvider.id, supported);
+    if (!ok) {
+      setVisionResult({
+        status: "error",
+        ok: false,
+        message: supported
+          ? "Could not enable vision: this provider's request template has no image input slot. Edit the provider to add image support."
+          : "Could not update vision support for this provider.",
+      });
+    }
+  };
+
+  const handleCheckVision = async () => {
+    if (!selectedProvider) return;
+    setCheckingVision(true);
+    setVisionResult(null);
+    const outcome = await testProviderVision(
+      selectedProvider,
+      selectedAIProvider?.variables || {}
+    );
+    if (
+      selectedProvider.id &&
+      (outcome.status === "supported" || outcome.status === "unsupported")
+    ) {
+      const updated = setProviderVisionSupport(
+        selectedProvider.id,
+        outcome.status === "supported"
+      );
+      if (!updated && outcome.status === "supported") {
+        setVisionResult({
+          status: "error",
+          ok: false,
+          message:
+            "The model supports vision, but this provider's request template has no image input slot. Edit the provider to enable it.",
+        });
+        setCheckingVision(false);
+        return;
+      }
+    }
+    setVisionResult(outcome);
+    setCheckingVision(false);
+  };
 
   useEffect(() => {
     if (selectedAIProvider?.provider) {
@@ -300,6 +359,47 @@ export const Providers = ({
             );
           })}
       </div>
+
+      {selectedProvider ? (
+        <div className="space-y-2 pt-2 border-t border-input/40">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <Header
+                title="Vision support"
+                description="Whether the selected model can read screenshots and attached images. Check vision sends one tiny red test image through this provider."
+              />
+            </div>
+            <Switch
+              checked={supportsImages}
+              onCheckedChange={handleToggleVision}
+            />
+          </div>
+          <div className="flex items-start gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs shrink-0"
+              disabled={checkingVision}
+              onClick={() => void handleCheckVision()}
+            >
+              {checkingVision ? "Checking vision…" : "Check vision"}
+            </Button>
+            {visionResult && (
+              <p
+                className={`text-xs ${
+                  visionResult.status === "supported"
+                    ? "text-green-500"
+                    : visionResult.status === "unsupported"
+                      ? "text-red-500"
+                      : "text-muted-foreground"
+                }`}
+              >
+                {visionResult.message}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };
