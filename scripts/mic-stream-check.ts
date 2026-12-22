@@ -242,9 +242,12 @@ expect(
   "mic interims must go ONLY to handleMicInterim (provisional display)"
 );
 expect(
-  /const handleMicInterim = \(text: string\): void => \{[\s\S]*?stripEcho\(text, systemTexts\)[\s\S]*?setMicProvisional/.test(
+  /const showMicProvisional = \(text: string\): void => \{[\s\S]*?stripEcho\(text, systemTexts\)[\s\S]*?setMicProvisional/.test(
     systemAudio
-  ),
+  ) &&
+    /const handleMicInterim = \(text: string\): void => \{[\s\S]*?showMicProvisional\(/.test(
+      systemAudio
+    ),
   "useSystemAudio",
   "provisional text is echo-stripped before it can display"
 );

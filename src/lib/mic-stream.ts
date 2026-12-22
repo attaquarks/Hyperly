@@ -148,6 +148,11 @@ export class MicUtteranceAssembler {
     return this.parts.length > 0;
   }
 
+  /** The text accumulated so far, without consuming it (live display). */
+  peek(): string {
+    return this.parts.join(" ").trim();
+  }
+
   /** The assembled utterance, cleared atomically. Empty when none pending. */
   take(): string {
     if (this.parts.length === 0) return "";

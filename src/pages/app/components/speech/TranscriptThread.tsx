@@ -205,7 +205,9 @@ export const TranscriptThread = ({
                                 {segment.text}
                               </p>
                             ))}
-                            {systemLive && isCurrentRound && (
+                            {systemLive &&
+                              isCurrentRound &&
+                              !systemSegments.some((segment) => segment.isPartial) && (
                               <p className="hyperly-transcript-live">
                                 {systemLive}
                               </p>

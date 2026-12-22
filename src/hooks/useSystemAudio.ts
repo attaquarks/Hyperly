@@ -39,7 +39,9 @@ import {
 } from "@/lib/mic-echo-dedup";
 import { stripEcho } from "@/lib/echo-align";
 import { MicPcmPump, MicUtteranceAssembler } from "@/lib/mic-stream";
+import { StreamUtteranceAssembler } from "@/lib/stream-utterance";
 import { PartialTracker } from "@/lib/partial-tracking";
+import { TURN_HANGOVER_MS } from "@/lib/turn-boundary";
 import {
   CaptureBehavior,
   KnowledgeFile,
@@ -246,6 +248,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // which case transcripts arrive as `stt-stream-*` TEXT events and the
   // batch audio round trip is skipped entirely.
   const streamingActiveRef = useRef<boolean>(false);
+  // System streaming utterance assembly: Deepgram emits `is_final` segments
+  // every ~300 ms pause, which are fragments rather than turns. Finals and the
+  // current interim accumulate here until the shared turn hangover (or the
+  // Rust VAD boundary) commits ONE utterance.
+  const systemStreamAssemblerRef = useRef(new StreamUtteranceAssembler());
+  const systemStreamFlushTimerRef = useRef<number | null>(null);
   // React-state mirror so the Listen room can SHOW the streaming state —
   // the user must be able to see that the WebSocket path is live.
   const [sttStreaming, setSttStreaming] = useState<boolean>(false);
@@ -259,6 +267,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const micStreamingActiveRef = useRef(false);
   const [micProvisional, setMicProvisional] = useState("");
   const micProvisionalRef = useRef("");
+  const micInterimRawRef = useRef("");
   const micPumpRef = useRef<MicPcmPump | null>(null);
   const micAssemblerRef = useRef<MicUtteranceAssembler>(
     new MicUtteranceAssembler()
@@ -273,9 +282,13 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const submitUtteranceRef = useRef<
     ((text: string) => Promise<void>) | null
   >(null);
-  // Quiet window after the last WS final before the utterance is flushed even
-  // without a vad utterance-end (covers a late/duplicated boundary).
-  const MIC_FINAL_QUIET_MS = 600;
+  // Quiet window after the last streaming transcript event before the
+  // utterance is committed. Matches the shared 1.2 s turn hangover: a
+  // mid-sentence pause must not split a turn, and new interims reset this
+  // timer so a continuing sentence is never flushed after a short provider
+  // endpointing pause.
+  const MIC_FINAL_QUIET_MS = TURN_HANGOVER_MS;
+  const SYSTEM_FINAL_QUIET_MS = TURN_HANGOVER_MS;
   // STALE-EVENT GUARD: a mic event already sitting in the Tauri queue when a
   // session tears down must not update the NEXT session (stop → start
   // mid-flight). Teardown stamps a short ignore window; the mic handlers
@@ -755,6 +768,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
    */
   const flushMicUtterance = (holdForRound: boolean): void => {
     clearMicFlushTimer();
+    micInterimRawRef.current = "";
     const text = micAssemblerRef.current.take();
     setMicProvisional("");
     micProvisionalRef.current = "";
@@ -780,8 +794,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     }, MIC_FINAL_QUIET_MS);
   };
 
-  /** Provisional UI text: the CURRENT segment only, echo-stripped. */
-  const handleMicInterim = (text: string): void => {
+  /** Echo-strip and show the accumulated mic utterance (finals + current
+   * interim) as ONE provisional paragraph instead of clearing between
+   * Deepgram's short endpointing segments. */
+  const showMicProvisional = (text: string): void => {
     const systemTexts = [
       ...systemHistoryRef.current.map((candidate) => candidate.text),
       ...(livePartialRef.current.trim() ? [livePartialRef.current.trim()] : []),
@@ -794,11 +810,24 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     }
   };
 
+  /** Provisional UI text: assembled finals plus the current interim, echo-
+   * stripped. A changed interim also restarts the quiet window so a
+   * continuation inside the same sentence never flushes its first words. */
+  const handleMicInterim = (text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed === micInterimRawRef.current) return;
+    micInterimRawRef.current = trimmed;
+    const pending = micAssemblerRef.current.peek();
+    showMicProvisional(pending ? `${pending} ${trimmed}` : trimmed);
+    if (micAssemblerRef.current.hasPending()) scheduleMicFlush();
+  };
+
   /** Option A teardown: stop feeding AND close the mic channel. The batch
    * path resumes (batchFallbackEnabled flips with micStreamingActive). */
   const teardownMicStream = (): void => {
     clearMicFlushTimer();
     micAssemblerRef.current.clear();
+    micInterimRawRef.current = "";
     setMicProvisional("");
     micProvisionalRef.current = "";
     micPumpRef.current?.close();
@@ -1012,6 +1041,80 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     };
   });
 
+  // ---- System streaming utterance assembly --------------------------------
+  //
+  // The streaming URL uses endpointing=300 ms, so Deepgram's `is_final` marks a
+  // sentence fragment, not a turn. Auto used to dispatch every `stt-stream-final`
+  // immediately (and each final finalized its own transcript row), which split
+  // one sentence at every short breath and sent five-word fragments to the
+  // model. Finals accumulate here instead; the shared 1.2 s turn hangover (or
+  // the Rust VAD boundary) commits ONE utterance, while the live partial row
+  // grows smoothly through the whole sentence.
+  const clearSystemStreamFlushTimer = (): void => {
+    if (systemStreamFlushTimerRef.current !== null) {
+      window.clearTimeout(systemStreamFlushTimerRef.current);
+      systemStreamFlushTimerRef.current = null;
+    }
+  };
+
+  const resetSystemStreamState = (): void => {
+    clearSystemStreamFlushTimer();
+    systemStreamAssemblerRef.current.clear();
+  };
+
+  const systemStreamDisplay = (): string =>
+    systemStreamAssemblerRef.current.display();
+
+  const showSystemStreamDisplay = (display: string): void => {
+    if (!display) return;
+    if (
+      partialTrackerRef.current.replace(
+        partialTrackerRef.current.request(),
+        display
+      )
+    ) {
+      setLivePartial(display);
+      livePartialRef.current = display;
+      upsertPartialSegment(display);
+    }
+  };
+
+  const flushSystemStreamUtterance = (): void => {
+    clearSystemStreamFlushTimer();
+    const text = systemStreamAssemblerRef.current.take();
+    if (!text) return;
+    setLivePartial("");
+    livePartialRef.current = "";
+    void applyTranscriptionRef.current(text);
+  };
+
+  const scheduleSystemStreamFlush = (): void => {
+    clearSystemStreamFlushTimer();
+    systemStreamFlushTimerRef.current = window.setTimeout(() => {
+      systemStreamFlushTimerRef.current = null;
+      flushSystemStreamUtterance();
+    }, SYSTEM_FINAL_QUIET_MS);
+  };
+
+  const handleSystemStreamInterim = (text: string): void => {
+    const trimmed = text.trim();
+    // Repeated identical interims during silence must not keep pushing the
+    // quiet timer out; only new words reset it.
+    if (!trimmed || !systemStreamAssemblerRef.current.setInterim(trimmed)) {
+      return;
+    }
+    showSystemStreamDisplay(systemStreamDisplay());
+    scheduleSystemStreamFlush();
+  };
+
+  const handleSystemStreamFinal = (text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    systemStreamAssemblerRef.current.addFinal(trimmed);
+    showSystemStreamDisplay(systemStreamDisplay());
+    scheduleSystemStreamFlush();
+  };
+
   /** The durable queue. Built once; disposed on unmount. */
   const speechQueueRef = useRef<SpeechBlockQueue<Blob> | null>(null);
   const getSpeechQueue = () => {
@@ -1109,6 +1212,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   useEffect(
     () => () => {
       speechQueueRef.current?.dispose();
+      resetSystemStreamState();
       captureOwnership.release(systemTokenRef.current);
       systemTokenRef.current = null;
     },
@@ -1221,8 +1325,19 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             return;
           }
           // Streaming mode: the provider's finals arrive as stt-stream-final
-          // text; the flushed batch utterance would duplicate the words.
-          if (streamingActiveRef.current) return;
+          // text; the flushed batch audio would duplicate them. The VAD
+          // boundary still marks the end of the spoken turn, so commit the
+          // assembled utterance now when all its words are finalized.
+          if (streamingActiveRef.current) {
+            if (
+              !stopRequestedRef.current &&
+              systemStreamAssemblerRef.current.hasFinals() &&
+              !systemStreamAssemblerRef.current.hasInterim()
+            ) {
+              flushSystemStreamUtterance();
+            }
+            return;
+          }
           // Multiplicity probe: if a listener leak ever regresses, this logs
           // once per leaked copy per event and the count is visible directly.
           console.info("[listen] speech-detected delivered");
@@ -1323,8 +1438,18 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           setSttStreaming(event.payload.active);
           if (event.payload.active) {
             console.info("[listen] streaming STT active — live words incoming");
-          } else if (wasActive && event.payload.reason) {
-            console.warn("STT stream ended:", event.payload.reason);
+          } else if (wasActive) {
+            // The system stream session ended (stop or failure): drop its
+            // pending assembler and timer so a stale utterance can never
+            // flush into a later batch result. A graceful stop folded its
+            // held text before teardown; on failure the batch VAD path
+            // re-transcribes the utterance.
+            resetSystemStreamState();
+            setLivePartial("");
+            livePartialRef.current = "";
+            if (event.payload.reason) {
+              console.warn("STT stream ended:", event.payload.reason);
+            }
           }
         });
         if (disposed) {
@@ -1349,18 +1474,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             if (!streamingActiveRef.current) return;
             const text = event.payload.text.trim();
             if (!text) return;
-            // STREAMING PARTIALS ARE CUMULATIVE: Deepgram's interim carries
-            // the full current-utterance text each time (everything since the
-            // last is_final). They REPLACE the live text — feeding them into
-            // the delta-appending `apply` doubled the transcript ("hello" +
-            // "hello world" → "hello hello world"), on screen and inside the
-            // stop-time tail fold that goes to the model.
-            const epoch = partialTrackerRef.current.request();
-            if (partialTrackerRef.current.replace(epoch, text)) {
-              setLivePartial(text);
-              livePartialRef.current = text;
-              upsertPartialSegment(text);
-            }
+            handleSystemStreamInterim(text);
           }
         );
         if (disposed) {
@@ -1383,18 +1497,15 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
               const finalText = event.payload.text.trim();
               if (!finalText) return;
               micAssemblerRef.current.addFinal(finalText);
-              setMicProvisional("");
-              micProvisionalRef.current = "";
+              micInterimRawRef.current = "";
+              showMicProvisional(micAssemblerRef.current.peek());
               scheduleMicFlush();
               return;
             }
             if (!streamingActiveRef.current) return;
             const text = event.payload.text.trim();
             if (!text) return;
-            // The provider's own final: persist + plan + send with NO queue,
-            // NO upload, NO fetchSTT. This is the path that makes Stop→LLM
-            // ~instant for streaming providers.
-            void applyTranscriptionRef.current(text);
+            handleSystemStreamFinal(text);
           }
         );
         if (disposed) {
@@ -1820,6 +1931,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         flushMicUtterance(true);
         teardownMicStream();
       }
+      resetSystemStreamState();
       // Round model: the triggering utterance folds into ITS channel's
       // accumulator, and ONE trip carries both blocks — `System: <room>` and
       // `User: <user>` — however long the pause between them was. A block is
@@ -2030,6 +2142,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       setIsPopoverOpen(true);
       setLivePartial("");
       livePartialRef.current = "";
+      resetSystemStreamState();
       setTranscriptSegments([]);
       pendingSystemRef.current = "";
       pendingUserRef.current = "";
@@ -2096,6 +2209,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       setIsPopoverOpen(true);
       setLivePartial("");
       livePartialRef.current = "";
+      resetSystemStreamState();
       sessionStartRef.current = Date.now();
       // ROUND BOUNDARY: Stop → Start begins a new round. The previous turn's
       // blocks stay on screen (frozen); everything captured from here stacks
@@ -2206,6 +2320,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       setIsPopoverOpen(false);
       setLivePartial("");
       livePartialRef.current = "";
+      resetSystemStreamState();
       pendingSystemRef.current = "";
       pendingUserRef.current = "";
       stopRequestedRef.current = false;
@@ -2255,6 +2370,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       }
     }
     partialTrackerRef.current.stop();
+    resetSystemStreamState();
     // Cancel the in-flight delta-partial upload: its audio is flushed as a
     // final anyway, and aborting frees the connection for the flush.
     partialAbortRef.current?.abort();
