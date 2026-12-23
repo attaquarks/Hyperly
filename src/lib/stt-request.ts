@@ -338,7 +338,11 @@ export const buildSttRequest = (
         }
       }
       const numbersFormat = advanced.stt_numbers_format ?? "";
-      if (numbersFormat) lines.push(`-F "numbers_format=${numbersFormat}"`);
+      // "model-chooses" is the UI sentinel for "omit the parameter" (Radix
+      // Select cannot render an empty-string item value).
+      if (numbersFormat && numbersFormat !== "model-chooses") {
+        lines.push(`-F "numbers_format=${numbersFormat}"`);
+      }
       curl = curlFromLines(lines);
       responseContentPath = provider.responseContentPath || "text";
       break;

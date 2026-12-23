@@ -247,7 +247,9 @@ const elevenlabsModels: SttModelDefinition[] = [
         description: "Scribe v3 only: digits or words; omit to let the model choose.",
         kind: "select",
         options: [
-          { label: "Model chooses (default)", value: "" },
+          // Radix Select forbids empty-string item values — the "unset" state
+          // is a sentinel the request builder maps to omitting the parameter.
+          { label: "Model chooses (default)", value: "model-chooses" },
           { label: "Digits", value: "digits" },
           { label: "Words", value: "words" },
         ],

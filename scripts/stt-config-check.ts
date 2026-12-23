@@ -334,6 +334,57 @@ const formMap = (call: RecordedCall | undefined) => {
     () => `form=${JSON.stringify([...form])}`
   );
 }
+{
+  const { result, calls } = await runFetch("elevenlabs-stt", {
+    model: "scribe_v3",
+    stt_numbers_format: "model-chooses",
+  });
+  const form = formMap(calls[0]);
+  check(
+    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
+    result.status === "ok" && !form.has("numbers_format"),
+    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
+  );
+}
+
+{
+  const { result, calls } = await runFetch("elevenlabs-stt", {
+    model: "scribe_v3",
+    stt_numbers_format: "model-chooses",
+  });
+  const form = formMap(calls[0]);
+  check(
+    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
+    result.status === "ok" && !form.has("numbers_format"),
+    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
+  );
+}
+
+{
+  const { result, calls } = await runFetch("elevenlabs-stt", {
+    model: "scribe_v3",
+    stt_numbers_format: "model-chooses",
+  });
+  const form = formMap(calls[0]);
+  check(
+    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
+    result.status === "ok" && !form.has("numbers_format"),
+    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
+  );
+}
+
+{
+  const { result, calls } = await runFetch("elevenlabs-stt", {
+    model: "scribe_v3",
+    stt_numbers_format: "model-chooses",
+  });
+  const form = formMap(calls[0]);
+  check(
+    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
+    result.status === "ok" && !form.has("numbers_format"),
+    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
+  );
+}
 
 // --- Google V2 Chirp 3 ---
 {
