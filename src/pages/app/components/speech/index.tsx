@@ -25,10 +25,9 @@ const ListenUserMic = lazy(() =>
 );
 
 // The Listen room: a fixed stack of hairline-separated sections, each with
-// its own scroll — mode toolbar, capture control, transcript (with the
-// history overlay), suggested answer, follow-ups, the
-// Capture/Selection/Attach/Library action row, and the footer with the two
-// sizes. No card blocks, no global scroll.
+// its own scroll — mode toolbar, capture control, suggested answer, follow-ups,
+// error/attachment strips, then the transcript as the last content zone, and
+// the footer with the two sizes. No card blocks, no global scroll.
 export const SystemAudio = (props: useSystemAudioType) => {
   const {
     capturing,
@@ -344,27 +343,6 @@ export const SystemAudio = (props: useSystemAudioType) => {
             onNewConversation={startNewConversation}
           />
 
-          {/* Transcript. History no longer overlays the room: it opens as the
-              separate wing window (Rust docks it to the overlay's top-right). */}
-          <TranscriptThread
-            segments={transcriptSegments}
-            livePartial={livePartial}
-            userPartial={userMicPartial}
-            userProvisional={micProvisional}
-            micWithSystem={micWithSystem}
-            onToggleMic={() => setMicWithSystem(!micWithSystem)}
-            collapsed={transcriptCollapsed}
-            onToggleCollapsed={() => setTranscriptCollapsed((v) => !v)}
-          />
-
-          {error && (
-            <div className="hyperly-section hyperly-zone-error">
-              <div className="hyperly-error">
-                <strong>Error:</strong> {error}
-              </div>
-            </div>
-          )}
-
           <ResultsSection
             lastAIResponse={lastAIResponse}
             isAIProcessing={isAIProcessing}
@@ -378,6 +356,14 @@ export const SystemAudio = (props: useSystemAudioType) => {
             onAction={(action) => void handleQuickActionClick(action)}
             onAddCustom={addQuickAction}
           />
+
+          {error && (
+            <div className="hyperly-section hyperly-zone-error">
+              <div className="hyperly-error">
+                <strong>Error:</strong> {error}
+              </div>
+            </div>
+          )}
 
           {/* Attachment previews + the knowledge note. The Capture / Selection
               / Attach buttons live in the Start bar above, and the Library
@@ -434,6 +420,19 @@ export const SystemAudio = (props: useSystemAudioType) => {
             )}
           </div>
           )}
+
+          {/* Transcript. History no longer overlays the room: it opens as the
+              separate wing window (Rust docks it to the overlay's top-right). */}
+          <TranscriptThread
+            segments={transcriptSegments}
+            livePartial={livePartial}
+            userPartial={userMicPartial}
+            userProvisional={micProvisional}
+            micWithSystem={micWithSystem}
+            onToggleMic={() => setMicWithSystem(!micWithSystem)}
+            collapsed={transcriptCollapsed}
+            onToggleCollapsed={() => setTranscriptCollapsed((v) => !v)}
+          />
 
           <ListenFooter />
         </>

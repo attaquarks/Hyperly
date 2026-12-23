@@ -14,9 +14,9 @@
 // THIS SCRIPT ENFORCES
 //   1. the Listen room is a CSS grid with the fixed 8-row template, and every
 //      zone carries its grid-row assignment;
-//   2. the two reading zones keep their floors (transcript ≥140 px, answer
-//      ≥88 px) and their fr maxes (3fr/2fr) — no `flex: 0 1` / max-height
-//      shrink patterns may return;
+//   2. the answer reads larger than the transcript: answer floor 140 px / 3fr,
+//      transcript floor 100 px / 2fr — no `flex: 0 1` / max-height shrink
+//      patterns may return;
 //   3. the follow-ups DOCK: single row (nowrap) + horizontal scroller —
 //      chips never wrap into a second row and the lane height never varies;
 //   4. the Ask room: composer + action row fixed, one content lane
@@ -69,12 +69,12 @@ expect(
 expect(
   /minmax\(140px,\s*3fr\)/.test(bodyCss),
   "global.css .hyperly-listen-body",
-  "transcript zone must keep its 140px floor and 3fr share"
+  "answer zone must keep its 140px floor and 3fr share"
 );
 expect(
-  /minmax\(88px,\s*2fr\)/.test(bodyCss),
+  /minmax\(100px,\s*2fr\)/.test(bodyCss),
   "global.css .hyperly-listen-body",
-  "answer zone must keep its 88px floor and 2fr share"
+  "transcript zone must keep its 100px floor and 2fr share"
 );
 for (const row of [1, 2, 3, 4, 5, 6, 7, 8]) {
   expect(
@@ -83,6 +83,26 @@ for (const row of [1, 2, 3, 4, 5, 6, 7, 8]) {
     `zone grid-row: ${row} assignment missing`
   );
 }
+const rowOf = (selector: string): number | null => {
+  const rule = css.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`));
+  const match = rule ? rule[1].match(/grid-row:\s*(\d+)/) : null;
+  return match ? Number(match[1]) : null;
+};
+expect(
+  rowOf("\\.hyperly-answer-section") === 3,
+  "global.css .hyperly-answer-section",
+  "answer must sit directly below the capture bar (grid-row: 3)"
+);
+expect(
+  rowOf("\\.hyperly-followups-section") === 4,
+  "global.css .hyperly-followups-section",
+  "follow-ups must sit directly below the answer (grid-row: 4)"
+);
+expect(
+  rowOf("\\.hyperly-transcript-section") === 7,
+  "global.css .hyperly-transcript-section",
+  "transcript must sit at the end of the content zones (grid-row: 7)"
+);
 expect(
   /grid-row:\s*1 \/ -1/.test(css),
   "global.css",

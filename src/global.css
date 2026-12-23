@@ -878,16 +878,16 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
    Zone map (DOM order matches; each child is placed by grid-row):
      1 toolbar (mode pills + history/new)     auto
      2 capture bar (Start/Stop + behavior)    auto
-     3 transcript                             minmax(140px, 3fr) — floor 140px,
-                                              owns 60% of the free space
-     4 error (auto row; collapses when empty) auto
-     5 suggested answer                       minmax(88px, 2fr) — floor 88px,
-                                              40% of free space, own scroll
-     6 follow-ups dock                        auto — fixed single-row dock
-     7 action row (Capture/Selection/…)       auto
+     3 suggested answer                       minmax(140px, 3fr) — floor 140px,
+                                              60% of the free space, own scroll
+     4 follow-ups dock                        auto — fixed single-row dock
+     5 error (auto row; collapses when empty) auto
+     6 attachments/knowledge (collapses)      auto
+     7 transcript                             minmax(100px, 2fr) — floor 100px,
+                                              40% of the free space, last zone
      8 footer (size presets + hide)           auto
-   The fr maxes share the space left after the content-sized rows, so the two
-   reading zones flex with the window height while their floors guarantee the
+   The fr maxes share the space left after the content-sized rows, so the
+   answer reads larger than the transcript while their floors guarantee the
    docks and toolbars never move. */
 .hyperly-listen-body {
   display: grid;
@@ -897,16 +897,16 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
     auto
     minmax(140px, 3fr)
     auto
-    minmax(88px, 2fr)
     auto
     auto
+    minmax(100px, 2fr)
     auto;
   flex: 1 1 0%;
   min-height: 0;
   overflow: hidden;
 }
 
-.hyperly-listen-body .hyperly-listen-toolbar-section {
+.hyperly-listen-body .hyperly-zone-toolbar {
   grid-row: 1;
 }
 
@@ -914,23 +914,23 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
   grid-row: 2;
 }
 
-.hyperly-transcript-section {
+.hyperly-answer-section {
   grid-row: 3;
 }
 
-.hyperly-listen-body .hyperly-zone-error {
+.hyperly-followups-section {
   grid-row: 4;
 }
 
-.hyperly-answer-section {
+.hyperly-listen-body .hyperly-zone-error {
   grid-row: 5;
 }
 
-.hyperly-followups-section {
+.hyperly-listen-body .hyperly-zone-actions {
   grid-row: 6;
 }
 
-.hyperly-listen-body .hyperly-zone-actions {
+.hyperly-transcript-section {
   grid-row: 7;
 }
 
