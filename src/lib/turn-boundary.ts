@@ -6,7 +6,7 @@
  * ---------------
  * A pause of up to ~1 s must not split a turn — humans pause mid-sentence
  * while thinking, so the hangover must stay comfortably above one second.
- * Both sources use TURN_HANGOVER_MS (1200 ms), above the contract so
+ * Both sources use TURN_HANGOVER_MS (3000 ms), above the contract so
  * scheduling jitter cannot fragment a sentence, while cutting the old 2000 ms
  * finalize lag by 800 ms. The hangover is *resettable*: any detected speech
  * restarts the countdown in both segmenters (vad-web zeroes
@@ -31,15 +31,15 @@
 export const TURN_SPLIT_UX_MS = 1000;
 
 /** Trailing silence required to finalize a turn - one value, both sources. */
-export const TURN_HANGOVER_MS = 1200;
+export const TURN_HANGOVER_MS = 3000;
 
 /** vad-web's analysis frame: 1536 samples at 16 kHz. */
 export const MIC_FRAME_MS = 96;
 
 /**
  * `redemptionMs` to hand vad-web. It floors to whole frames
- * (`floor(ms / 96)`), so round *up* to the next frame boundary: 1200 ms
- * resolves to 13 frames = 1248 ms of hangover, never below TURN_HANGOVER_MS.
+ * (`floor(ms / 96)`), so round *up* to the next frame boundary: 3000 ms
+ * resolves to 32 frames = 3072 ms of hangover, never below TURN_HANGOVER_MS.
  */
 export const micRedemptionMs = (): number =>
   Math.ceil(TURN_HANGOVER_MS / MIC_FRAME_MS) * MIC_FRAME_MS;
@@ -47,3 +47,40 @@ export const micRedemptionMs = (): number =>
 /** Whole frames the mic hangover resolves to - what the fixtures reason about. */
 export const micRedemptionFrames = (): number =>
   Math.floor(micRedemptionMs() / MIC_FRAME_MS);
+
+/**
+ * Silence turn gate for streaming and timed commits.
+ *
+ * `noteActivity` records the last new/changed transcript event (interim or
+ * final) at `nowMs` and resets the full pause deadline. `isSatisfied` is true
+ * only after the whole pause elapsed with no further activity. Keeping this
+ * pure lets the simulation harness drive exact 3 s timelines against the same
+ * clock semantics the hooks use.
+ */
+export class TurnSilenceGate {
+  readonly pauseMs: number;
+  private deadlineMs: number | null = null;
+
+  constructor(pauseMs: number = TURN_HANGOVER_MS) {
+    this.pauseMs = pauseMs;
+  }
+
+  /** Record transcript activity; returns the new absolute deadline. */
+  noteActivity(nowMs: number): number {
+    this.deadlineMs = nowMs + this.pauseMs;
+    return this.deadlineMs;
+  }
+
+  remainingMs(nowMs: number): number | null {
+    if (this.deadlineMs === null) return null;
+    return Math.max(0, this.deadlineMs - nowMs);
+  }
+
+  isSatisfied(nowMs: number): boolean {
+    return this.deadlineMs !== null && nowMs >= this.deadlineMs;
+  }
+
+  clear(): void {
+    this.deadlineMs = null;
+  }
+}

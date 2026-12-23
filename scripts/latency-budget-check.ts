@@ -16,9 +16,9 @@
 //   partial interval 2000 ms, whole-buffer payload, 48 kHz WAV, hangover
 //   2000 ms, stop grace timer 600 ms, flush queued behind older utterances.
 // AFTER (asserted here, from the live source):
-//   partial interval 600 ms, delta-only payload, 16 kHz WAV, hangover 1200 ms
-//   (> 1 s — humans pause mid-sentence), capture-stopped event resolves the
-//   silent-stop path immediately, flush utterances jump the queue.
+//   partial interval 600 ms, delta-only payload, 16 kHz WAV, hangover 3000 ms
+//   (the 3 s silence pause trigger; Auto sends only on it), capture-stopped
+//   event resolves the silent-stop path immediately, flush utterances jump the queue.
 //
 // Run with:  node --experimental-strip-types scripts/latency-budget-check.ts
 
@@ -59,12 +59,11 @@ const partialIntervalMs = partialMsMatch ? Number(partialMsMatch[1]) : 0;
 const sttRate = sttRateMatch ? Number(sttRateMatch[1]) : 0;
 const rustHangoverMs = rustHangoverMatch ? Number(rustHangoverMatch[1]) : 0;
 
-// The live UX constraint from the product owner: the turn-finalization
-// hangover must stay ABOVE one second — humans pause mid-sentence while
-// thinking, and a shorter window would split sentences into fragments.
+// The product contract: Auto sends to the LLM only after the shared 3 s
+// silence pause; Manual commits only on Stop.
 assert(
-  TURN_HANGOVER_MS > 1000 && TURN_HANGOVER_MS <= 1500,
-  `TURN_HANGOVER_MS must be > 1000 ms (human speech pauses) and <= 1500 ms; got ${TURN_HANGOVER_MS}`
+  TURN_HANGOVER_MS === 3000,
+  `TURN_HANGOVER_MS must be exactly 3000 ms (the 3 s silence pause trigger); got ${TURN_HANGOVER_MS}`
 );
 assert(
   rustHangoverMs === TURN_HANGOVER_MS,
@@ -303,7 +302,7 @@ console.log("latency budget — transcription → LLM (measured, not claimed)");
 console.log("=".repeat(72));
 console.log(
   `\n  constants        partial interval ${partialIntervalMs} ms (was 2000) | ` +
-    `STT payload ${sttRate} Hz (was 48000) | hangover ${TURN_HANGOVER_MS} ms (was 2000, kept > 1 s)`
+    `STT payload ${sttRate} Hz (was 48000) | hangover ${TURN_HANGOVER_MS} ms (3 s Auto silence trigger)`
 );
 console.log(
   `  partial uploads  ${UTTERANCE_S}s utterance: ` +

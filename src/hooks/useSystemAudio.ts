@@ -41,7 +41,7 @@ import { stripEcho } from "@/lib/echo-align";
 import { MicPcmPump, MicUtteranceAssembler } from "@/lib/mic-stream";
 import { StreamUtteranceAssembler } from "@/lib/stream-utterance";
 import { PartialTracker } from "@/lib/partial-tracking";
-import { TURN_HANGOVER_MS } from "@/lib/turn-boundary";
+import { TURN_HANGOVER_MS, TurnSilenceGate } from "@/lib/turn-boundary";
 import {
   CaptureBehavior,
   KnowledgeFile,
@@ -254,6 +254,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // Rust VAD boundary) commits ONE utterance.
   const systemStreamAssemblerRef = useRef(new StreamUtteranceAssembler());
   const systemStreamFlushTimerRef = useRef<number | null>(null);
+  const systemSilenceGateRef = useRef(new TurnSilenceGate(TURN_HANGOVER_MS));
   // React-state mirror so the Listen room can SHOW the streaming state —
   // the user must be able to see that the WebSocket path is live.
   const [sttStreaming, setSttStreaming] = useState<boolean>(false);
@@ -283,12 +284,14 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     ((text: string) => Promise<void>) | null
   >(null);
   // Quiet window after the last streaming transcript event before the
-  // utterance is committed. Matches the shared 1.2 s turn hangover: a
+  // utterance is committed. Matches the shared 3 s turn hangover: a
   // mid-sentence pause must not split a turn, and new interims reset this
   // timer so a continuing sentence is never flushed after a short provider
-  // endpointing pause.
+  // endpointing pause. In Manual mode the commit only finalizes the held
+  // paragraph; the LLM is never called until the user's Stop click.
   const MIC_FINAL_QUIET_MS = TURN_HANGOVER_MS;
   const SYSTEM_FINAL_QUIET_MS = TURN_HANGOVER_MS;
+  const micSilenceGateRef = useRef(new TurnSilenceGate(MIC_FINAL_QUIET_MS));
   // STALE-EVENT GUARD: a mic event already sitting in the Tauri queue when a
   // session tears down must not update the NEXT session (stop → start
   // mid-flight). Teardown stamps a short ignore window; the mic handlers
@@ -729,6 +732,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       window.clearTimeout(micFlushTimerRef.current);
       micFlushTimerRef.current = null;
     }
+    micSilenceGateRef.current.clear();
   };
 
   /**
@@ -788,10 +792,21 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   const scheduleMicFlush = (): void => {
     clearMicFlushTimer();
-    micFlushTimerRef.current = window.setTimeout(() => {
-      micFlushTimerRef.current = null;
-      flushMicUtterance(false);
-    }, MIC_FINAL_QUIET_MS);
+    const gate = micSilenceGateRef.current;
+    const now = Date.now();
+    const deadline = gate.noteActivity(now);
+    const arm = (): void => {
+      micFlushTimerRef.current = window.setTimeout(() => {
+        micFlushTimerRef.current = null;
+        if (gate.remainingMs(Date.now()) === null) return;
+        if (!gate.isSatisfied(Date.now())) {
+          arm();
+          return;
+        }
+        flushMicUtterance(false);
+      }, Math.max(0, deadline - Date.now()));
+    };
+    arm();
   };
 
   /** Echo-strip and show the accumulated mic utterance (finals + current
@@ -1047,9 +1062,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // sentence fragment, not a turn. Auto used to dispatch every `stt-stream-final`
   // immediately (and each final finalized its own transcript row), which split
   // one sentence at every short breath and sent five-word fragments to the
-  // model. Finals accumulate here instead; the shared 1.2 s turn hangover (or
-  // the Rust VAD boundary) commits ONE utterance, while the live partial row
-  // grows smoothly through the whole sentence.
+  // model. Finals accumulate here instead; ONLY the 3 s transcript-silence gate
+  // commits ONE utterance (Manual commits only on the user's Stop click), while
+  // the live partial row grows smoothly through the whole sentence.
   const clearSystemStreamFlushTimer = (): void => {
     if (systemStreamFlushTimerRef.current !== null) {
       window.clearTimeout(systemStreamFlushTimerRef.current);
@@ -1060,6 +1075,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const resetSystemStreamState = (): void => {
     clearSystemStreamFlushTimer();
     systemStreamAssemblerRef.current.clear();
+    systemSilenceGateRef.current.clear();
   };
 
   const systemStreamDisplay = (): string =>
@@ -1081,6 +1097,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   const flushSystemStreamUtterance = (): void => {
     clearSystemStreamFlushTimer();
+    systemSilenceGateRef.current.clear();
     const text = systemStreamAssemblerRef.current.take();
     if (!text) return;
     setLivePartial("");
@@ -1090,10 +1107,21 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   const scheduleSystemStreamFlush = (): void => {
     clearSystemStreamFlushTimer();
-    systemStreamFlushTimerRef.current = window.setTimeout(() => {
-      systemStreamFlushTimerRef.current = null;
-      flushSystemStreamUtterance();
-    }, SYSTEM_FINAL_QUIET_MS);
+    const gate = systemSilenceGateRef.current;
+    const now = Date.now();
+    const deadline = gate.noteActivity(now);
+    const arm = (): void => {
+      systemStreamFlushTimerRef.current = window.setTimeout(() => {
+        systemStreamFlushTimerRef.current = null;
+        if (gate.remainingMs(Date.now()) === null) return;
+        if (!gate.isSatisfied(Date.now())) {
+          arm();
+          return;
+        }
+        flushSystemStreamUtterance();
+      }, Math.max(0, deadline - Date.now()));
+    };
+    arm();
   };
 
   const handleSystemStreamInterim = (text: string): void => {
@@ -1325,19 +1353,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             return;
           }
           // Streaming mode: the provider's finals arrive as stt-stream-final
-          // text; the flushed batch audio would duplicate them. The VAD
-          // boundary still marks the end of the spoken turn, so commit the
-          // assembled utterance now when all its words are finalized.
-          if (streamingActiveRef.current) {
-            if (
-              !stopRequestedRef.current &&
-              systemStreamAssemblerRef.current.hasFinals() &&
-              !systemStreamAssemblerRef.current.hasInterim()
-            ) {
-              flushSystemStreamUtterance();
-            }
-            return;
-          }
+          // text; the flushed batch audio would duplicate them. In streaming
+          // mode the ONLY commit trigger is the 3 s transcript-silence gate
+          // (scheduleSystemStreamFlush) or the user's Stop; a VAD boundary
+          // must never send on its own.
+          if (streamingActiveRef.current) return;
           // Multiplicity probe: if a listener leak ever regresses, this logs
           // once per leaked copy per event and the count is visible directly.
           console.info("[listen] speech-detected delivered");
@@ -2687,6 +2707,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         micPumpRef.current?.push(frame);
       },
       onUtteranceEnd: () => {
+        // Streaming mic: the browser VAD boundary is NOT a commit trigger.
+        // The only Auto trigger is the 3 s transcript-silence gate; Manual
+        // commits only on the user's Stop click. The VAD boundary stays for
+        // the batch fallback when streaming is unavailable.
+        if (micStreamingActiveRef.current) return;
         flushMicUtterance(false);
       },
       batchFallbackEnabled: !micStreamingActive,

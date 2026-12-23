@@ -495,7 +495,7 @@ export const useVoiceInput = ({
       try {
         vad = await MicVAD.new({
           ...thresholds,
-          // Phase 4 R1: the shared turn-finalization hangover (1200 ms - see
+          // Phase 4 R1: the shared turn-finalization hangover (3000 ms - see
           // src/lib/turn-boundary.ts). vad-web's default is 1400 ms, which cut
           // the same sentence at a different pause than the Rust VAD loop used
           // for system audio. vad-web floors this to whole 96 ms frames and

@@ -41,6 +41,8 @@ import {
 } from "../src/lib/aec/fixtures/localvqe-smoke.ts";
 import { PartialTracker } from "../src/lib/partial-tracking.ts";
 import { planUtterance } from "../src/lib/response-policy.ts";
+import { StreamUtteranceAssembler } from "../src/lib/stream-utterance.ts";
+import { TURN_HANGOVER_MS, TurnSilenceGate } from "../src/lib/turn-boundary.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -637,3 +639,235 @@ console.log("  ok    pipeline simulation: all three reported scenarios behave co
   );
   console.log("  ok    S4 delta partials: accumulation works, stale deltas stay discarded");
 }
+
+// ---------------------------------------------------------------------------
+// Part C - the real-time 3 s silence trigger (Auto) and Stop-only trigger
+// (Manual) for BOTH channels, using the real StreamUtteranceAssembler,
+// TurnSilenceGate and planUtterance modules.
+//
+// The harness clock advances exactly like wall time. Every prompt records its
+// trigger cause ("silence" vs "manual-stop") and timestamp so a regression
+// that sends on a provider final, a VAD boundary, or a pause shorter than
+// 3 s fails with the exact cause instead of only a wrong prompt count.
+// ---------------------------------------------------------------------------
+type TurnTrigger = "silence" | "manual-stop";
+interface TriggeredPrompt {
+  source: "system" | "microphone";
+  trigger: TurnTrigger;
+  atMs: number;
+  text: string;
+}
+
+class StreamingTurnHarness {
+  nowMs = 0;
+  prompts: TriggeredPrompt[] = [];
+  pending = "";
+  readonly source: "system" | "microphone";
+  readonly behavior: "auto" | "manual";
+  private assembler = new StreamUtteranceAssembler();
+  private gate = new TurnSilenceGate(TURN_HANGOVER_MS);
+
+  constructor(
+    source: "system" | "microphone",
+    behavior: "auto" | "manual"
+  ) {
+    this.source = source;
+    this.behavior = behavior;
+  }
+
+  interim(text: string): void {
+    if (this.assembler.setInterim(text)) {
+      this.gate.noteActivity(this.nowMs);
+    }
+  }
+
+  final(text: string): void {
+    this.assembler.addFinal(text);
+    this.gate.noteActivity(this.nowMs);
+  }
+
+  /** VAD boundaries must be inert while streaming is active. */
+  vadBoundary(): void {
+    // Matches useSystemAudio: speech-detected and the mic onUtteranceEnd
+    // return early while the streaming session owns transcription.
+  }
+
+  /** Advance wall time; silence commits exactly when the 3 s gate expires. */
+  advance(ms: number): void {
+    this.nowMs += ms;
+    if (this.gate.isSatisfied(this.nowMs)) {
+      this.commit("silence");
+    }
+  }
+
+  /** The user's Stop click is the only manual trigger. */
+  stopClick(): void {
+    this.commit("manual-stop");
+  }
+
+  live(): string {
+    return this.assembler.display();
+  }
+
+  private commit(reason: TurnTrigger): void {
+    const transcript = this.assembler.take();
+    this.gate.clear();
+    const plan = planUtterance(
+      this.behavior,
+      transcript,
+      this.pending,
+      reason === "manual-stop",
+      this.source
+    );
+    this.pending = plan.pending;
+    const text =
+      plan.kind === "hold" ? "" : plan.text.trim();
+    if (!text) return;
+    this.prompts.push({
+      source: this.source,
+      trigger: reason,
+      atMs: this.nowMs,
+      text,
+    });
+  }
+}
+
+const AUTO_SILENCE_MS = TURN_HANGOVER_MS;
+const SPEECH_EVENTS: Array<{ at: number; kind: "interim" | "final"; text: string }> = [
+  { at: 0, kind: "interim", text: "so i want" },
+  { at: 300, kind: "final", text: "so i want" },
+  { at: 650, kind: "interim", text: "to know what kind of" },
+  { at: 950, kind: "final", text: "to know what kind of" },
+  { at: 1300, kind: "interim", text: "interview context" },
+  { at: 1600, kind: "final", text: "interview context" },
+];
+const FULL_UTTERANCE = "so i want to know what kind of interview context";
+
+const feedSpeech = (
+  harness: StreamingTurnHarness,
+  events: Array<{ at: number; kind: "interim" | "final"; text: string }>
+): void => {
+  let t = 0;
+  for (const event of events) {
+    harness.advance(event.at - t);
+    t = event.at;
+    if (event.kind === "interim") harness.interim(event.text);
+    else harness.final(event.text);
+  }
+};
+
+// S5 - Auto: only 3 s of silence sends; 2.999 s holds; the whole sentence is
+// one paragraph; a VAD boundary in the middle changes nothing. Both sources.
+for (const source of ["system", "microphone"] as const) {
+  const harness = new StreamingTurnHarness(source, "auto");
+  feedSpeech(harness, SPEECH_EVENTS);
+  assert.equal(
+    harness.prompts.length,
+    0,
+    `S5 auto ${source}: provider finals must never send before silence`
+  );
+  assert.equal(
+    harness.live(),
+    FULL_UTTERANCE,
+    `S5 auto ${source}: all finals + interims must live in one growing paragraph`
+  );
+  harness.advance(AUTO_SILENCE_MS - 1);
+  harness.vadBoundary();
+  assert.equal(
+    harness.prompts.length,
+    0,
+    `S5 auto ${source}: a 2.999 s pause (and a VAD boundary) must not send`
+  );
+  harness.advance(1);
+  assert.equal(
+    harness.prompts.length,
+    1,
+    `S5 auto ${source}: exactly one send at the 3 s silence mark`
+  );
+  assert.equal(
+    harness.prompts[0].trigger,
+    "silence",
+    `S5 auto ${source}: trigger cause must be silence`
+  );
+  assert.equal(
+    harness.prompts[0].atMs,
+    1600 + AUTO_SILENCE_MS,
+    `S5 auto ${source}: send must fire at last-activity + 3000 ms`
+  );
+  assert.equal(
+    harness.prompts[0].text,
+    FULL_UTTERANCE,
+    `S5 auto ${source}: the full sentence must reach the LLM once`
+  );
+  assert.equal(harness.live(), "", `S5 auto ${source}: live row clears after send`);
+  console.log(
+    `  ok    S5 auto ${source}: 2.999 s held, trigger=${harness.prompts[0].trigger} at ${harness.prompts[0].atMs} ms -> one full sentence`
+  );
+}
+
+// S6 - Manual: silence never sends (it only finalizes the held paragraph);
+// the user's Stop click sends everything held exactly once. Both sources.
+for (const source of ["system", "microphone"] as const) {
+  const harness = new StreamingTurnHarness(source, "manual");
+  feedSpeech(harness, SPEECH_EVENTS);
+  harness.advance(3500); // first >3 s pause: finalize paragraph, NO send
+  assert.equal(
+    harness.prompts.length,
+    0,
+    `S6 manual ${source}: a >3 s silence pause must not send in Manual`
+  );
+  harness.interim("and what part of the backend");
+  harness.final("and what part of the backend");
+  harness.advance(4000); // second >3 s pause: still NO send
+  assert.equal(
+    harness.prompts.length,
+    0,
+    `S6 manual ${source}: repeated silence pauses must never send in Manual`
+  );
+  harness.stopClick();
+  assert.equal(
+    harness.prompts.length,
+    1,
+    `S6 manual ${source}: Stop click must send held text exactly once`
+  );
+  assert.equal(
+    harness.prompts[0].trigger,
+    "manual-stop",
+    `S6 manual ${source}: trigger cause must be manual-stop`
+  );
+  assert.ok(
+    harness.prompts[0].text.includes(FULL_UTTERANCE) &&
+      harness.prompts[0].text.includes("and what part of the backend"),
+    `S6 manual ${source}: Stop must send all held paragraphs (got "${harness.prompts[0].text}")`
+  );
+  harness.advance(10_000);
+  assert.equal(
+    harness.prompts.length,
+    1,
+    `S6 manual ${source}: nothing may send after the Stop commit`
+  );
+  console.log(
+    `  ok    S6 manual ${source}: silence held 0 sends, trigger=${harness.prompts[0].trigger} -> all held paragraphs`
+  );
+}
+
+// S7 - Manual mid-utterance Stop on the mic: stop click sends the live
+// paragraph even before 3 s silence elapsed.
+{
+  const harness = new StreamingTurnHarness("microphone", "manual");
+  harness.interim("stop mid sentence");
+  harness.final("stop mid sentence");
+  harness.advance(500);
+  assert.equal(harness.prompts.length, 0, "S7: no send before Stop or 3 s silence");
+  harness.stopClick();
+  assert.equal(harness.prompts.length, 1, "S7: Stop click sends exactly once");
+  assert.equal(harness.prompts[0].trigger, "manual-stop", "S7: trigger cause");
+  assert.equal(
+    harness.prompts[0].text,
+    "stop mid sentence",
+    "S7: the whole live paragraph must be sent on Stop"
+  );
+  console.log("  ok    S7 manual mic stop: trigger=manual-stop sends the live paragraph");
+}
+
+console.log("  ok    realtime trigger harness: 3 s silence (Auto) / Stop click (Manual) only");
