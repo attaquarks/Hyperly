@@ -97,18 +97,13 @@ expect(
 
 const hook = read("src/hooks/useSystemAudio.ts");
 expect(
-  /const MIC_FINAL_QUIET_MS = TURN_HANGOVER_MS;/.test(hook) &&
-    /const SYSTEM_FINAL_QUIET_MS = TURN_HANGOVER_MS;/.test(hook),
-  "both streaming quiet windows must use the shared 3 s turn hangover"
-);
-expect(
   /systemSilenceGateRef = useRef\(new TurnSilenceGate\(TURN_HANGOVER_MS\)\)/.test(
     hook
   ) &&
-    /micSilenceGateRef = useRef\(new TurnSilenceGate\(MIC_FINAL_QUIET_MS\)\)/.test(
+    /micSilenceGateRef = useRef\(new TurnSilenceGate\(TURN_HANGOVER_MS\)\)/.test(
       hook
     ),
-  "both channels must use the pure TurnSilenceGate for their silence trigger"
+  "both channels must use the pure TurnSilenceGate at the shared 3 s hangover"
 );
 expect(
   /const handleSystemStreamFinal = \(text: string\): void => \{[\s\S]*?addFinal\(trimmed\)[\s\S]*?scheduleSystemStreamFlush\(\);/.test(

@@ -284,14 +284,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     ((text: string) => Promise<void>) | null
   >(null);
   // Quiet window after the last streaming transcript event before the
-  // utterance is committed. Matches the shared 3 s turn hangover: a
-  // mid-sentence pause must not split a turn, and new interims reset this
-  // timer so a continuing sentence is never flushed after a short provider
-  // endpointing pause. In Manual mode the commit only finalizes the held
-  // paragraph; the LLM is never called until the user's Stop click.
-  const MIC_FINAL_QUIET_MS = TURN_HANGOVER_MS;
-  const SYSTEM_FINAL_QUIET_MS = TURN_HANGOVER_MS;
-  const micSilenceGateRef = useRef(new TurnSilenceGate(MIC_FINAL_QUIET_MS));
+  // utterance is committed. Uses the shared 3 s turn hangover: a mid-sentence
+  // pause must not split a turn, and new interims reset this timer so a
+  // continuing sentence is never flushed after a short provider endpointing
+  // pause. In Manual mode the commit only finalizes the held paragraph; the
+  // LLM is never called until the user's Stop click.
+  const micSilenceGateRef = useRef(new TurnSilenceGate(TURN_HANGOVER_MS));
   // STALE-EVENT GUARD: a mic event already sitting in the Tauri queue when a
   // session tears down must not update the NEXT session (stop → start
   // mid-flight). Teardown stamps a short ignore window; the mic handlers
