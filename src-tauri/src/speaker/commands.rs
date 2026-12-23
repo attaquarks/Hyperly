@@ -48,7 +48,7 @@ impl Default for VadConfig {
             hop_size: 1024,
             sensitivity_rms: 0.012, // Much less sensitive - only real speech
             voice_sensitivity: default_voice_sensitivity(),
-            silence_chunks: 94, // mirror of TURN_HANGOVER_MS @48k; not read (see run_vad_capture)
+            silence_chunks: 141, // mirror of TURN_HANGOVER_MS @48k; not read (see run_vad_capture)
             min_speech_chunks: 7,   // ~0.16s - captures short answers
             pre_speech_chunks: 12,  // ~0.27s - enough to catch word start
             noise_gate_threshold: 0.003, // Stronger noise filtering
@@ -226,11 +226,10 @@ const REF_DECAY: f32 = 0.997;
 
 /// Trailing silence that finalizes a turn, in milliseconds. Mirrored by
 /// `TURN_HANGOVER_MS` in src/lib/turn-boundary.ts; `scripts/turn-boundary-check.ts`
-/// fails if the two disagree. The UX contract behind the number: a pause of up
-/// to ~1 s must not split a turn — humans pause mid-sentence while thinking —
-/// so both sources sit at 1200 ms, comfortably above 1 s while cutting the
-/// old 2000 ms finalize lag by 800 ms.
-pub const TURN_HANGOVER_MS: u64 = 1200;
+/// fails if the two disagree. The auto/manual contract: a streaming or batch
+/// commit happens only after 3 full seconds of trailing silence (Auto sends on
+/// that silence pause; Manual only on the user's Stop click).
+pub const TURN_HANGOVER_MS: u64 = 3000;
 
 /// How often a live delta partial is emitted, in ms of NEW speech. The old
 /// cadence was 2000 ms AND each partial re-emitted the whole utterance buffer,
@@ -334,24 +333,23 @@ mod turn_boundary_tests {
 
     #[test]
     fn hangover_is_derived_at_48k() {
-        // ceil(57600 / 1024) = 57 chunks = 1216 ms: never short of 1200 ms.
-        assert_eq!(silence_chunks_for(48000, 1024), 57);
+        // ceil(144000 / 1024) = 141 chunks = 3008 ms: never short of 3000 ms.
+        assert_eq!(silence_chunks_for(48000, 1024), 141);
     }
 
     #[test]
     fn hangover_is_derived_at_44_1k() {
-        // 51.68 chunks rounds up to 52 = 1207 ms: never short of 1200 ms.
-        assert_eq!(silence_chunks_for(44100, 1024), 52);
+        // 129.2 chunks rounds up to 130 = 3018 ms: never short of 3000 ms.
+        assert_eq!(silence_chunks_for(44100, 1024), 130);
     }
 
     #[test]
-    fn a_900ms_pause_yields_one_block() {
-        // Below the 1200 ms hangover AND below the 1 s UX contract: mid-
-        // sentence thinking pauses must not split the turn.
+    fn a_2900ms_pause_stays_one_block() {
+        // Just under the 3 s silence trigger: mid-sentence pauses must hold.
         let needed = silence_chunks_for(SR, HOP);
         let timeline = [
             (true, pause_chunks(2000, SR, HOP)),
-            (false, pause_chunks(900, SR, HOP)),
+            (false, pause_chunks(2900, SR, HOP)),
             (true, pause_chunks(2000, SR, HOP)),
             (false, pause_chunks(30000, SR, HOP)),
         ];
@@ -359,11 +357,11 @@ mod turn_boundary_tests {
     }
 
     #[test]
-    fn a_2500ms_pause_yields_two_blocks() {
+    fn a_3100ms_pause_yields_two_blocks() {
         let needed = silence_chunks_for(SR, HOP);
         let timeline = [
             (true, pause_chunks(2000, SR, HOP)),
-            (false, pause_chunks(2500, SR, HOP)),
+            (false, pause_chunks(3100, SR, HOP)),
             (true, pause_chunks(2000, SR, HOP)),
             (false, pause_chunks(30000, SR, HOP)),
         ];
@@ -387,14 +385,14 @@ mod turn_boundary_tests {
 
     #[test]
     fn after_a_cancelled_finalize_a_full_pause_still_splits() {
-        // The 1.1 s pause adds no block (cancelled), the 2.1 s one does, and
+        // The 1.1 s pause adds no block (cancelled), the 3.2 s one does, and
         // the trailing recording closes the second block: two in total.
         let needed = silence_chunks_for(SR, HOP);
         let timeline = [
             (true, pause_chunks(2000, SR, HOP)),
             (false, pause_chunks(1100, SR, HOP)),
             (true, pause_chunks(400, SR, HOP)),
-            (false, pause_chunks(2100, SR, HOP)),
+            (false, pause_chunks(3200, SR, HOP)),
             (true, pause_chunks(2000, SR, HOP)),
             (false, pause_chunks(30000, SR, HOP)),
         ];
