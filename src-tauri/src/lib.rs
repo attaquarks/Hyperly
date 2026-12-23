@@ -103,17 +103,24 @@ async fn configure_stt_streaming(
                             }),
                         );
                     } else {
+                        let mut payload = serde_json::json!({
+                            "text": event.text,
+                            "is_final": event.is_final,
+                            "channel": channel_for_events
+                        });
+                        if let Some(languages) = &event.languages {
+                            payload["languages"] = serde_json::json!(languages);
+                        }
+                        if let Some(words) = &event.words {
+                            payload["words"] = serde_json::json!(words);
+                        }
                         let _ = app_for_events.emit(
                             if event.is_final {
                                 "stt-stream-final"
                             } else {
                                 "stt-stream-partial"
                             },
-                            serde_json::json!({
-                                "text": event.text,
-                                "is_final": event.is_final,
-                                "channel": channel_for_events
-                            }),
+                            payload,
                         );
                     }
                 }
@@ -181,11 +188,23 @@ async fn byok_test_streaming(
     base_url: String,
     api_key: String,
     model: String,
+    protocol: Option<String>,
+    language: Option<String>,
+    language_hints: Option<Vec<String>>,
+    multilingual_mode: Option<bool>,
+    prompt: Option<String>,
+    keywords: Option<Vec<String>>,
 ) -> Result<stt_stream::StreamingSupport, String> {
     let config = stt_stream::SttStreamConfig {
         base_url,
         api_key,
         model,
+        protocol,
+        language,
+        language_hints: language_hints.unwrap_or_default(),
+        multilingual_mode: multilingual_mode.unwrap_or(false),
+        prompt,
+        keywords: keywords.unwrap_or_default(),
     };
     Ok(stt_stream::detect_streaming_support(&config).await)
 }

@@ -88,6 +88,12 @@ const ByokFormFields = ({
           baseUrl: normalizeByokBase(baseUrl),
           apiKey,
           model: model.trim(),
+          protocol: "deepgram",
+          language: null,
+          languageHints: [],
+          multilingualMode: false,
+          prompt: null,
+          keywords: [],
         }
       );
       setStreamingDetected(outcome.supported);

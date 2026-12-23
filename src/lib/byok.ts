@@ -1,4 +1,9 @@
 import type { TYPE_PROVIDER } from "@/types";
+import { getSttModelDefinition, modelSupportsHints } from "../config/stt.models.ts";
+import {
+  getSttVariable,
+  resolveSttSelection,
+} from "./stt-request.ts";
 
 /**
  * Bring-your-own-key (BYOK) provider generation.
@@ -98,12 +103,31 @@ export const buildByokProvider = (
  * the session is built from the provider's curl URL and the configured
  * variables.
  */
-export const STREAMING_STT_PROVIDER_IDS = ["deepgram-stt"];
+export const STREAMING_STT_PROVIDER_IDS = [
+  "deepgram-stt",
+  "elevenlabs-stt",
+  "openai-whisper",
+  "ibm-watson-stt",
+  "azure-stt",
+];
+
+export type SttStreamProtocol =
+  | "deepgram"
+  | "elevenlabs"
+  | "openai"
+  | "ibm"
+  | "azure-mai";
 
 export interface SttStreamSessionConfig {
   base_url: string;
   api_key: string;
   model: string;
+  protocol?: SttStreamProtocol;
+  language?: string;
+  language_hints?: string[];
+  multilingual_mode?: boolean;
+  prompt?: string;
+  keywords?: string[];
 }
 
 /**
@@ -123,24 +147,93 @@ export const resolveSttStreamConfig = (
       base_url: provider.byok.baseUrl,
       api_key: provider.byok.apiKey,
       model: provider.byok.model,
+      protocol: "deepgram",
     };
   }
 
   if (provider.id && STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
-    const match = provider.curl.match(/https?:\/\/[^"'\s\\]+/);
-    if (!match) return null;
-    let base: string;
-    try {
-      base = new URL(match[0]).origin;
-    } catch {
-      return null;
-    }
     const apiKey =
       variables?.api_key || variables?.API_KEY || variables?.APIKEY || "";
     if (!apiKey.trim()) return null;
-    const model =
-      variables?.MODEL || variables?.model || "nova-3";
-    return { base_url: base, api_key: apiKey.trim(), model: model.trim() };
+    const resolved = resolveSttSelection(provider, variables);
+    if (!resolved.ok) return null;
+    const { model, languageMode, language, languageHints, advanced } =
+      resolved.selection;
+    if (!model.streamingProtocol) return null;
+
+    const originFromCurl = (): string | null => {
+      const match = provider.curl.match(/https?:\/\/[^"'\s\\]+/);
+      if (!match) return null;
+      try {
+        return new URL(match[0]).origin;
+      } catch {
+        return null;
+      }
+    };
+
+    const baseConfig = {
+      api_key: apiKey.trim(),
+      protocol: model.streamingProtocol,
+      model: model.streamingModelId ?? model.id,
+      language_hints: [] as string[],
+      multilingual_mode: false,
+    };
+
+    if (model.streamingProtocol === "azure-mai") {
+      const resource = getSttVariable(variables, "resource_name");
+      const deployment = getSttVariable(variables, "deployment");
+      if (!resource || !deployment) return null;
+      return {
+        ...baseConfig,
+        base_url: `https://${resource}.services.ai.azure.com`,
+        model: deployment,
+        language: languageMode === "single" ? language : undefined,
+      };
+    }
+
+    const baseUrl = originFromCurl();
+    if (!baseUrl) return null;
+
+    if (model.streamingProtocol === "deepgram") {
+      return {
+        ...baseConfig,
+        base_url: baseUrl,
+        language: languageMode === "single" ? language : "multi",
+        language_hints: modelSupportsHints(model, languageMode)
+          ? languageHints
+          : [],
+      };
+    }
+
+    if (model.streamingProtocol === "elevenlabs") {
+      return {
+        ...baseConfig,
+        base_url: baseUrl,
+        language: languageMode === "single" ? language : undefined,
+        language_hints: languageMode === "multilingual" ? languageHints : [],
+        multilingual_mode: languageMode === "multilingual",
+      };
+    }
+
+    if (model.streamingProtocol === "openai") {
+      return {
+        ...baseConfig,
+        base_url: baseUrl,
+        language_hints:
+          languageMode === "single" && language
+            ? [language]
+            : languageMode === "multilingual"
+            ? languageHints
+            : [],
+        prompt: advanced.stt_prompt || undefined,
+        keywords: (advanced.stt_keywords ?? "")
+          .split(",")
+          .map((keyword) => keyword.trim())
+          .filter(Boolean),
+      };
+    }
+
+    return { ...baseConfig, base_url: baseUrl };
   }
 
   return null;
@@ -148,8 +241,17 @@ export const resolveSttStreamConfig = (
 
 /** Whether the provider's endpoint family has a streaming profile at all. */
 export const isStreamingCapableStt = (
-  provider: TYPE_PROVIDER | undefined
-): boolean =>
-  !!provider &&
-  ((!!provider.byok && provider.streaming === true) ||
-    (!!provider.id && STREAMING_STT_PROVIDER_IDS.includes(provider.id)));
+  provider: TYPE_PROVIDER | undefined,
+  variables?: Record<string, string>
+): boolean => {
+  if (!provider) return false;
+  if (!!provider.byok && provider.streaming === true) return true;
+  if (!provider.id || !STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
+    return false;
+  }
+  const model = getSttModelDefinition(
+    provider.id,
+    getSttVariable(variables, "model") || undefined
+  );
+  return !model || !!model.streamingProtocol;
+};

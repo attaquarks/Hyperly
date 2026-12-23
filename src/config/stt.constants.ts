@@ -35,8 +35,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
       -F "file={{AUDIO}}" \\
       -F model={{MODEL}} \\
       -F temperature=0 \\
-      -F response_format=text \\
-      -F language=en`,
+      -F response_format=text`,
     responseContentPath: "text",
     streaming: false,
   },
@@ -53,19 +52,16 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
   {
     id: "google-stt",
     name: "Google Speech-to-Text",
-    curl: `curl -X POST "https://speech.googleapis.com/v1/speech:recognize" \\
+    curl: `curl -X POST "https://{{REGION}}-speech.googleapis.com/v2/projects/{{PROJECT_ID}}/locations/{{REGION}}/recognizers/_:recognize" \\
       -H "Authorization: Bearer {{API_KEY}}" \\
       -H "Content-Type: application/json" \\
-      -H "x-goog-user-project: {{PROJECT_ID}}" \\
       -d '{
         "config": {
-          "encoding": "LINEAR16", 
-          "sampleRateHertz": 16000,
-          "languageCode": "en-US"
+          "autoDecodingConfig": {},
+          "languageCodes": ["auto"],
+          "model": "{{MODEL}}"
         },
-        "audio": {
-          "content": "{{AUDIO}}"
-        }
+        "content": "{{AUDIO}}"
       }'`,
     responseContentPath: "results[0].alternatives[0].transcript",
     streaming: false,
@@ -83,7 +79,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
   {
     id: "azure-stt",
     name: "Azure Speech-to-Text",
-    curl: `curl -X POST "https://{{REGION}}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US" \\
+    curl: `curl -X POST "https://{{REGION}}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language={{LANGUAGE}}" \\
       -H "Ocp-Apim-Subscription-Key: {{API_KEY}}" \\
       -H "Content-Type: audio/wav" \\
       --data-binary {{AUDIO}}`,
@@ -96,7 +92,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
   {
     id: "ibm-watson-stt",
     name: "IBM Watson Speech-to-Text",
-    curl: `curl -X POST "https://api.us-south.speech-to-text.watson.cloud.ibm.com/v1/recognize" \\
+    curl: `curl -X POST "https://api.us-south.speech-to-text.watson.cloud.ibm.com/v1/recognize?model={{MODEL}}" \\
       -H "Authorization: Basic {{API_KEY}}" \\
       -H "Content-Type: audio/wav" \\
       --data-binary {{AUDIO}}`,

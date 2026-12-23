@@ -7,6 +7,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 
 import type { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
+import { buildSttRequest } from "../stt-request";
 
 /**
  * The outcome of a transcription attempt (Phase 4 R4, issue #17).
@@ -121,9 +122,18 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     if (!audio) return failed("Audio file is required");
     if (signal?.aborted) return cancelled();
 
+    // Built-in providers go through the model registry: it validates the
+    // selected model/language/hints and builds the provider-specific request
+    // (removing hardcoded English defaults). Custom/BYOK providers keep
+    // their stored curl untouched.
+    const built = buildSttRequest(provider, selectedProvider.variables);
+    if (!built.ok) return failed(built.error);
+    const effectiveProvider = built.provider;
+    const effectiveVariablesSource = built.variables;
+
     let curlJson: any;
     try {
-      curlJson = curl2Json(provider.curl);
+      curlJson = curl2Json(effectiveProvider.curl);
     } catch (error) {
       return failed(`Failed to parse curl: ${messageOf(error)}`);
     }
@@ -138,23 +148,29 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     // each transport below attaches it, because a form field needs the blob and
     // a JSON body needs base64.
     const allVariables = Object.fromEntries(
-      Object.entries(selectedProvider.variables).map(([key, value]) => [
+      Object.entries(effectiveVariablesSource).map(([key, value]) => [
         key.toUpperCase(),
         value,
       ])
     ) as Record<string, string>;
 
-    // Prepare request
-    let url = replaceUrlPlaceholders(
-      deepVariableReplacer(curlJson.url || "", allVariables),
-      allVariables
-    );
+    // Prepare request. Prefer the URL exactly as written in the curl: curl2json
+    // flattens repeated query keys (Deepgram's repeated `language_hint`) into a
+    // single `params` entry, so re-building from `curlJson.params` silently
+    // dropped all but the last hint. The raw URL keeps every repetition.
+    const rawUrlMatch = effectiveProvider.curl.match(/https?:\/\/[^\s"'\\]+/);
+    let url = rawUrlMatch
+      ? replaceUrlPlaceholders(rawUrlMatch[0], allVariables)
+      : replaceUrlPlaceholders(
+          deepVariableReplacer(curlJson.url || "", allVariables),
+          allVariables
+        );
     const headers = deepVariableReplacer(curlJson.header || {}, allVariables);
     const formData = deepVariableReplacer(curlJson.form || {}, allVariables);
 
     // To Check if API accepts Binary Data
-    const isBinaryUpload = provider.curl.includes("--data-binary");
-    // Fetch URL Params
+    const isBinaryUpload = effectiveProvider.curl.includes("--data-binary");
+    // Fetch URL Params (custom fallback only — see rawUrlMatch above).
     const rawParams = curlJson.params || {};
     // Decode Them
     const decodedParams = Object.fromEntries(
@@ -166,10 +182,12 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     // Get the Parameters from allVariables
     const replacedParams = deepVariableReplacer(decodedParams, allVariables);
 
-    // Add query parameters to URL
-    const queryString = new URLSearchParams(replacedParams).toString();
-    if (queryString) {
-      url += (url.includes("?") ? "&" : "?") + queryString;
+    // Add query parameters to URL only when the raw URL was not available.
+    if (!rawUrlMatch) {
+      const queryString = new URLSearchParams(replacedParams).toString();
+      if (queryString) {
+        url += (url.includes("?") ? "&" : "?") + queryString;
+      }
     }
 
     let finalHeaders = { ...headers };
@@ -180,7 +198,8 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       new Blob([await audio.arrayBuffer()], { type: audio.type });
 
     const isForm =
-      provider.curl.includes("-F ") || provider.curl.includes("--form");
+      effectiveProvider.curl.includes("-F ") ||
+      effectiveProvider.curl.includes("--form");
     if (isForm) {
       const form = new FormData();
       const headerKeys = Object.keys(headers).map((k) =>
@@ -279,7 +298,7 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     // Extract transcription — exactly as configured, case-sensitively. The old
     // code lower-cased the first character, which turned Azure's `DisplayText`
     // into `displayText` and guaranteed an empty result (R4).
-    const path = provider.responseContentPath || "text";
+    const path = effectiveProvider.responseContentPath || "text";
     const raw = getByPath(data, path);
     // Only a string is speech. A path that lands on an object would otherwise be
     // stringified into "[object Object]" and passed off as a transcript.

@@ -1,9 +1,15 @@
 import { Button, Header, Input, Selection, TextInput } from "@/components";
 import { UseSettingsReturn } from "@/types";
+import {
+  getDefaultSttModel,
+  getSttProviderDefinition,
+  STT_VARIABLE_KEYS,
+} from "@/config";
 import curl2Json, { ResultJSON } from "@bany/curl-to-json";
 import { KeyIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SttStreamingStatus } from "./SttStreamingStatus";
+import { SttModelConfig } from "./SttModelConfig";
 
 export const Providers = ({
   allSttProviders,
@@ -40,6 +46,49 @@ export const Providers = ({
     return !getApiKeyValue().trim();
   };
 
+  const currentProvider = allSttProviders?.find(
+    (p) => p?.id === selectedSttProvider?.provider
+  );
+  const providerDef = getSttProviderDefinition(selectedSttProvider?.provider);
+  const isBuiltIn = !!providerDef && !currentProvider?.isCustom;
+
+  const renderVariableField = (variable: { key: string; value: string }) => {
+    const getVariableValue = () => {
+      if (!variable?.key || !selectedSttProvider?.variables) return "";
+      return selectedSttProvider.variables[variable.key] || "";
+    };
+    const providerLabel = currentProvider?.isCustom
+      ? "Custom Provider"
+      : selectedSttProvider?.provider;
+    return (
+      <div className="space-y-1" key={variable?.key}>
+        <Header
+          title={variable?.value || ""}
+          description={`add your preferred ${variable?.key?.replace(
+            /_/g,
+            " "
+          )} for ${providerLabel}`}
+        />
+        <TextInput
+          placeholder={`Enter ${providerLabel} ${
+            variable?.key?.replace(/_/g, " ") || "value"
+          }`}
+          value={getVariableValue()}
+          onChange={(value) => {
+            if (!variable?.key || !selectedSttProvider) return;
+            onSetSelectedSttProvider({
+              ...selectedSttProvider,
+              variables: {
+                ...selectedSttProvider.variables,
+                [variable.key]: value,
+              },
+            });
+          }}
+        />
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3">
       <div className="space-y-2">
@@ -63,9 +112,18 @@ export const Providers = ({
           })}
           placeholder="Choose your STT provider"
           onChange={(value) => {
+            const nextVars: Record<string, string> = {};
+            const nextModel = getDefaultSttModel(value);
+            if (getSttProviderDefinition(value) && nextModel) {
+              nextVars[STT_VARIABLE_KEYS.model] = nextModel.id;
+              nextVars[STT_VARIABLE_KEYS.languageMode] = nextModel.defaultMode;
+              const language =
+                nextModel.fixedLanguage ?? nextModel.defaultLanguage ?? "";
+              if (language) nextVars[STT_VARIABLE_KEYS.language] = language;
+            }
             onSetSelectedSttProvider({
               provider: value,
-              variables: {},
+              variables: nextVars,
             });
           }}
         />
@@ -84,9 +142,7 @@ export const Providers = ({
           <Header
             title="API Key"
             description={`Enter your ${
-              allSttProviders?.find(
-                (p) => p?.id === selectedSttProvider?.provider
-              )?.isCustom
+              currentProvider?.isCustom
                 ? "Custom Provider"
                 : selectedSttProvider?.provider
             } API key to authenticate and access STT models. Your key is stored locally and never shared.`}
@@ -175,57 +231,37 @@ export const Providers = ({
         </div>
       ) : null}
 
-      <div className="space-y-4 mt-2">
-        {sttVariables
-          ?.filter(
-            (variable) => variable?.key !== findKeyAndValue("api_key")?.key
-          )
-          .map((variable) => {
-            const getVariableValue = () => {
-              if (!variable?.key || !selectedSttProvider?.variables) return "";
-              return selectedSttProvider.variables[variable.key] || "";
-            };
-
-            return (
-              <div className="space-y-1" key={variable?.key}>
-                <Header
-                  title={variable?.value || ""}
-                  description={`add your preferred ${variable?.key?.replace(
-                    /_/g,
-                    " "
-                  )} for ${
-                    allSttProviders?.find(
-                      (p) => p?.id === selectedSttProvider?.provider
-                    )?.isCustom
-                      ? "Custom Provider"
-                      : selectedSttProvider?.provider
-                  }`}
-                />
-                <TextInput
-                  placeholder={`Enter ${
-                    allSttProviders?.find(
-                      (p) => p?.id === selectedSttProvider?.provider
-                    )?.isCustom
-                      ? "Custom Provider"
-                      : selectedSttProvider?.provider
-                  } ${variable?.key?.replace(/_/g, " ") || "value"}`}
-                  value={getVariableValue()}
-                  onChange={(value) => {
-                    if (!variable?.key || !selectedSttProvider) return;
-
-                    onSetSelectedSttProvider({
-                      ...selectedSttProvider,
-                      variables: {
-                        ...selectedSttProvider.variables,
-                        [variable.key]: value,
-                      },
-                    });
-                  }}
-                />
-              </div>
-            );
-          })}
-      </div>
+      {isBuiltIn && providerDef ? (
+        <>
+          <div className="space-y-4 mt-2">
+            {providerDef.visibleCredentialVariables
+              .map((key) => findKeyAndValue(key))
+              .filter((variable): variable is { key: string; value: string } =>
+                !!variable
+              )
+              .map(renderVariableField)}
+          </div>
+          <SttModelConfig
+            providerId={providerDef.providerId}
+            variables={selectedSttProvider?.variables ?? {}}
+            onChange={(nextVariables) => {
+              if (!selectedSttProvider) return;
+              onSetSelectedSttProvider({
+                ...selectedSttProvider,
+                variables: nextVariables,
+              });
+            }}
+          />
+        </>
+      ) : (
+        <div className="space-y-4 mt-2">
+          {sttVariables
+            ?.filter(
+              (variable) => variable?.key !== findKeyAndValue("api_key")?.key
+            )
+            .map(renderVariableField)}
+        </div>
+      )}
     </div>
   );
 };

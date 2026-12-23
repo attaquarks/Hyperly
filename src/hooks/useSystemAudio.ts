@@ -9,7 +9,10 @@ import { readAecEnabled } from "@/lib/aec";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "@/contexts";
 import { fetchSTT, fetchAIResponse } from "@/lib/functions";
-import { resolveSttStreamConfig } from "@/lib/byok";
+import {
+  resolveSttStreamConfig,
+  type SttStreamSessionConfig,
+} from "@/lib/byok";
 import { captureOwnership, type CaptureToken } from "@/lib/capture-owner";
 import { SpeechBlockQueue } from "@/lib/speech-block-queue";
 import { getTranscriptStore } from "@/lib/database/transcript-adapter";
@@ -274,11 +277,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     new MicUtteranceAssembler()
   );
   const micFlushTimerRef = useRef<number | null>(null);
-  const micStreamConfigRef = useRef<{
-    base_url: string;
-    api_key: string;
-    model: string;
-  } | null>(null);
+  const micStreamConfigRef = useRef<SttStreamSessionConfig | null>(null);
   // Fresh handle for the registered-once streaming flush path.
   const submitUtteranceRef = useRef<
     ((text: string) => Promise<void>) | null
@@ -854,11 +853,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     }).catch(() => {});
   };
 
-  const startMicStream = async (config: {
-    base_url: string;
-    api_key: string;
-    model: string;
-  }): Promise<void> => {
+  const startMicStream = async (config: SttStreamSessionConfig): Promise<void> => {
     micStreamConfigRef.current = config;
     try {
       await invoke("configure_stt_streaming", {
@@ -866,6 +861,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           base_url: config.base_url,
           api_key: config.api_key,
           model: config.model,
+          protocol: config.protocol ?? "deepgram",
+          language: config.language ?? null,
+          language_hints: config.language_hints ?? [],
+          multilingual_mode: config.multilingual_mode ?? false,
+          prompt: config.prompt ?? null,
+          keywords: config.keywords ?? [],
         },
         channel: "microphone",
       });
@@ -2273,6 +2274,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
               base_url: streamSessionConfig.base_url,
               api_key: streamSessionConfig.api_key,
               model: streamSessionConfig.model,
+              protocol: streamSessionConfig.protocol ?? "deepgram",
+              language: streamSessionConfig.language ?? null,
+              language_hints: streamSessionConfig.language_hints ?? [],
+              multilingual_mode: streamSessionConfig.multilingual_mode ?? false,
+              prompt: streamSessionConfig.prompt ?? null,
+              keywords: streamSessionConfig.keywords ?? [],
             },
             channel: "system",
           });

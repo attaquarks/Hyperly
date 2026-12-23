@@ -23,7 +23,13 @@ export const SttStreamingStatus = () => {
   const variables = selectedSttProvider?.variables;
   const apiKey = variables?.api_key || variables?.API_KEY || "";
   const providerId = provider?.id ?? "";
-  const capable = isStreamingCapableStt(provider);
+  const capable = isStreamingCapableStt(provider, variables);
+  const resolvedStreamConfig = capable
+    ? resolveSttStreamConfig(provider, variables)
+    : null;
+  const configKey = resolvedStreamConfig
+    ? `${resolvedStreamConfig.protocol ?? "deepgram"}|${resolvedStreamConfig.model}|${resolvedStreamConfig.language ?? ""}|${(resolvedStreamConfig.language_hints ?? []).join(",")}|${resolvedStreamConfig.multilingual_mode ? "multi" : ""}`
+    : "";
 
   useEffect(() => {
     if (!capable) {
@@ -43,6 +49,12 @@ export const SttStreamingStatus = () => {
         baseUrl: config.base_url,
         apiKey: config.api_key,
         model: config.model,
+        protocol: config.protocol ?? "deepgram",
+        language: config.language ?? null,
+        languageHints: config.language_hints ?? [],
+        multilingualMode: config.multilingual_mode ?? false,
+        prompt: config.prompt ?? null,
+        keywords: config.keywords ?? [],
       }
     )
       .then((outcome) => {
@@ -55,7 +67,13 @@ export const SttStreamingStatus = () => {
     return () => {
       cancelled = true;
     };
-  }, [capable, providerId, apiKey, provider?.curl]);
+  }, [
+    capable,
+    providerId,
+    apiKey,
+    provider?.curl,
+    configKey,
+  ]);
 
   if (!capable) return null;
 
