@@ -27,6 +27,8 @@ export interface ByokForm {
   model: string;
   /** AI only: stream the response token by token. */
   streaming: boolean;
+  /** AI only: include an image slot in the request template. */
+  supportsImages?: boolean;
 }
 
 /** Trim trailing slashes and a lone /v1 duplication guard for URL building. */
@@ -35,13 +37,16 @@ export const normalizeByokBase = (baseUrl: string): string =>
 
 const buildAiCurl = (form: ByokForm): string => {
   const base = normalizeByokBase(form.baseUrl);
+  const content = form.supportsImages
+    ? `[{"type": "text", "text": "{{TEXT}}"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,{{IMAGE}}"}}]`
+    : `"{{TEXT}}"`;
   return [
     `curl -X POST ${base}/chat/completions \\`,
     `  -H "Content-Type: application/json" \\`,
     `  -H "Authorization: Bearer ${form.apiKey}" \\`,
     `  -d '{`,
     `    "model": "${form.model}",`,
-    `    "messages": [{"role": "system", "content": "{{SYSTEM_PROMPT}}"}, {"role": "user", "content": "{{TEXT}}"}],`,
+    `    "messages": [{"role": "system", "content": "{{SYSTEM_PROMPT}}"}, {"role": "user", "content": ${content}}],`,
     `    "stream": ${form.streaming ? "true" : "false"}`,
     `  }'`,
   ].join("\n");
@@ -82,6 +87,7 @@ export const buildByokProvider = (
     responseContentPath: "choices[0].message.content",
     streaming: form.streaming,
     byok,
+    supportsImages: form.supportsImages === true,
   };
 };
 

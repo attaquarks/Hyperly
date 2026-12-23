@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import curl2Json from "@bany/curl-to-json";
-import { Trash2Icon } from "lucide-react";
+import { PencilIcon, Trash2Icon } from "lucide-react";
 import { Header } from "@/components";
 import { useApp } from "@/contexts";
+import type { TYPE_PROVIDER } from "@/types";
 import {
   getCustomAiProviders,
   removeCustomAiProvider,
@@ -19,7 +20,13 @@ import {
  * fallback for older curl-template customs. Deleting the CURRENTLY selected
  * provider resets the selection so no request targets a dead id.
  */
-export const CustomProviderList = ({ kind }: { kind: "ai" | "stt" }) => {
+export const CustomProviderList = ({
+  kind,
+  onEdit,
+}: {
+  kind: "ai" | "stt";
+  onEdit?: (provider: TYPE_PROVIDER) => void;
+}) => {
   const {
     loadData,
     selectedAIProvider,
@@ -65,7 +72,7 @@ export const CustomProviderList = ({ kind }: { kind: "ai" | "stt" }) => {
     <div className="space-y-1">
       <Header
         title="Your custom providers"
-        description="Saved on this machine. The trash icon removes a provider from the list."
+        description="Saved on this machine. The pencil edits a provider; the trash icon removes it."
       />
       {providers.map((provider) => {
         const derived = (() => {
@@ -88,14 +95,26 @@ export const CustomProviderList = ({ kind }: { kind: "ai" | "stt" }) => {
                 {provider.streaming ? " • streaming" : ""}
               </span>
             </span>
-            <button
-              type="button"
-              aria-label={`Delete ${provider.name || derived}`}
-              onClick={() => void remove(provider.id as string)}
-              className="text-red-500 hover:text-red-400"
-            >
-              <Trash2Icon className="size-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {onEdit && (
+                <button
+                  type="button"
+                  aria-label={`Edit ${provider.name || derived}`}
+                  onClick={() => onEdit(provider)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <PencilIcon className="size-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Delete ${provider.name || derived}`}
+                onClick={() => void remove(provider.id as string)}
+                className="text-red-500 hover:text-red-400"
+              >
+                <Trash2Icon className="size-4" />
+              </button>
+            </div>
           </div>
         );
       })}

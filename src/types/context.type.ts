@@ -54,4 +54,8 @@ export type IContextType = {
   setCursorType: (type: CursorType) => void;
   supportsImages: boolean;
   setSupportsImages: (value: boolean) => void;
+  /** Persist the vision capability for a provider/model (used by the
+   * dashboard's vision toggle and check). Returns false when the provider's
+   * template cannot carry images. */
+  setProviderVisionSupport: (providerId: string, supported: boolean) => boolean;
 };
