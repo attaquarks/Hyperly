@@ -117,8 +117,7 @@ export const Providers = ({
             if (getSttProviderDefinition(value) && nextModel) {
               nextVars[STT_VARIABLE_KEYS.model] = nextModel.id;
               nextVars[STT_VARIABLE_KEYS.languageMode] = nextModel.defaultMode;
-              const language =
-                nextModel.fixedLanguage ?? nextModel.defaultLanguage ?? "";
+              const language = nextModel.defaultLanguage ?? "";
               if (language) nextVars[STT_VARIABLE_KEYS.language] = language;
             }
             onSetSelectedSttProvider({

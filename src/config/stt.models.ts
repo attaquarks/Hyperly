@@ -1,17 +1,16 @@
 import {
-  AZURE_REALTIME_LOCALES,
+  ASSEMBLYAI_STREAMING_LANGUAGES,
   DEEPGRAM_NOVA2_LANGUAGES,
-  DEEPGRAM_NOVA2_MULTILINGUAL_LANGUAGES,
   DEEPGRAM_NOVA3_MONOLINGUAL_LANGUAGES,
-  DEEPGRAM_NOVA3_MULTILINGUAL_LANGUAGES,
   ELEVENLABS_LANGUAGES,
-  GOOGLE_CHIRP3_LANGUAGES,
-  IBM_LARGE_SPEECH_MODELS,
+  GEMINI_LIVE_LANGUAGES,
   WHISPER_LANGUAGES,
-  languageLabel,
 } from "./stt.languages.ts";
 
-export type SttLanguageMode = "auto" | "single" | "multilingual";
+/** The product exposes exactly two language modes: native auto-detect or one
+ * fixed language. Multilingual/hint configuration was removed — every provider
+ * auto-detects natively. */
+export type SttLanguageMode = "auto" | "single";
 
 /**
  * "tested" = a Hyperly guard/integration test exercises this path,
@@ -33,9 +32,26 @@ export interface SttModelCapabilities {
   nativeScript: SttCapability;
   streaming: SttCapability;
   interimResults: SttCapability;
-  languageHints: SttCapability;
   diarization: SttCapability;
   wordTimestamps: SttCapability;
+}
+
+/**
+ * Where a streaming adapter has actually been proven. Capability statuses and
+ * the matrix the UI renders are derived from this, so nothing is advertised as
+ * live-verified without a recorded verification:
+ *
+ * - `handshake`: the WebSocket upgrade (URL + auth) matches the provider docs.
+ * - `protocolTests`: Hyperly's protocol-level tests exercise this wire schema
+ *   (the Rust `streaming-stt` mock-socket tests).
+ * - `liveAudio`: a real round-trip against the provider's live endpoint was
+ *   performed (only ElevenLabs Scribe v3 so far).
+ */
+export interface SttStreamingVerification {
+  handshake: boolean;
+  protocolTests: boolean;
+  liveAudio: boolean;
+  note?: string;
 }
 
 export interface SttAdvancedParam {
@@ -57,17 +73,14 @@ export interface SttModelDefinition {
   languageModes: SttLanguageMode[];
   defaultMode: SttLanguageMode;
   defaultLanguage?: string;
-  languageHintModes?: SttLanguageMode[];
-  languageHintCodes?: readonly string[];
-  multilingualRequiresPrimary?: boolean;
-  multilingualRequiresHints?: boolean;
   languageListVerified: boolean;
   languageNote?: string;
-  fixedLanguage?: string;
   /** WebSocket protocol adapter implemented in `streaming-stt`. */
-  streamingProtocol?: "deepgram" | "elevenlabs" | "openai" | "ibm" | "azure-mai";
+  streamingProtocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini";
   /** Model id used by the streaming API when it differs from the batch model. */
   streamingModelId?: string;
+  /** What has actually been verified for this model's streaming adapter. */
+  streamingVerification?: SttStreamingVerification;
   capabilities: SttModelCapabilities;
   advancedParams?: SttAdvancedParam[];
   note?: string;
@@ -85,8 +98,17 @@ export const STT_VARIABLE_KEYS = {
   model: "model",
   languageMode: "stt_language_mode",
   language: "stt_language",
-  languageHints: "stt_language_hints",
 } as const;
+
+/**
+ * Variables from the removed multilingual/hint UI. They are silently ignored
+ * during validation (no error for a stale saved value) and are never emitted
+ * into a request.
+ */
+export const LEGACY_IGNORED_KEYS = [
+  "stt_language_hints",
+  "stt_multilingual_mode",
+] as const;
 
 const cap = (status: SttCapabilityStatus, note?: string): SttCapability =>
   note ? { status, note } : { status };
@@ -99,19 +121,17 @@ const baseCapabilities = (): SttModelCapabilities => ({
   nativeScript: cap("unsupported"),
   streaming: cap("unsupported"),
   interimResults: cap("unsupported"),
-  languageHints: cap("unsupported"),
   diarization: cap("unsupported"),
   wordTimestamps: cap("unsupported"),
 });
 
 const whisper = WHISPER_LANGUAGES as readonly string[];
 const eleven = ELEVENLABS_LANGUAGES as readonly string[];
-const google = GOOGLE_CHIRP3_LANGUAGES as readonly string[];
-const azure = AZURE_REALTIME_LOCALES as readonly string[];
-const nova3Multi = DEEPGRAM_NOVA3_MULTILINGUAL_LANGUAGES as readonly string[];
+const assemblyai = ASSEMBLYAI_STREAMING_LANGUAGES as readonly string[];
+const geminiLive = GEMINI_LIVE_LANGUAGES as readonly string[];
 const nova3Mono = DEEPGRAM_NOVA3_MONOLINGUAL_LANGUAGES as readonly string[];
 const nova2Mono = DEEPGRAM_NOVA2_LANGUAGES as readonly string[];
-const nova2Multi = DEEPGRAM_NOVA2_MULTILINGUAL_LANGUAGES as readonly string[];
+
 const PROMPT_PARAM = (description: string, placeholder: string): SttAdvancedParam => ({
   key: "stt_prompt",
   label: "Transcription prompt",
@@ -119,6 +139,145 @@ const PROMPT_PARAM = (description: string, placeholder: string): SttAdvancedPara
   kind: "text",
   placeholder,
 });
+
+const KEYWORDS_PARAM = (): SttAdvancedParam => ({
+  key: "stt_keywords",
+  label: "Keywords",
+  description: "Optional comma-separated literal terms expected in the audio.",
+  kind: "text",
+  placeholder: "e.g. Hyperly, AC-42, billing",
+});
+
+const deepgramModels: SttModelDefinition[] = [
+  {
+    id: "nova-3",
+    providerId: "deepgram-stt",
+    label: "Nova-3",
+    streamingProtocol: "deepgram",
+    languages: nova3Mono,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote:
+      "Nova-3 monolingual supports Urdu (`ur`). Auto-detect sends Deepgram's `language=multi`, which covers 55 languages and does NOT include Urdu.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "WebSocket engine + mock-socket integration tests in `streaming-stt`. Live round-trip not performed (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "`language=multi` auto-detects."),
+      urdu: cap("documented", "Monolingual `ur` only — not in Nova-3's 55-language `multi` set."),
+      nativeScript: cap("documented"),
+      streaming: cap("tested", "WebSocket engine + mock integration tests in `streaming-stt`."),
+      interimResults: cap("tested", "Interim/final lifecycle exercised by streaming tests."),
+      diarization: cap("documented", "Batch `diarize`; not surfaced here."),
+      wordTimestamps: cap("documented", "Word timings returned; not surfaced here."),
+    },
+    note: "Streaming only: the WebSocket listen protocol is the sole request path.",
+  },
+  {
+    id: "nova-2",
+    providerId: "deepgram-stt",
+    label: "Nova-2",
+    streamingProtocol: "deepgram",
+    languages: nova2Mono,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote:
+      "Nova-2 has no Urdu. Auto-detect relies on Deepgram's `language=multi`, documented for Nova-2 as English + Spanish only.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "Same Deepgram WebSocket engine as Nova-3; mock/protocol-tested only (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "`language=multi`; Nova-2 documents English + Spanish for multi."),
+      nativeScript: cap("documented"),
+      streaming: cap("tested", "Same Deepgram WebSocket engine."),
+      interimResults: cap("tested", "Interim/final lifecycle exercised by streaming tests."),
+      diarization: cap("documented"),
+      wordTimestamps: cap("documented"),
+    },
+    note: "Streaming only. Nova-2 does not document the same auto-detect coverage as Nova-3.",
+  },
+];
+
+const elevenlabsModels: SttModelDefinition[] = [
+  {
+    id: "scribe_v3",
+    providerId: "elevenlabs-stt",
+    label: "Scribe v3 (recommended)",
+    streamingProtocol: "elevenlabs",
+    streamingModelId: "scribe_v3_live",
+    languages: eleven,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote:
+      "90+ languages including Urdu (`ur`). Scribe v2 published WER for Urdu is in the >25–50% tier; v3 claims lower WER but no per-language table is shown here.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: true,
+      note: "LIVE round-trip verified (TTS→STT): partials + committed transcript.",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "Automatic when `language_code` is omitted."),
+      urdu: cap("documented", "Urdu (urd) is in the supported list."),
+      nativeScript: cap("documented", "Transcribes in the spoken language; no translation."),
+      diarization: cap("documented", "`diarize` parameter; not surfaced here."),
+      wordTimestamps: cap("documented", "Word timestamps available; not surfaced here."),
+      streaming: cap("tested", "Realtime WebSocket adapter (`scribe_v3_live`): message_type/audio_base_64 chunks, commit_strategy=vad. LIVE round-trip verified (TTS→STT, partials + committed transcript)."),
+      interimResults: cap("tested", "partial_transcript events drive live text; committed_transcript is final."),
+    },
+    advancedParams: [
+      {
+        key: "stt_numbers_format",
+        label: "Numbers format",
+        description: "Scribe v3 only: digits or words; omit to let the model choose.",
+        kind: "select",
+        options: [
+          // Radix Select forbids empty-string item values — the "unset" state
+          // is a sentinel the streaming config maps to omitting the parameter.
+          { label: "Model chooses (default)", value: "model-chooses" },
+          { label: "Digits", value: "digits" },
+          { label: "Words", value: "words" },
+        ],
+      },
+    ],
+    note: "Streaming uses the Scribe v3 Live WebSocket (scribe_v3_live); batch requests are disabled.",
+  },
+  {
+    id: "scribe_v2",
+    providerId: "elevenlabs-stt",
+    label: "Scribe v2 (legacy)",
+    legacy: true,
+    languages: eleven,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented"),
+      urdu: cap("documented", "Supported; published WER tier is Moderate (>25–50%)."),
+      nativeScript: cap("documented"),
+      diarization: cap("documented"),
+      wordTimestamps: cap("documented"),
+    },
+    note: "Legacy batch-only model: no streaming adapter, and batch requests are disabled for ElevenLabs.",
+  },
+];
 
 const openaiModels: SttModelDefinition[] = [
   {
@@ -128,37 +287,31 @@ const openaiModels: SttModelDefinition[] = [
     streamingProtocol: "openai",
     streamingModelId: "gpt-live-transcribe",
     languages: whisper,
-    languageModes: ["auto", "single", "multilingual"],
+    languageModes: ["auto", "single"],
     defaultMode: "auto",
     defaultLanguage: "en",
-    languageHintModes: ["multilingual"],
-    languageHintCodes: whisper,
-    multilingualRequiresHints: true,
     languageListVerified: false,
     languageNote:
-      "OpenAI does not publish a per-model language list. `languages` accepts ISO 639-1 codes and rejects unsupported ones; suggestions use Whisper's language set.",
+      "OpenAI does not publish a per-model language list. `language` accepts ISO 639-1 codes and rejects unsupported ones; suggestions use Whisper's language set.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "Realtime adapter (`gpt-live-transcribe`) built per the official transcription guide: session.update shape, 24 kHz resample, client commit at the silence gate. Mock/protocol-tested only (no credentials).",
+    },
     capabilities: {
       ...baseCapabilities(),
       languageDetection: cap("documented", "Response includes detected languages."),
-      multilingualTranscription: cap("documented", "Multiple language hints for multilingual audio."),
-      codeSwitching: cap("documented", "Model docs state language hints improve code-switching."),
       urdu: cap("documented", "ISO 639-1 `ur` fits the documented format; accuracy unverified per OpenAI (no published list)."),
       nativeScript: cap("documented", "Original language, no translation."),
-      languageHints: cap("documented", "Repeated `languages[]` multipart field."),
-      streaming: cap("documented", "Realtime WebSocket adapter (`gpt-live-transcribe`) built per the official transcription guide: session.update shape, 24 kHz resample, client commit at the silence gate. Schema unit-tested; NOT live-verified (no key). Batch uses gpt-transcribe."),
+      streaming: cap("documented", "Realtime WebSocket adapter (`gpt-live-transcribe`) built per the official transcription guide: session.update shape, 24 kHz resample, client commit at the silence gate. Schema unit-tested; NOT live-verified (no key)."),
       interimResults: cap("tested", "Realtime transcription delta events are accumulated per item."),
     },
     advancedParams: [
       PROMPT_PARAM("Optional context or spelling guidance.", "e.g. product names, domain terms"),
-      {
-        key: "stt_keywords",
-        label: "Keywords",
-        description: "Optional comma-separated literal terms expected in the audio.",
-        kind: "text",
-        placeholder: "e.g. Hyperly, AC-42, billing",
-      },
+      KEYWORDS_PARAM(),
     ],
-    note: "Streaming uses the Realtime WebSocket with gpt-live-transcribe; batch uses gpt-transcribe.",
+    note: "Streaming uses the Realtime WebSocket with gpt-live-transcribe; batch requests are disabled.",
   },
   {
     id: "whisper-1",
@@ -179,15 +332,136 @@ const openaiModels: SttModelDefinition[] = [
       wordTimestamps: cap("documented", "`verbose_json` + word granularities; not surfaced here."),
     },
     advancedParams: [PROMPT_PARAM("Optional prompt (limit: 224 tokens).", "Optional spelling/context hint")],
-    note: "OpenAI does not support streaming for whisper-1.",
+    note: "OpenAI does not support streaming for whisper-1, and batch requests are disabled.",
   },
 ];
 
-const groqModels: SttModelDefinition[] = ["whisper-large-v3", "whisper-large-v3-turbo"].map(
+const assemblyaiModels: SttModelDefinition[] = [
+  {
+    id: "assemblyai-stt-3-7-realtime-agent",
+    providerId: "assemblyai-stt",
+    label: "Universal 3.7 Realtime Agent (recommended)",
+    streamingProtocol: "assemblyai",
+    languages: assemblyai,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote:
+      "32 streaming languages (bare ISO 639-1 codes) including Urdu (`ur`). No batch API is used.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "v3 WebSocket: `Authorization: <key>` without Bearer, raw binary PCM s16le, `ForceEndpoint` on commit. Mock/protocol-tested only (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "`language_detection=true` in the streaming URL; server reports `language_code`."),
+      urdu: cap("documented", "Urdu (`ur`) is in the streaming language table."),
+      nativeScript: cap("documented"),
+      streaming: cap("documented", "v3 WebSocket adapter (streaming.assemblyai.com/v3/ws). Mock/protocol-tested; NOT live-verified (no key)."),
+      interimResults: cap("tested", "`Turn` events with `end_of_turn=false` drive live text; `end_of_turn=true` is final."),
+    },
+    note: "Streaming only (AssemblyAI realtime agent model).",
+  },
+  {
+    id: "assemblyai-stt-3-7-realtime",
+    providerId: "assemblyai-stt",
+    label: "Universal 3.7 Realtime",
+    streamingProtocol: "assemblyai",
+    languages: assemblyai,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote: "32 streaming languages including Urdu (`ur`).",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "Same v3 WebSocket adapter as the realtime-agent model; mock/protocol-tested only (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "`language_detection=true` in the streaming URL."),
+      urdu: cap("documented", "Urdu (`ur`) is in the streaming language table."),
+      nativeScript: cap("documented"),
+      streaming: cap("documented", "v3 WebSocket adapter. Mock/protocol-tested; NOT live-verified (no key)."),
+      interimResults: cap("tested", "`Turn` events drive live/final text."),
+    },
+    note: "Streaming only.",
+  },
+  {
+    id: "universal-3-6-pro",
+    providerId: "assemblyai-stt",
+    label: "Universal 3.6 Pro",
+    streamingProtocol: "assemblyai",
+    languages: assemblyai,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en",
+    languageListVerified: true,
+    languageNote: "32 streaming languages including Urdu (`ur`).",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "Same v3 WebSocket adapter; mock/protocol-tested only (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "`language_detection=true` in the streaming URL."),
+      urdu: cap("documented", "Urdu (`ur`) is in the streaming language table."),
+      nativeScript: cap("documented"),
+      streaming: cap("documented", "v3 WebSocket adapter. Mock/protocol-tested; NOT live-verified (no key)."),
+      interimResults: cap("tested", "`Turn` events drive live/final text."),
+    },
+    note: "Streaming only.",
+  },
+];
+
+const geminiModels: SttModelDefinition[] = [
+  {
+    id: "gemini-transcribe-live-1",
+    providerId: "gemini-stt",
+    label: "Gemini Transcribe Live 1",
+    streamingProtocol: "gemini",
+    languages: geminiLive,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "en-US",
+    languageListVerified: true,
+    languageNote:
+      "82 BCP-47 locales exactly as Gemini's Live API documents them. Urdu is not among them, so it is not offered.",
+    streamingVerification: {
+      handshake: true,
+      protocolTests: true,
+      liveAudio: false,
+      note: "BidiGenerateContent: `setup` frame gated on `setupComplete`, base64 PCM16 16 kHz text frames. Mock/protocol-tested only (no credentials).",
+    },
+    capabilities: {
+      ...baseCapabilities(),
+      languageDetection: cap("documented", "An empty `languageCodes` list means native auto-detection."),
+      nativeScript: cap("documented"),
+      streaming: cap("documented", "Gemini Live BidiGenerateContent adapter (setup/gated audio, interim + final input transcription). Mock/protocol-tested; NOT live-verified (no key)."),
+      interimResults: cap("tested", "`interimInputTranscription` drives live text; `inputTranscription` is final."),
+    },
+    note: "Streaming only (Gemini Live BidiGenerateContent).",
+  },
+];
+
+const groqModels: SttModelDefinition[] = [
+  "whisper-large-v3-turbo",
+  "whisper-large-v3",
+].map(
   (id): SttModelDefinition => ({
     id,
     providerId: "groq",
-    label: `${id} (Multilingual)`,
+    label:
+      id === "whisper-large-v3-turbo"
+        ? "whisper-large-v3-turbo (default)"
+        : "whisper-large-v3 (accuracy)",
     languages: whisper,
     languageModes: ["auto", "single"],
     defaultMode: "auto",
@@ -202,227 +476,23 @@ const groqModels: SttModelDefinition[] = ["whisper-large-v3", "whisper-large-v3-
       nativeScript: cap("documented", "Whisper transcribes in the source language."),
       wordTimestamps: cap("documented", "`verbose_json` + granularities; not surfaced here."),
     },
-    advancedParams: [PROMPT_PARAM("Optional hint to guide spelling or style (limit: 224 tokens).", "Optional spelling/context hint")],
-    note: id === "whisper-large-v3-turbo" ? "Transcription only. Batch only." : "Transcription and translation endpoint. Batch only.",
-  })
-);
-
-const elevenlabsModels: SttModelDefinition[] = [
-  {
-    id: "scribe_v3",
-    providerId: "elevenlabs-stt",
-    label: "Scribe v3 (recommended)",
-    streamingProtocol: "elevenlabs",
-    streamingModelId: "scribe_v3_live",
-    languages: eleven,
-    languageModes: ["auto", "single", "multilingual"],
-    defaultMode: "auto",
-    defaultLanguage: "en",
-    languageHintModes: ["multilingual"],
-    languageHintCodes: eleven,
-    multilingualRequiresPrimary: true,
-    // Streaming `multilang_mode=true` works without hints; the BATCH request
-    // still requires secondary_language_codes (enforced in the request builder).
-    multilingualRequiresHints: false,
-    languageListVerified: true,
-    languageNote:
-      "90+ languages including Urdu (`ur`). Scribe v2 published WER for Urdu is in the >25–50% tier; v3 claims lower WER but no per-language table is shown here.",
-    capabilities: {
-      ...baseCapabilities(),
-      languageDetection: cap("documented", "Automatic when `language_code` is omitted."),
-      multilingualTranscription: cap("documented", "`secondary_language_codes` for mixed-language audio."),
-      codeSwitching: cap("documented", "Primary `language_code` + repeated `secondary_language_codes`."),
-      urdu: cap("documented", "Urdu (urd) is in the supported list."),
-      nativeScript: cap("documented", "Transcribes in the spoken language; no translation."),
-      languageHints: cap("documented", "`secondary_language_codes` repeated form field; requires `language_code`."),
-      diarization: cap("documented", "`diarize` parameter; not surfaced here."),
-      wordTimestamps: cap("documented", "Word timestamps available; not surfaced here."),
-      streaming: cap("tested", "Realtime WebSocket adapter (`scribe_v3_live`): message_type/audio_base_64 chunks, commit_strategy=vad. LIVE round-trip verified (TTS→STT, partials + committed transcript). Batch uses scribe_v3."),
-      interimResults: cap("tested", "partial_transcript events drive live text; committed_transcript is final."),
-    },
     advancedParams: [
-      {
-        key: "stt_numbers_format",
-        label: "Numbers format",
-        description: "Scribe v3 only: digits or words; omit to let the model choose.",
-        kind: "select",
-        options: [
-          // Radix Select forbids empty-string item values — the "unset" state
-          // is a sentinel the request builder maps to omitting the parameter.
-          { label: "Model chooses (default)", value: "model-chooses" },
-          { label: "Digits", value: "digits" },
-          { label: "Words", value: "words" },
-        ],
-      },
+      PROMPT_PARAM("Optional hint to guide spelling or style (limit: 224 tokens).", "Optional spelling/context hint"),
     ],
-    note: "Batch uses scribe_v3; streaming uses the Scribe v3 Live WebSocket (scribe_v3_live).",
-  },
-  {
-    id: "scribe_v2",
-    providerId: "elevenlabs-stt",
-    label: "Scribe v2 (legacy)",
-    legacy: true,
-    languages: eleven,
-    languageModes: ["auto", "single"],
-    defaultMode: "auto",
-    defaultLanguage: "en",
-    languageListVerified: true,
-    capabilities: {
-      ...baseCapabilities(),
-      languageDetection: cap("documented"),
-      urdu: cap("documented", "Supported; published WER tier is Moderate (>25–50%)."),
-      nativeScript: cap("documented"),
-      diarization: cap("documented"),
-      wordTimestamps: cap("documented"),
-    },
-    note: "`secondary_language_codes` and `numbers_format` are rejected for Scribe v2.",
-  },
-];
-const googleModels: SttModelDefinition[] = [
-  {
-    id: "chirp_3",
-    providerId: "google-stt",
-    label: "Chirp 3",
-    languages: google,
-    languageModes: ["auto", "single"],
-    defaultMode: "auto",
-    defaultLanguage: "en-US",
-    languageHintModes: ["auto"],
-    languageHintCodes: google,
-    languageListVerified: true,
-    languageNote:
-      "Requires API V2 on a regional endpoint. `language_codes=[\"auto\"]` detects the dominant language; expected locales restrict detection. Not a code-switching model.",
-    capabilities: {
-      ...baseCapabilities(),
-      languageDetection: cap("documented", "`language_codes: [\"auto\"]`; detected locale returned per result."),
-      multilingualTranscription: cap(
-        "unsupported",
-        "Not claimed: Chirp 3 infers the dominant language; multiple locales are expected-locale hints, not multilingual/code-switching transcription."
-      ),
-      urdu: cap("documented", "`ur-PK` is listed for chirp_3 in the V2 languages table."),
-      nativeScript: cap("documented"),
-      languageHints: cap("documented", "Expected-locale hints via `language_codes`; dominant language only."),
-      diarization: cap("documented", "Recognize/BatchRecognize only; not surfaced here."),
-      wordTimestamps: cap("documented", "Recognize/BatchRecognize only; not surfaced here."),
-    },
-    note: "Hyperly calls V2 REST Recognize (batch). StreamingRecognize is gRPC-only (no WebSocket API) and is not implemented; streaming stays batch-only.",
-  },
-];
-
-const deepgramModels: SttModelDefinition[] = [
-  {
-    id: "nova-3",
-    providerId: "deepgram-stt",
-    label: "Nova-3",
-    streamingProtocol: "deepgram",
-    languages: nova3Mono,
-    languageModes: ["auto", "single", "multilingual"],
-    defaultMode: "auto",
-    defaultLanguage: "en",
-    languageHintModes: ["auto", "multilingual"],
-    languageHintCodes: nova3Multi,
-    languageListVerified: true,
-    languageNote:
-      "Nova-3 monolingual supports Urdu (`ur`). Nova-3 multilingual (`language=multi`) supports 55 languages and does NOT include Urdu; hints only apply with `language=multi`.",
-    capabilities: {
-      ...baseCapabilities(),
-      languageDetection: cap("documented", "`language=multi` auto-detects; optional `language_hint` biases detection."),
-      multilingualTranscription: cap("documented", "55-language multilingual model; Urdu not included."),
-      codeSwitching: cap("documented", "Mid-conversation switching documented for multilingual Nova-3; excludes Urdu."),
-      urdu: cap("documented", "Monolingual `ur` only — not in Nova-3 multilingual/code-switching mode."),
-      nativeScript: cap("documented"),
-      streaming: cap("tested", "WebSocket engine + mock integration tests in `streaming-stt`."),
-      interimResults: cap("tested", "Interim/final lifecycle exercised by streaming tests."),
-      languageHints: cap("documented", "`language_hint` query param, only with `language=multi`."),
-      diarization: cap("documented", "Batch `diarize`; not surfaced here."),
-      wordTimestamps: cap("documented", "Word timings returned; not surfaced here."),
-    },
-    note: "Batch and streaming both use `/v1/listen`; streaming gets the same language settings.",
-  },
-  {
-    id: "nova-2",
-    providerId: "deepgram-stt",
-    label: "Nova-2",
-    streamingProtocol: "deepgram",
-    languages: nova2Mono,
-    languageModes: ["single", "multilingual"],
-    defaultMode: "single",
-    defaultLanguage: "en",
-    languageHintCodes: nova2Multi,
-    languageListVerified: true,
-    languageNote:
-      "Nova-2 multilingual (`language=multi`) is documented as Spanish + English only. Nova-2 does not support `language_hint`.",
-    capabilities: {
-      ...baseCapabilities(),
-      multilingualTranscription: cap("documented", "`language=multi` supports English + Spanish only."),
-      codeSwitching: cap("documented", "Documented multilingual code-switching on Nova-2; English + Spanish only."),
-      nativeScript: cap("documented"),
-      streaming: cap("tested", "Same Deepgram WebSocket engine."),
-      interimResults: cap("tested", "Interim/final lifecycle exercised by streaming tests."),
-      diarization: cap("documented"),
-      wordTimestamps: cap("documented"),
-    },
-    note: "No automatic-detection mode advertised for Nova-2 (not documented like Nova-3).",
-  },
-];
-
-const azureModels: SttModelDefinition[] = [
-  {
-    id: "conversation-rest",
-    providerId: "azure-stt",
-    label: "Conversation (REST)",
-    streamingProtocol: "azure-mai",
-    languages: azure,
-    languageModes: ["single"],
-    defaultMode: "single",
-    defaultLanguage: "en-US",
-    languageListVerified: true,
-    languageNote:
-      "Locales from Azure's real-time transcription table; Urdu is `ur-IN` (there is no `ur-PK` row).",
-    capabilities: {
-      ...baseCapabilities(),
-      urdu: cap("documented", "Supported as `ur-IN` by Azure real-time transcription."),
-      nativeScript: cap("documented"),
-      streaming: cap("documented", "Voice Live WebSocket adapter per the 2026-06-01-preview reference (model= query, 24 kHz input, manual commit). Schema unit-tested; NOT live-verified (no key). Requires resource_name + deployment."),
-      interimResults: cap("tested", "intermediate/delta + completed events drive live/final text."),
-    },
     note:
-      "Batch uses the REST conversation endpoint (region). Streaming uses the documented MAI-Transcribe-2-Streaming Realtime WebSocket (preview) and requires `resource_name` + `deployment`; if missing, streaming falls back to batch.",
-  },
-];
-
-const ibmModels: SttModelDefinition[] = IBM_LARGE_SPEECH_MODELS.map(
-  (locale): SttModelDefinition => ({
-    id: locale,
-    providerId: "ibm-watson-stt",
-    label: `${languageLabel(locale)} — Large Speech Model (${locale})`,
-    streamingProtocol: "ibm",
-    languages: [locale],
-    fixedLanguage: locale,
-    languageModes: ["single"],
-    defaultMode: "single",
-    defaultLanguage: locale,
-    languageListVerified: true,
-    languageNote:
-      "Each IBM large speech model is named by locale and supports that language only. IBM does not list Urdu for current large/next-generation models.",
-    capabilities: {
-      ...baseCapabilities(),
-      nativeScript: cap("documented"),
-      streaming: cap("documented", "Watson `/v1/recognize` WebSocket adapter (start JSON, binary PCM, inactivity_timeout=-1). Schema unit-tested; NOT live-verified (no key)."),
-      interimResults: cap("tested", "Intermediate results (`final: false`) and final phrases (`final: true`) are parsed."),
-    },
-    note: "Batch `?model=<locale>` and WebSocket `/v1/recognize` both use the same IBM model id.",
+      id === "whisper-large-v3-turbo"
+        ? "Transcription only. Batch only."
+        : "Transcription and translation endpoint. Batch only.",
   })
 );
 
 export const STT_PROVIDER_DEFINITIONS: SttProviderDefinition[] = [
-  { providerId: "openai-whisper", displayName: "OpenAI", defaultModelId: "gpt-transcribe", models: openaiModels, visibleCredentialVariables: [] },
-  { providerId: "groq", displayName: "Groq Whisper", defaultModelId: "whisper-large-v3", models: groqModels, visibleCredentialVariables: [] },
-  { providerId: "elevenlabs-stt", displayName: "ElevenLabs", defaultModelId: "scribe_v3", models: elevenlabsModels, visibleCredentialVariables: [] },
-  { providerId: "google-stt", displayName: "Google Speech-to-Text", defaultModelId: "chirp_3", models: googleModels, visibleCredentialVariables: ["region", "project_id"] },
   { providerId: "deepgram-stt", displayName: "Deepgram", defaultModelId: "nova-3", models: deepgramModels, visibleCredentialVariables: [] },
-  { providerId: "azure-stt", displayName: "Azure Speech", defaultModelId: "conversation-rest", models: azureModels, visibleCredentialVariables: ["region", "resource_name", "deployment"] },
-  { providerId: "ibm-watson-stt", displayName: "IBM Watson", defaultModelId: "en-US", models: ibmModels, visibleCredentialVariables: [] },
+  { providerId: "elevenlabs-stt", displayName: "ElevenLabs", defaultModelId: "scribe_v3", models: elevenlabsModels, visibleCredentialVariables: [] },
+  { providerId: "openai-whisper", displayName: "OpenAI", defaultModelId: "gpt-transcribe", models: openaiModels, visibleCredentialVariables: [] },
+  { providerId: "assemblyai-stt", displayName: "AssemblyAI", defaultModelId: "assemblyai-stt-3-7-realtime-agent", models: assemblyaiModels, visibleCredentialVariables: [] },
+  { providerId: "gemini-stt", displayName: "Gemini Live", defaultModelId: "gemini-transcribe-live-1", models: geminiModels, visibleCredentialVariables: [] },
+  { providerId: "groq", displayName: "Groq Whisper", defaultModelId: "whisper-large-v3-turbo", models: groqModels, visibleCredentialVariables: [] },
 ];
 
 export const getSttProviderDefinition = (
@@ -453,10 +523,7 @@ export const getDefaultSttModel = (
 export const modelSupportsLanguage = (
   model: SttModelDefinition,
   code: string
-): boolean => {
-  if (model.fixedLanguage) return model.fixedLanguage === code;
-  return model.languages.includes(code);
-};
+): boolean => model.languages.includes(code);
 
 export const modelSupportsMode = (
   model: SttModelDefinition,
@@ -464,13 +531,5 @@ export const modelSupportsMode = (
 ): mode is SttLanguageMode =>
   (model.languageModes as string[]).includes(mode);
 
-export const modelSupportsHints = (
-  model: SttModelDefinition,
-  mode: SttLanguageMode
-): boolean =>
-  !!model.languageHintModes?.includes(mode) &&
-  model.capabilities.languageHints.status !== "unsupported";
-
 export const capabilitySupported = (capability: SttCapability): boolean =>
   capability.status !== "unsupported";
-

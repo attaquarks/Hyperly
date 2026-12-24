@@ -1,17 +1,19 @@
-// STT provider/model configuration + Urdu text compatibility guard (Phase 1).
+// STT provider/model configuration + Urdu text compatibility guard.
 //
 // Drives the REAL modules with an injected fetch (no network, no Tauri):
-//   A. Registry: every built-in provider has structured models, valid default
-//      language modes, honest capability states (tested|documented|unsupported),
-//      and Urdu is only advertised where the language list actually has it.
-//   B. Provider request configuration per provider: English, Urdu, auto-detect
-//      and multilingual modes produce the provider's REAL parameters (and the
-//      hardcoded English defaults are gone).
-//   C. Validation: unsupported language/model combinations, undocumented modes
-//      and invalid advanced parameters are rejected BEFORE any network call.
+//   A. Registry: six built-in providers — five streaming-only (Deepgram,
+//      ElevenLabs, OpenAI, AssemblyAI, Gemini Live) and Groq Whisper as the
+//      only batch provider. Azure, IBM and Google Chirp are gone. Every model
+//      declares only the two user-facing language modes (auto | single),
+//      honest capability states (tested|documented|unsupported), and Urdu is
+//      only advertised where the language list actually has it.
+//   B/C. Batch requests: streaming-only providers refuse with an explicit
+//      error (no hidden batch path) and Groq builds the documented multipart
+//      request. Validation rejects unsupported model/language/mode/advanced
+//      combinations BEFORE any network call; legacy hint variables are
+//      silently ignored.
 //   D. Streaming: every streaming-capable provider resolves a session config
-//      with the right protocol/model/language; batch-only providers (Google,
-//      Groq) resolve none.
+//      with the right protocol/model/language; Groq resolves none.
 //   E. Urdu text: native Urdu survives echo-align, mic-echo-dedup and the
 //      question gate; English behaviour is unchanged (regression).
 //
@@ -124,49 +126,109 @@ for (const def of sttModels.STT_PROVIDER_DEFINITIONS) {
 
 const nova3 = sttModels.getSttModelDefinition("deepgram-stt", "nova-3")!;
 check(
-  "Deepgram Nova-3: Urdu is monolingual-only, multilingual hints exclude it",
-  nova3.languages.includes("ur") && !nova3.languageHintCodes!.includes("ur"),
+  "Deepgram Nova-3: Urdu is monolingual-only (multi auto-detect excludes it)",
+  nova3.languages.includes("ur") &&
+    !sttModels
+      .getSttProviderDefinition("deepgram-stt")!
+      .models.flatMap((m: any) => m.languageModes)
+      .includes("multilingual" as any),
   () => `languages has ur=${nova3.languages.includes("ur")}`
 );
-const chirp3 = sttModels.getSttModelDefinition("google-stt", "chirp_3")!;
 check(
-  "Google Chirp 3 does not claim multilingual/code-switching",
-  chirp3.capabilities.multilingualTranscription.status === "unsupported" &&
-    chirp3.capabilities.codeSwitching.status === "unsupported",
-  () => `multi=${chirp3.capabilities.multilingualTranscription.status} switch=${chirp3.capabilities.codeSwitching.status}`
+  "Every model exposes exactly the two language modes auto|single",
+  sttModels.STT_PROVIDER_DEFINITIONS.every((def: any) =>
+    def.models.every(
+      (m: any) =>
+        m.languageModes.length === 2 &&
+        m.languageModes.includes("auto") &&
+        m.languageModes.includes("single")
+    )
+  ),
+  () => "a model exposes a mode other than auto|single"
 );
 check(
-  "Google and Groq have no streaming adapter (batch-only per docs)",
-  chirp3.streamingProtocol === undefined &&
-    sttModels
-      .getSttProviderDefinition("groq")!
-      .models.every((m: any) => m.streamingProtocol === undefined),
-  () => "streaming adapter present on a gRPC-only/batch-only provider"
+  "Removed providers (Azure, IBM Watson, Google Chirp) are absent",
+  !["azure-stt", "ibm-watson-stt", "google-stt"].some(
+    (id) =>
+      !!sttModels.getSttProviderDefinition(id) ||
+      providers.some((p: any) => p.id === id)
+  ),
+  () => "a removed provider is still registered"
+);
+check(
+  "Built-in provider list is the five streaming providers + Groq",
+  JSON.stringify(providers.map((p: any) => p.id)) ===
+    JSON.stringify([
+      "deepgram-stt",
+      "elevenlabs-stt",
+      "openai-whisper",
+      "assemblyai-stt",
+      "gemini-stt",
+      "groq",
+    ]),
+  () => `providers=${providers.map((p: any) => p.id).join(",")}`
+);
+const groqDef = sttModels.getSttProviderDefinition("groq")!;
+check(
+  "Groq is the only batch provider (no streaming adapter on any model)",
+  groqDef.models.every((m: any) => m.streamingProtocol === undefined) &&
+    sttModels.STT_PROVIDER_DEFINITIONS.filter(
+      (def: any) =>
+        def.providerId !== "groq" &&
+        def.models.some((m: any) => m.streamingProtocol !== undefined)
+    ).length === 5,
+  () => "streaming adapter present on Groq or missing on a streaming provider"
 );
 const scribe3 = sttModels.getSttModelDefinition("elevenlabs-stt", "scribe_v3")!;
 check(
   "ElevenLabs Scribe v3 supports Urdu and streaming uses scribe_v3_live",
   scribe3.languages.includes("ur") &&
     scribe3.streamingProtocol === "elevenlabs" &&
-    scribe3.streamingModelId === "scribe_v3_live",
-  () => `ur=${scribe3.languages.includes("ur")} proto=${scribe3.streamingProtocol}`
+    scribe3.streamingModelId === "scribe_v3_live" &&
+    scribe3.streamingVerification?.liveAudio === true,
+  () => `ur=${scribe3.languages.includes("ur")} proto=${scribe3.streamingProtocol} live=${scribe3.streamingVerification?.liveAudio}`
 );
 const gpt = sttModels.getSttModelDefinition("openai-whisper", "gpt-transcribe")!;
 check(
   "OpenAI gpt-transcribe streams via gpt-live-transcribe",
   gpt.streamingProtocol === "openai" &&
-    gpt.streamingModelId === "gpt-live-transcribe",
+    gpt.streamingModelId === "gpt-live-transcribe" &&
+    gpt.streamingVerification?.liveAudio === false,
   () => `proto=${gpt.streamingProtocol} model=${gpt.streamingModelId}`
 );
-const azure = sttModels.getSttModelDefinition("azure-stt", "conversation-rest")!;
+const aai = sttModels.getSttModelDefinition(
+  "assemblyai-stt",
+  "assemblyai-stt-3-7-realtime-agent"
+)!;
 check(
-  "Azure streams via azure-mai protocol and needs resource/deployment vars",
-  azure.streamingProtocol === "azure-mai",
-  () => `proto=${azure.streamingProtocol}`
+  "AssemblyAI realtime agent streams over the assemblyai protocol and lists Urdu",
+  aai.streamingProtocol === "assemblyai" &&
+    aai.languages.includes("ur") &&
+    aai.streamingVerification?.liveAudio === false,
+  () => `proto=${aai.streamingProtocol} ur=${aai.languages.includes("ur")}`
+);
+const gemini = sttModels.getSttModelDefinition(
+  "gemini-stt",
+  "gemini-transcribe-live-1"
+)!;
+check(
+  "Gemini Live streams over the gemini protocol and does NOT claim Urdu",
+  gemini.streamingProtocol === "gemini" &&
+    !gemini.languages.includes("ur") &&
+    gemini.capabilities.urdu.status === "unsupported" &&
+    gemini.streamingVerification?.liveAudio === false,
+  () => `proto=${gemini.streamingProtocol} ur=${gemini.languages.includes("ur")} cap=${gemini.capabilities.urdu.status}`
+);
+check(
+  "Only ElevenLabs claims a live-audio round-trip (honesty)",
+  sttModels.STT_PROVIDER_DEFINITIONS.flatMap((def: any) =>
+    def.models.filter((m: any) => m.streamingVerification?.liveAudio === true)
+  ).every((m: any) => m.id === "scribe_v3"),
+  () => "a provider without live credentials claims liveAudio=true"
 );
 
 console.log("=".repeat(72));
-console.log("B/C. provider request configuration + validation");
+console.log("B/C. batch request configuration + validation");
 console.log("=".repeat(72));
 
 const audioBlob = () =>
@@ -182,14 +244,7 @@ const recordFetch = (body: unknown) => {
   return { impl, calls };
 };
 
-const defaultReply = (providerId: string) =>
-  providerId === "deepgram-stt"
-    ? { results: { channels: [{ alternatives: [{ transcript: "ok" }] }] } }
-    : providerId === "azure-stt"
-    ? { DisplayText: "ok" }
-    : providerId === "google-stt" || providerId === "ibm-watson-stt"
-    ? { results: [{ alternatives: [{ transcript: "ok" }] }] }
-    : { text: "ok" };
+const defaultReply = (_providerId: string) => ({ text: "ok" });
 
 const runFetch = async (
   providerId: string,
@@ -221,63 +276,25 @@ const formMap = (call: RecordedCall | undefined) => {
   return map;
 };
 
-// --- OpenAI ---
-{
-  const { result, calls } = await runFetch("openai-whisper", {
-    model: "gpt-transcribe",
-    stt_language_mode: "single",
-    stt_language: "ur",
-  });
-  const form = formMap(calls[0]);
+// --- Streaming-only providers refuse batch before any network call ---
+for (const streamingId of [
+  "deepgram-stt",
+  "elevenlabs-stt",
+  "openai-whisper",
+  "assemblyai-stt",
+  "gemini-stt",
+]) {
+  const { result, calls } = await runFetch(streamingId, {});
   check(
-    "OpenAI gpt-transcribe single Urdu sends languages[]=ur (never singular language)",
-    result.status === "ok" &&
-      form.get("languages[]")?.join(",") === "ur" &&
-      !form.has("language"),
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
-  );
-}
-{
-  const { result, calls } = await runFetch("openai-whisper", {
-    model: "gpt-transcribe",
-    stt_language_mode: "multilingual",
-    stt_language_hints: "en,ur",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "OpenAI gpt-transcribe multilingual repeats languages[] hints",
-    result.status === "ok" &&
-      form.get("languages[]")?.join(",") === "en,ur",
-    () => `form=${JSON.stringify([...form])}`
-  );
-}
-{
-  const { result, calls } = await runFetch("openai-whisper", {
-    model: "whisper-1",
-    stt_language_mode: "auto",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "OpenAI whisper-1 auto omits language (no hardcoded English)",
-    result.status === "ok" && !form.has("language"),
-    () => `form=${JSON.stringify([...form])}`
-  );
-}
-{
-  const { result, calls } = await runFetch("openai-whisper", {
-    model: "whisper-1",
-    stt_language_mode: "single",
-    stt_language: "ur",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "OpenAI whisper-1 single Urdu sends language=ur",
-    result.status === "ok" && form.get("language")?.[0] === "ur",
-    () => `form=${JSON.stringify([...form])}`
+    `${streamingId} refuses batch requests (streaming-only)`,
+    result.status === "error" &&
+      result.message.includes("streaming transcription only") &&
+      calls.length === 0,
+    () => `result=${JSON.stringify(result)} calls=${calls.length}`
   );
 }
 
-// --- Groq ---
+// --- Groq (the only batch provider) ---
 {
   const { result, calls } = await runFetch("groq", {
     model: "whisper-large-v3",
@@ -285,9 +302,12 @@ const formMap = (call: RecordedCall | undefined) => {
   });
   const form = formMap(calls[0]);
   check(
-    "Groq auto drops the hardcoded language=en",
-    result.status === "ok" && !form.has("language"),
-    () => `form=${JSON.stringify([...form])}`
+    "Groq auto sends model=whisper-large-v3 and omits language",
+    result.status === "ok" &&
+      form.get("model")?.[0] === "whisper-large-v3" &&
+      !form.has("language") &&
+      form.get("response_format")?.[0] === "text",
+    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
   );
 }
 {
@@ -295,211 +315,15 @@ const formMap = (call: RecordedCall | undefined) => {
     model: "whisper-large-v3-turbo",
     stt_language_mode: "single",
     stt_language: "ur",
+    stt_prompt: "product names",
   });
   const form = formMap(calls[0]);
   check(
-    "Groq single Urdu sends language=ur",
-    result.status === "ok" && form.get("language")?.[0] === "ur",
+    "Groq single Urdu sends language=ur and the prompt",
+    result.status === "ok" &&
+      form.get("language")?.[0] === "ur" &&
+      form.get("prompt")?.[0] === "product names",
     () => `form=${JSON.stringify([...form])}`
-  );
-}
-
-// --- ElevenLabs ---
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_language_mode: "single",
-    stt_language: "ur",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs single Urdu sends language_code=ur",
-    result.status === "ok" && form.get("language_code")?.[0] === "ur",
-    () => `form=${JSON.stringify([...form])}`
-  );
-}
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_language_mode: "multilingual",
-    stt_language: "en",
-    stt_language_hints: "ur",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs multilingual sends primary + secondary_language_codes",
-    result.status === "ok" &&
-      form.get("language_code")?.[0] === "en" &&
-      form.get("secondary_language_codes")?.join(",") === "ur",
-    () => `form=${JSON.stringify([...form])}`
-  );
-}
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_numbers_format: "model-chooses",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
-    result.status === "ok" && !form.has("numbers_format"),
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
-  );
-}
-
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_numbers_format: "model-chooses",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
-    result.status === "ok" && !form.has("numbers_format"),
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
-  );
-}
-
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_numbers_format: "model-chooses",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
-    result.status === "ok" && !form.has("numbers_format"),
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
-  );
-}
-
-{
-  const { result, calls } = await runFetch("elevenlabs-stt", {
-    model: "scribe_v3",
-    stt_numbers_format: "model-chooses",
-  });
-  const form = formMap(calls[0]);
-  check(
-    "ElevenLabs 'model-chooses' sentinel omits numbers_format",
-    result.status === "ok" && !form.has("numbers_format"),
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
-  );
-}
-
-// --- Google V2 Chirp 3 ---
-{
-  const { result, calls } = await runFetch("google-stt", {
-    project_id: "proj",
-    region: "us",
-    model: "chirp_3",
-    stt_language_mode: "auto",
-  });
-  const body = JSON.parse(String(calls[0]?.init.body ?? "{}"));
-  check(
-    "Google Chirp 3 auto hits V2 regional endpoint with languageCodes=[auto]",
-    result.status === "ok" &&
-      String(calls[0].url).startsWith(
-        "https://us-speech.googleapis.com/v2/projects/proj/locations/us/recognizers/_:recognize"
-      ) &&
-      JSON.stringify(body.config.languageCodes) === '["auto"]',
-    () => `result=${JSON.stringify(result)} url=${calls[0]?.url} body=${JSON.stringify(body)}`
-  );
-}
-{
-  const { result, calls } = await runFetch("google-stt", {
-    project_id: "proj",
-    region: "eu",
-    model: "chirp_3",
-    stt_language_mode: "single",
-    stt_language: "ur-PK",
-  });
-  const body = JSON.parse(String(calls[0]?.init.body ?? "{}"));
-  check(
-    "Google Chirp 3 single Urdu sends languageCodes=[ur-PK] on eu",
-    result.status === "ok" &&
-      String(calls[0].url).includes("eu-speech.googleapis.com") &&
-      JSON.stringify(body.config.languageCodes) === '["ur-PK"]',
-    () => `url=${calls[0]?.url} body=${JSON.stringify(body)}`
-  );
-}
-
-// --- Deepgram batch ---
-{
-  const { result, calls } = await runFetch("deepgram-stt", {
-    model: "nova-3",
-    stt_language_mode: "auto",
-  });
-  check(
-    "Deepgram Nova-3 auto sends model=nova-3&language=multi",
-    result.status === "ok" &&
-      String(calls[0].url).includes("model=nova-3") &&
-      String(calls[0].url).includes("language=multi"),
-    () => `url=${calls[0]?.url}`
-  );
-}
-{
-  const { result, calls } = await runFetch("deepgram-stt", {
-    model: "nova-3",
-    stt_language_mode: "single",
-    stt_language: "ur",
-  });
-  check(
-    "Deepgram Nova-3 single Urdu sends language=ur",
-    result.status === "ok" && String(calls[0].url).includes("language=ur"),
-    () => `url=${calls[0]?.url}`
-  );
-}
-{
-  const { result, calls } = await runFetch("deepgram-stt", {
-    model: "nova-3",
-    stt_language_mode: "multilingual",
-    stt_language_hints: "en,hi",
-  });
-  const url = String(calls[0]?.url ?? "");
-  check(
-    "Deepgram multilingual keeps repeated language_hint params",
-    result.status === "ok" &&
-      url.includes("language_hint=en") &&
-      url.includes("language_hint=hi"),
-    () => `url=${url}`
-  );
-}
-
-// --- Azure ---
-{
-  const { result, calls } = await runFetch("azure-stt", {
-    region: "westus",
-    stt_language_mode: "single",
-    stt_language: "ur-IN",
-  });
-  check(
-    "Azure single Urdu sends language=ur-IN on region host",
-    result.status === "ok" &&
-      String(calls[0].url).includes("westus.stt.speech.microsoft.com") &&
-      String(calls[0].url).includes("language=ur-IN"),
-    () => `url=${calls[0]?.url}`
-  );
-}
-{
-  const { result, calls } = await runFetch("azure-stt", { region: "westus" });
-  check(
-    "Azure default stays en-US",
-    result.status === "ok" &&
-      String(calls[0].url).includes("language=en-US"),
-    () => `url=${calls[0]?.url}`
-  );
-}
-
-// --- IBM ---
-{
-  const { result, calls } = await runFetch("ibm-watson-stt", {
-    model: "en-US",
-  });
-  check(
-    "IBM sends model=en-US on /v1/recognize",
-    result.status === "ok" &&
-      String(calls[0].url).includes("/v1/recognize?model=en-US"),
-    () => `url=${calls[0]?.url}`
   );
 }
 
@@ -548,33 +372,15 @@ await rejectsBeforeNetwork(
   "not supported"
 );
 await rejectsBeforeNetwork(
-  "Nova-3 multilingual rejects Urdu as a hint (not in the 55)",
-  "deepgram-stt",
-  { model: "nova-3", stt_language_mode: "multilingual", stt_language_hints: "en,ur" },
-  "Unsupported language hint"
-);
-await rejectsBeforeNetwork(
-  "Chirp 3 rejects multilingual mode (undocumented)",
-  "google-stt",
-  { project_id: "p", model: "chirp_3", stt_language_mode: "multilingual" },
+  "Gemini rejects Urdu (not in the Live locale list)",
+  "gemini-stt",
+  { model: "gemini-transcribe-live-1", stt_language_mode: "single", stt_language: "ur" },
   "not supported"
 );
 await rejectsBeforeNetwork(
-  "Groq rejects multilingual mode (undocumented)",
+  "Groq rejects the removed multilingual mode",
   "groq",
   { model: "whisper-large-v3", stt_language_mode: "multilingual" },
-  "not supported"
-);
-await rejectsBeforeNetwork(
-  "whisper-1 rejects multilingual mode",
-  "openai-whisper",
-  { model: "whisper-1", stt_language_mode: "multilingual" },
-  "not supported"
-);
-await rejectsBeforeNetwork(
-  "Azure rejects multilingual mode (REST endpoint is single-language)",
-  "azure-stt",
-  { region: "westus", stt_language_mode: "multilingual" },
   "not supported"
 );
 await rejectsBeforeNetwork(
@@ -584,35 +390,29 @@ await rejectsBeforeNetwork(
   "not supported"
 );
 await rejectsBeforeNetwork(
-  "Scribe v2 rejects multilingual mode",
-  "elevenlabs-stt",
-  { model: "scribe_v2", stt_language_mode: "multilingual" },
-  "not supported"
-);
-await rejectsBeforeNetwork(
-  "ElevenLabs batch multilingual requires at least one secondary language",
-  "elevenlabs-stt",
-  { model: "scribe_v3", stt_language_mode: "multilingual", stt_language: "en" },
-  "at least one secondary language"
-);
-await rejectsBeforeNetwork(
-  "gpt-transcribe multilingual requires hints",
-  "openai-whisper",
-  { model: "gpt-transcribe", stt_language_mode: "multilingual" },
-  "at least one language hint"
-);
-await rejectsBeforeNetwork(
-  "hints rejected in auto mode when the model does not support them there",
-  "openai-whisper",
-  { model: "gpt-transcribe", stt_language_mode: "auto", stt_language_hints: "en,ur" },
-  "hints are not supported"
-);
-await rejectsBeforeNetwork(
   "stale advanced param from another model rejected",
   "groq",
   { model: "whisper-large-v3", stt_numbers_format: "digits" },
   "not supported"
 );
+
+{
+  // Legacy hint/multilingual variables are silently ignored, never emitted.
+  const result = sttRequest.buildSttRequest(providerById("groq"), {
+    api_key: "k",
+    model: "whisper-large-v3",
+    stt_language_mode: "auto",
+    stt_language_hints: "en,ur",
+    stt_multilingual_mode: "true",
+  });
+  check(
+    "legacy stt_language_hints / stt_multilingual_mode are ignored",
+    result.ok &&
+      !JSON.stringify(result.variables).includes("language_hints") &&
+      !JSON.stringify(result.variables).includes("multilingual_mode"),
+    () => `result=${JSON.stringify(result.ok ? result.variables : result)}`
+  );
+}
 
 console.log("=".repeat(72));
 console.log("D. streaming session configs (protocol/model/language)");
@@ -632,53 +432,35 @@ const streamVars = (
     !!config &&
       config.protocol === "deepgram" &&
       config.model === "nova-3" &&
-      config.language === "ur",
+      config.language === "ur" &&
+      config.base_url === "https://api.deepgram.com",
     () => `config=${JSON.stringify(config)}`
   );
 }
 {
   const config = byok.resolveSttStreamConfig(
     providerById("deepgram-stt"),
-    streamVars({
-      model: "nova-3",
-      stt_language_mode: "multilingual",
-      stt_language_hints: "en,hi",
-    })
+    streamVars({ model: "nova-3", stt_language_mode: "auto" })
   );
   check(
-    "Deepgram streaming: multilingual => language=multi with hints",
-    !!config &&
-      config.language === "multi" &&
-      JSON.stringify(config.language_hints) === '["en","hi"]',
+    "Deepgram streaming: auto => language=multi (native multilingual detector)",
+    !!config && config.language === "multi",
     () => `config=${JSON.stringify(config)}`
   );
 }
 {
   const config = byok.resolveSttStreamConfig(
     providerById("elevenlabs-stt"),
-    streamVars({ model: "scribe_v3", stt_language_mode: "multilingual" })
+    streamVars({ model: "scribe_v3", stt_language_mode: "auto" })
   );
   check(
-    "ElevenLabs streaming: scribe_v3_live with multilang_mode (hints optional)",
+    "ElevenLabs streaming: scribe_v3_live, auto omits language",
     !!config &&
       config.protocol === "elevenlabs" &&
       config.model === "scribe_v3_live" &&
-      config.multilingual_mode === true &&
-      config.language === undefined,
+      config.language === undefined &&
+      config.base_url === "https://api.elevenlabs.io",
     () => `config=${JSON.stringify(config)}`
-  );
-  const withHints = byok.resolveSttStreamConfig(
-    providerById("elevenlabs-stt"),
-    streamVars({
-      model: "scribe_v3",
-      stt_language_mode: "multilingual",
-      stt_language_hints: "ur,hi",
-    })
-  );
-  check(
-    "ElevenLabs streaming passes selected hints as secondary_languages",
-    !!withHints && JSON.stringify(withHints.language_hints) === '["ur","hi"]',
-    () => `config=${JSON.stringify(withHints)}`
   );
 }
 {
@@ -686,73 +468,99 @@ const streamVars = (
     providerById("openai-whisper"),
     streamVars({
       model: "gpt-transcribe",
-      stt_language_mode: "multilingual",
-      stt_language_hints: "en,ur",
+      stt_language_mode: "single",
+      stt_language: "ur",
       stt_prompt: "support call",
       stt_keywords: "AC-42, billing",
     })
   );
   check(
-    "OpenAI streaming: gpt-live-transcribe with languages hints, prompt, keywords",
+    "OpenAI streaming: gpt-live-transcribe with language, prompt, keywords",
     !!config &&
       config.protocol === "openai" &&
       config.model === "gpt-live-transcribe" &&
-      JSON.stringify(config.language_hints) === '["en","ur"]' &&
+      config.language === "ur" &&
       config.prompt === "support call" &&
-      JSON.stringify(config.keywords) === '["AC-42","billing"]',
+      JSON.stringify(config.keywords) === '["AC-42","billing"]' &&
+      config.base_url === "https://api.openai.com",
     () => `config=${JSON.stringify(config)}`
   );
 }
 {
   const config = byok.resolveSttStreamConfig(
-    providerById("ibm-watson-stt"),
-    streamVars({ model: "en-US" })
+    providerById("assemblyai-stt"),
+    streamVars({
+      model: "assemblyai-stt-3-7-realtime-agent",
+      stt_language_mode: "single",
+      stt_language: "ur",
+    })
   );
   check(
-    "IBM streaming: same locale model id over the ibm protocol",
-    !!config && config.protocol === "ibm" && config.model === "en-US",
+    "AssemblyAI streaming: protocol assemblyai on streaming.assemblyai.com",
+    !!config &&
+      config.protocol === "assemblyai" &&
+      config.model === "assemblyai-stt-3-7-realtime-agent" &&
+      config.language === "ur" &&
+      config.base_url === "https://streaming.assemblyai.com",
     () => `config=${JSON.stringify(config)}`
   );
 }
 {
-  const withResource = byok.resolveSttStreamConfig(
-    providerById("azure-stt"),
+  const config = byok.resolveSttStreamConfig(
+    providerById("gemini-stt"),
     streamVars({
-      region: "westus",
-      resource_name: "my-res",
-      deployment: "mai-deploy",
+      model: "gemini-transcribe-live-1",
       stt_language_mode: "single",
-      stt_language: "ur-IN",
+      stt_language: "ar-EG",
     })
   );
-  const withoutResource = byok.resolveSttStreamConfig(
-    providerById("azure-stt"),
-    streamVars({ region: "westus" })
+  const auto = byok.resolveSttStreamConfig(
+    providerById("gemini-stt"),
+    streamVars({ model: "gemini-transcribe-live-1", stt_language_mode: "auto" })
   );
   check(
-    "Azure streaming: MAI realtime when resource+deployment exist, else batch fallback",
-    !!withResource &&
-      withResource.protocol === "azure-mai" &&
-      withResource.base_url === "https://my-res.services.ai.azure.com" &&
-      withResource.model === "mai-deploy" &&
-      withResource.language === "ur-IN" &&
-      withoutResource === null,
-    () => `with=${JSON.stringify(withResource)} without=${JSON.stringify(withoutResource)}`
+    "Gemini streaming: protocol gemini, single locale passed, auto omits it",
+    !!config &&
+      config.protocol === "gemini" &&
+      config.model === "gemini-transcribe-live-1" &&
+      config.language === "ar-EG" &&
+      config.base_url === "https://generativelanguage.googleapis.com" &&
+      !!auto &&
+      auto.language === undefined,
+    () => `config=${JSON.stringify(config)} auto=${JSON.stringify(auto)}`
   );
 }
 {
-  const google = byok.resolveSttStreamConfig(
-    providerById("google-stt"),
-    streamVars({ project_id: "p", region: "us", model: "chirp_3" })
-  );
   const groq = byok.resolveSttStreamConfig(
     providerById("groq"),
     streamVars({ model: "whisper-large-v3" })
   );
   check(
-    "Google and Groq resolve no streaming session (batch-only)",
-    google === null && groq === null,
-    () => `google=${JSON.stringify(google)} groq=${JSON.stringify(groq)}`
+    "Groq resolves no streaming session (batch-only)",
+    groq === null,
+    () => `groq=${JSON.stringify(groq)}`
+  );
+}
+{
+  const legacy = byok.resolveSttStreamConfig(
+    providerById("openai-whisper"),
+    streamVars({ model: "whisper-1" })
+  );
+  check(
+    "a legacy batch-only model resolves no streaming session",
+    legacy === null,
+    () => `legacy=${JSON.stringify(legacy)}`
+  );
+  check(
+    "isStreamingCapableStt is false for legacy models and batch providers",
+    byok.isStreamingCapableStt(providerById("openai-whisper"), {
+      model: "whisper-1",
+    }) === false &&
+      byok.isStreamingCapableStt(providerById("groq"), {
+        model: "whisper-large-v3",
+      }) === false &&
+      byok.isStreamingCapableStt(providerById("gemini-stt"), {}) === true,
+    () => "isStreamingCapableStt misclassified a provider"
   );
 }
 

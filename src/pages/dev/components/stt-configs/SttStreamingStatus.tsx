@@ -28,7 +28,7 @@ export const SttStreamingStatus = () => {
     ? resolveSttStreamConfig(provider, variables)
     : null;
   const configKey = resolvedStreamConfig
-    ? `${resolvedStreamConfig.protocol ?? "deepgram"}|${resolvedStreamConfig.model}|${resolvedStreamConfig.language ?? ""}|${(resolvedStreamConfig.language_hints ?? []).join(",")}|${resolvedStreamConfig.multilingual_mode ? "multi" : ""}`
+    ? `${resolvedStreamConfig.protocol ?? "deepgram"}|${resolvedStreamConfig.model}|${resolvedStreamConfig.language ?? ""}`
     : "";
 
   useEffect(() => {
@@ -51,8 +51,6 @@ export const SttStreamingStatus = () => {
         model: config.model,
         protocol: config.protocol ?? "deepgram",
         language: config.language ?? null,
-        languageHints: config.language_hints ?? [],
-        multilingualMode: config.multilingual_mode ?? false,
         prompt: config.prompt ?? null,
         keywords: config.keywords ?? [],
       }
@@ -87,9 +85,10 @@ export const SttStreamingStatus = () => {
   }
   if (status === "unsupported") {
     return (
-      <p className="text-xs text-muted-foreground">
-        Streaming could not be confirmed for this provider — it runs in
-        one-shot mode (one upload per utterance).
+      <p className="text-xs text-destructive">
+        ● Streaming could not be confirmed for this provider — check the model,
+        API key and language. Batch transcription is not available for this
+        provider.
       </p>
     );
   }

@@ -90,8 +90,6 @@ const ByokFormFields = ({
           model: model.trim(),
           protocol: "deepgram",
           language: null,
-          languageHints: [],
-          multilingualMode: false,
           prompt: null,
           keywords: [],
         }

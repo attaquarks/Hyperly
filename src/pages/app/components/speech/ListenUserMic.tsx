@@ -10,12 +10,11 @@ type ListenUserMicProps = {
   onPartial: (text: string) => void;
   onUtterance: (text: string) => void;
   onError: (message: string) => void;
-  /** Live mic WebSocket: post-AEC frames + utterance boundary + fallback
-      switch. See useVoiceInput's VoiceInputOptions doc. */
+  /** Live mic WebSocket: post-AEC frames + utterance boundary.
+      See useVoiceInput's VoiceInputOptions doc. */
   micStreamEnabled?: boolean;
   onMicFrame?: (frame: Float32Array) => void;
   onUtteranceEnd?: () => void;
-  batchFallbackEnabled?: boolean;
   onAecActiveChange?: (active: boolean) => void;
 };
 
@@ -40,7 +39,6 @@ export const ListenUserMic = ({
   micStreamEnabled,
   onMicFrame,
   onUtteranceEnd,
-  batchFallbackEnabled,
   onAecActiveChange,
 }: ListenUserMicProps) => {
   useVoiceInput({
@@ -54,12 +52,11 @@ export const ListenUserMic = ({
     // SLOW_UPLOAD storms competing with the final that matters.
     partialsEnabled: false,
     // LIVE MIC STREAMING (Option A): frames only reach the WebSocket while
-    // GTCRN is confirmed active; the batch queue is skipped only while the
-    // WebSocket is live, and becomes the fallback when AEC or the WS fails.
+    // GTCRN is confirmed active; a streaming provider never falls back to the
+    // batch queue. Batch providers (Groq / custom batch) keep the queue path.
     micStreamEnabled,
     onMicFrame,
     onUtteranceEnd,
-    batchFallbackEnabled,
     onAecActiveChange,
   });
   return null;

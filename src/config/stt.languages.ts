@@ -1,12 +1,12 @@
 /**
  * Language code tables used by the STT model registry.
  *
- * Every list is copied from the provider's current official documentation
- * (retrieved 2026-12-23). Codes are kept exactly as the provider documents
- * them — Deepgram mixes base codes and locale tags, Google uses BCP-47 locale
- * tags, Azure uses BCP-47, IBM names its models by locale, and Whisper uses
- * its tokenizer language codes. Display names are derived at runtime with
- * `Intl.DisplayNames`, so there is no hand-written name table to drift.
+ * Every list is copied from the provider's current official documentation.
+ * Codes are kept exactly as the provider documents them — Deepgram mixes base
+ * codes and locale tags, AssemblyAI uses bare ISO 639-1 codes, Gemini Live
+ * uses BCP-47 locale tags, and Whisper uses its tokenizer language codes.
+ * Display names are derived at runtime with `Intl.DisplayNames`, so there is
+ * no hand-written name table to drift.
  */
 
 /** OpenAI Whisper's 99-language tokenizer list (openai/whisper tokenizer.py). */
@@ -25,6 +25,8 @@ export const WHISPER_LANGUAGES = [
 /**
  * Deepgram Nova-3 multilingual model (docs: 55 languages, `language=multi`).
  * Notably does NOT include Urdu — Nova-3 Urdu is monolingual-only.
+ * Retained for documentation of what Deepgram's `language=multi` (used by
+ * auto mode) actually covers.
  */
 export const DEEPGRAM_NOVA3_MULTILINGUAL_LANGUAGES = [
   "af", "ar", "be", "bn", "bs", "bg", "ca", "zh-HK", "zh", "zh-CN",
@@ -54,7 +56,7 @@ export const DEEPGRAM_NOVA3_MONOLINGUAL_LANGUAGES = [
   "vi", "cy", "fy", "yo", "zu",
 ] as const;
 
-/** Deepgram Nova-2 monolingual languages. */
+/** Deepgram Nova-2 monolingual languages (no Urdu). */
 export const DEEPGRAM_NOVA2_LANGUAGES = [
   "bg", "ca", "zh", "zh-CN", "zh-Hans", "zh-TW", "zh-Hant", "zh-HK", "cs",
   "da", "da-DK", "nl", "en", "en-US", "en-AU", "en-GB", "en-NZ", "en-IN",
@@ -63,9 +65,6 @@ export const DEEPGRAM_NOVA2_LANGUAGES = [
   "pt-PT", "ro", "ru", "sk", "es", "es-419", "sv", "sv-SE", "th", "th-TH",
   "tr", "uk", "vi",
 ] as const;
-
-/** Nova-2 `language=multi` is documented as Spanish + English only. */
-export const DEEPGRAM_NOVA2_MULTILINGUAL_LANGUAGES = ["en", "es"] as const;
 
 /** ElevenLabs Scribe v3 / v2 supported languages (90+; Urdu included). */
 export const ELEVENLABS_LANGUAGES = [
@@ -80,53 +79,32 @@ export const ELEVENLABS_LANGUAGES = [
   "cy", "wo", "xh", "yo", "zu",
 ] as const;
 
-/** Google Cloud Speech-to-Text V2 Chirp 3 supported locales (excerpt: full table). */
-export const GOOGLE_CHIRP3_LANGUAGES = [
-  "af-ZA", "sq-AL", "am-ET", "ar-DZ", "ar-BH", "ar-EG", "ar-IQ", "ar-IL",
-  "ar-JO", "ar-KW", "ar-LB", "ar-MR", "ar-MA", "ar-OM", "ar-XA", "ar-QA",
-  "ar-SA", "ar-PS", "ar-SY", "ar-TN", "ar-AE", "ar-YE", "hy-AM", "as-IN",
-  "ast-ES", "az-AZ", "eu-ES", "bn-BD", "bn-IN", "bg-BG", "my-MM", "ca-ES",
-  "cmn-Hans-CN", "yue-Hant-HK", "cmn-Hant-TW", "hr-HR", "cs-CZ", "da-DK",
-  "nl-NL", "en-AU", "en-IN", "en-PH", "en-GB", "en-US", "et-EE", "fil-PH",
-  "fi-FI", "fr-CA", "fr-FR", "gl-ES", "ka-GE", "de-DE", "el-GR", "gu-IN",
-  "ha-NG", "iw-IL", "hi-IN", "hu-HU", "is-IS", "id-ID", "it-IT", "ja-JP",
-  "jv-ID", "kn-IN", "kk-KZ", "km-KH", "ko-KR", "ky-KG", "lo-LA", "lv-LV",
-  "lt-LT", "lb-LU", "mk-MK", "ms-MY", "ml-IN", "mt-MT", "mi-NZ", "mr-IN",
-  "mn-MN", "ne-NP", "no-NO", "or-IN", "fa-IR", "pl-PL", "pt-BR", "pt-PT",
-  "pa-Guru-IN", "ro-RO", "ru-RU", "nso-ZA", "sr-RS", "sk-SK", "sl-SI",
-  "es-MX", "es-ES", "es-US", "sw", "sw-KE", "sv-SE", "ta-IN", "te-IN",
-  "th-TH", "tr-TR", "uk-UA", "ur-PK", "uz-UZ", "vi-VN", "cy-GB", "wo-SN",
-  "xh-ZA", "yo-NG", "zu-ZA",
+/**
+ * AssemblyAI streaming (realtime) transcription languages — bare ISO 639-1
+ * codes from the streaming API's language table. Urdu (`ur`) is included.
+ */
+export const ASSEMBLYAI_STREAMING_LANGUAGES = [
+  "af", "ar", "yue", "ca", "da", "nl", "en", "et", "fi", "fr", "gl", "de",
+  "he", "hi", "it", "ja", "ko", "zh", "mr", "no", "nn", "fa", "pt", "ro",
+  "ru", "es", "sv", "tr", "ur", "vi", "xh", "zu",
 ] as const;
 
-/** Azure Speech real-time transcription locales (language-support table). */
-export const AZURE_REALTIME_LOCALES = [
-  "af-ZA", "am-ET", "ar-AE", "ar-BH", "ar-DZ", "ar-EG", "ar-IL", "ar-IQ",
-  "ar-JO", "ar-KW", "ar-LB", "ar-LY", "ar-MA", "ar-OM", "ar-PS", "ar-QA",
-  "ar-SA", "ar-SY", "ar-TN", "ar-YE", "as-IN", "az-AZ", "bg-BG", "bho-IN",
-  "bn-IN", "bs-BA", "ca-ES", "cs-CZ", "cy-GB", "da-DK", "de-AT", "de-CH",
-  "de-DE", "el-GR", "en-AU", "en-CA", "en-GB", "en-GH", "en-HK", "en-IE",
-  "en-IN", "en-KE", "en-NG", "en-NZ", "en-PH", "en-SG", "en-TZ", "en-US",
-  "en-ZA", "es-AR", "es-BO", "es-CL", "es-CO", "es-CR", "es-CU", "es-DO",
-  "es-EC", "es-ES", "es-GQ", "es-GT", "es-HN", "es-MX", "es-NI", "es-PA",
-  "es-PE", "es-PR", "es-PY", "es-SV", "es-US", "es-UY", "es-VE", "et-EE",
-  "eu-ES", "fa-IR", "fi-FI", "fil-PH", "fr-BE", "fr-CA", "fr-CH", "fr-FR",
-  "ga-IE", "gl-ES", "gu-IN", "he-IL", "hi-IN", "hr-HR", "hu-HU", "hy-AM",
-  "id-ID", "is-IS", "it-CH", "it-IT", "ja-JP", "jv-ID", "ka-GE", "kk-KZ",
-  "km-KH", "kn-IN", "ko-KR", "lo-LA", "lt-LT", "lv-LV", "mk-MK", "ml-IN",
-  "mn-MN", "mr-IN", "ms-MY", "mt-MT", "my-MM", "nb-NO", "ne-NP", "nl-BE",
-  "nl-NL", "or-IN", "pa-IN", "pl-PL", "ps-AF", "pt-BR", "pt-PT", "ro-RO",
-  "ru-RU", "si-LK", "sk-SK", "sl-SI", "so-SO", "sq-AL", "sr-ME", "sr-RS",
-  "sr-XK", "sv-SE", "sw-KE", "sw-TZ", "ta-IN", "te-IN", "th-TH", "tr-TR",
-  "uk-UA", "ur-IN", "uz-UZ", "vi-VN", "wuu-CN", "yue-CN", "zh-CN",
-  "zh-CN-shandong", "zh-CN-sichuan", "zh-HK", "zh-TW", "zu-ZA",
-] as const;
-
-/** IBM large speech models: model id equals locale; no Urdu, no multi-language. */
-export const IBM_LARGE_SPEECH_MODELS = [
-  "nl-NL", "en-AU", "en-IN", "en-GB", "en-US", "fr-CA", "fr-FR", "de-DE",
-  "it-IT", "ja-JP", "pt-BR", "pt-PT", "es-ES", "es-AR", "es-CL", "es-CO",
-  "es-MX", "es-PE",
+/**
+ * Gemini Live API input-audio-transcription locales (BCP-47 tags exactly as
+ * documented). There is no Urdu locale in this table.
+ */
+export const GEMINI_LIVE_LANGUAGES = [
+  "af-ZA", "am-ET", "ar-EG", "hy-AM", "as-IN", "az-AZ", "be-BY", "bn-BD",
+  "bn-IN", "bs-BA", "bg-BG", "rup-BG", "my-MM", "yue-Hant-HK", "ca-ES",
+  "ceb", "km-KH", "hr-HR", "cs-CZ", "da-DK", "nl-NL", "en-GB", "en-IN",
+  "en-US", "et-EE", "fa-IR", "fil-PH", "fi-FI", "fr-FR", "gl-ES", "ka-GE",
+  "de-DE", "el-GR", "gu-IN", "ha-NG", "he-IL", "hi-IN", "hu-HU", "is-IS",
+  "id-ID", "it-IT", "ja-JP", "jv-ID", "kea-CV", "kn-IN", "kk-KZ", "ko-KR",
+  "ky-KG", "lv-LV", "ln-CD", "lt-LT", "mk-MK", "ms-MY", "ml-IN", "mt-MT",
+  "mr-IN", "mn-MN", "ne-NP", "nb-NO", "or-IN", "pl-PL", "pt-BR", "pt-PT",
+  "pa-IN", "pa-Guru-IN", "ro-RO", "ru-RU", "sr-RS", "sd-Arab-IN", "sk-SK",
+  "sl-SI", "es-419", "es-US", "sw-KE", "sv-SE", "tg-TJ", "te-IN", "th-TH",
+  "tr-TR", "uk-UA", "uz-UZ", "vi-VN",
 ] as const;
 
 const displayNames =

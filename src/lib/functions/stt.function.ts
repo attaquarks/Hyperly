@@ -61,10 +61,10 @@ const AUDIO_PLACEHOLDER = "{{AUDIO}}";
  * Substitute `{{ANY_CASE}}` placeholders in a URL, case-insensitively.
  *
  * Only the URL needs this: curl2json feeds it through the WHATWG URL parser,
- * which lowercases the host — so Azure's `{{REGION}}` host arrives as
- * `{{region}}` while variable keys are uppercase by convention, and an exact
- * match would leave the literal placeholder in the host, sending the request to
- * a nonexistent domain. Everything else (headers, form fields, JSON body) keeps
+ * which lowercases the host — so a templated `{{REGION}}`-style host arrives
+ * lowercase while variable keys are uppercase by convention, and an exact match
+ * would leave the literal placeholder in the host, sending the request to a
+ * nonexistent domain. Everything else (headers, form fields, JSON body) keeps
  * exact case, which is what the providers declare.
  */
 const replaceUrlPlaceholders = (
@@ -107,11 +107,16 @@ const formEntries = (form: unknown): Array<[string, string]> => {
  *
  * Failure is never signalled by returning text: the four `SttResult` outcomes
  * are distinct, and no path returns `ok` when no transcript was produced.
- * Provider misconfiguration that used to look like working speech (Azure's
- * case-mangled path, the unsubstituted `{{AUDIO}}` placeholder) now surfaces
- * as an explicit `error`. (D9: the job-based providers that answered with a
- * job id are gone entirely — one non-polling request can never yield text
- * from them, so they were removed rather than left to fail.)
+ * Provider misconfiguration that used to look like working speech (a
+ * case-mangled `responseContentPath`, the unsubstituted `{{AUDIO}}` placeholder)
+ * now surfaces as an explicit `error`. (D9: the job-based providers that
+ * answered with a job id are gone entirely — one non-polling request can never
+ * yield text from them, so they were removed rather than left to fail.)
+ *
+ * Streaming-only built-in providers (Deepgram, ElevenLabs, OpenAI, AssemblyAI,
+ * Gemini) are refused by `buildSttRequest` with an explicit "uses streaming
+ * transcription only" error: their WebSocket path is the only request path, so
+ * this function only ever transcribes Groq Whisper or a custom/BYOK curl.
  */
 export async function fetchSTT(params: STTParams): Promise<SttResult> {
   const { provider, selectedProvider, audio, signal, fetchImpl } = params;
@@ -123,9 +128,9 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     if (signal?.aborted) return cancelled();
 
     // Built-in providers go through the model registry: it validates the
-    // selected model/language/hints and builds the provider-specific request
-    // (removing hardcoded English defaults). Custom/BYOK providers keep
-    // their stored curl untouched.
+    // selected model/language/advanced params and builds the provider-specific
+    // request (removing hardcoded English defaults); streaming-only providers
+    // are refused here. Custom/BYOK providers keep their stored curl untouched.
     const built = buildSttRequest(provider, selectedProvider.variables);
     if (!built.ok) return failed(built.error);
     const effectiveProvider = built.provider;
@@ -155,9 +160,9 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     ) as Record<string, string>;
 
     // Prepare request. Prefer the URL exactly as written in the curl: curl2json
-    // flattens repeated query keys (Deepgram's repeated `language_hint`) into a
-    // single `params` entry, so re-building from `curlJson.params` silently
-    // dropped all but the last hint. The raw URL keeps every repetition.
+    // flattens repeated query keys into a single `params` entry, so re-building
+    // from `curlJson.params` would silently drop all but the last one. The raw
+    // URL keeps every repetition verbatim.
     const rawUrlMatch = effectiveProvider.curl.match(/https?:\/\/[^\s"'\\]+/);
     let url = rawUrlMatch
       ? replaceUrlPlaceholders(rawUrlMatch[0], allVariables)
@@ -233,10 +238,10 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       delete finalHeaders["Content-Type"];
       body = form;
     } else if (isBinaryUpload) {
-      // Deepgram/Azure/Watson-style: raw binary body
+      // `--data-binary` curl: raw binary body
       body = await freshAudio();
     } else {
-      // Google-style: JSON payload with base64
+      // JSON payload curl: body template with base64 audio
       allVariables.AUDIO = await blobToBase64(audio);
       const dataObj = curlJson.data ? { ...curlJson.data } : {};
       body = JSON.stringify(deepVariableReplacer(dataObj, allVariables));
@@ -289,15 +294,15 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     try {
       data = JSON.parse(responseText);
     } catch {
-      // `response_format=text` providers (Groq, OpenAI's default) answer with
-      // the transcript itself, so a 2xx body that is not JSON is speech.
+      // `response_format=text` providers (Groq) answer with the transcript
+      // itself, so a 2xx body that is not JSON is speech.
       const plain = responseText.trim();
       return plain ? ok(plain) : empty();
     }
 
     // Extract transcription — exactly as configured, case-sensitively. The old
-    // code lower-cased the first character, which turned Azure's `DisplayText`
-    // into `displayText` and guaranteed an empty result (R4).
+    // code lower-cased the first character, which turned a capitalised path
+    // segment into a miss and guaranteed an empty result (R4).
     const path = effectiveProvider.responseContentPath || "text";
     const raw = getByPath(data, path);
     // Only a string is speech. A path that lands on an object would otherwise be

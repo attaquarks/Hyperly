@@ -6,7 +6,13 @@
 //! lib (hyperly) spawns the session, forwards the transcript events to the
 //! window event bus, and tears it down with the capture.
 //!
-//! THE DEEPGRAM PROTOCOL (verified against the official reference,
+//! THE FIVE SUPPORTED PROTOCOLS (per-provider wire details live in
+//! `adapters.rs`): Deepgram, ElevenLabs, OpenAI Realtime, AssemblyAI and
+//! Gemini Live API. Each one has its own URL shape, auth scheme, init frame,
+//! audio framing and event vocabulary; this module owns the shared session
+//! loop and the Deepgram-specific results parser.
+//!
+//! Deepgram (verified against the official reference,
 //! developers.deepgram.com/reference/speech-to-text/listen-streaming):
 //!   connect  wss://api.deepgram.com/v1/listen?model=<m>&encoding=linear16
 //!            &sample_rate=16000&channels=1&interim_results=true
@@ -19,6 +25,9 @@
 //!            endpoint — `pcm_s16le` is the BATCH API's name and gets
 //!            rejected/misread here (the bug that silently disabled the
 //!            first streaming attempt).
+//!
+//! Auto-detect language is native to every provider, so no language hint or
+//! multilingual-mode parameters are sent any more.
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -35,16 +44,23 @@ pub struct SttStreamConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
-    /// Provider streaming protocol: deepgram | elevenlabs | openai | ibm | azure-mai.
+    /// Provider streaming protocol: deepgram | elevenlabs | openai | assemblyai | gemini.
     #[serde(default)]
     pub protocol: Option<String>,
-    /// Deepgram `language` query / ElevenLabs language_code / Azure language.
+    /// Optional explicit language for the session (Deepgram `language`,
+    /// ElevenLabs `language_code`, OpenAI `languages`, AssemblyAI
+    /// `language_codes`, Gemini `languageCodes`). `None` means native
+    /// auto-detection.
     #[serde(default)]
     pub language: Option<String>,
-    /// Language hints (Deepgram language_hint, ElevenLabs secondary_languages, OpenAI languages).
+    /// Deprecated: kept so the Tauri invoke payload shape stays compatible.
+    /// Language hints were removed from the product — auto-detect is native
+    /// per provider, so this field is ignored.
     #[serde(default)]
     pub language_hints: Vec<String>,
-    /// ElevenLabs scribe_v3_live multilang_mode.
+    /// Deprecated: kept so the Tauri invoke payload shape stays compatible.
+    /// Multilingual mode was removed from the product (auto-detect is native
+    /// per provider), so this field is ignored.
     #[serde(default)]
     pub multilingual_mode: bool,
     /// OpenAI Realtime prompt.
@@ -147,33 +163,31 @@ fn parse_results(text: &str) -> Option<StreamEventPayload> {
             languages.push(trimmed.to_string());
         }
     };
-    let mut collect_language_value = |value: &serde_json::Value| {
-        match value {
-            serde_json::Value::String(code) => push_language(code),
-            serde_json::Value::Object(object) => {
-                for key in ["language", "code", "language_code"] {
-                    if let Some(code) = object.get(key).and_then(|v| v.as_str()) {
-                        push_language(code);
-                    }
+    let mut collect_language_value = |value: &serde_json::Value| match value {
+        serde_json::Value::String(code) => push_language(code),
+        serde_json::Value::Object(object) => {
+            for key in ["language", "code", "language_code"] {
+                if let Some(code) = object.get(key).and_then(|v| v.as_str()) {
+                    push_language(code);
                 }
             }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    match item {
-                        serde_json::Value::String(code) => push_language(code),
-                        serde_json::Value::Object(object) => {
-                            for key in ["language", "code", "language_code"] {
-                                if let Some(code) = object.get(key).and_then(|v| v.as_str()) {
-                                    push_language(code);
-                                }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                match item {
+                    serde_json::Value::String(code) => push_language(code),
+                    serde_json::Value::Object(object) => {
+                        for key in ["language", "code", "language_code"] {
+                            if let Some(code) = object.get(key).and_then(|v| v.as_str()) {
+                                push_language(code);
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
             }
-            _ => {}
         }
+        _ => {}
     };
 
     for container in [alternative, parsed.get("channel"), Some(&parsed)]
@@ -209,7 +223,10 @@ fn parse_results(text: &str) -> Option<StreamEventPayload> {
                 push_language(code);
             }
             if !text.is_empty() {
-                word_entries.push(StreamWordLanguage { word: text, language });
+                word_entries.push(StreamWordLanguage {
+                    word: text,
+                    language,
+                });
             }
         }
     }
@@ -267,12 +284,17 @@ pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupp
             let _ = sink.close().await;
             StreamingSupport {
                 supported: true,
-                message: "Streaming supported — live words will arrive while someone is still talking.".to_string(),
+                message:
+                    "Streaming supported — live words will arrive while someone is still talking."
+                        .to_string(),
             }
         }
         Err(error) => StreamingSupport {
             supported: false,
-            message: format!("Streaming not available for this provider ({}). It will be used in one-shot mode.", error),
+            message: format!(
+                "Streaming not available for this provider ({}). It will be used in one-shot mode.",
+                error
+            ),
         },
     }
 }
@@ -298,7 +320,9 @@ pub fn spawn_session(
     String,
 > {
     let Some(url) = adapters::build_url(&config) else {
-        return Err("This provider has no known streaming endpoint; it runs in one-shot mode.".to_string());
+        return Err(
+            "This provider has no known streaming endpoint; it runs in one-shot mode.".to_string(),
+        );
     };
     let mut request = url
         .as_str()
@@ -314,15 +338,20 @@ pub fn spawn_session(
 
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<f32>>();
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEventPayload>();
-    // VAD utterance boundaries arrive here; OpenAI/Azure/ElevenLabs need an
-    // explicit commit message so their server finalizes the current segment.
+    // VAD utterance boundaries arrive here; OpenAI, AssemblyAI and Gemini need
+    // an explicit commit message so their server finalizes the current
+    // segment (Deepgram/ElevenLabs drive their own boundaries).
     let (commit_tx, mut commit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let protocol = adapters::protocol_for(&config).to_string();
     let init = adapters::init_message(&config);
     let is_deepgram = protocol == "deepgram";
     // OpenAI Realtime requires receiving `session.created` BEFORE the
     // session.update init can be sent.
-    let init_awaits_created = protocol == "openai" || protocol == "azure-mai";
+    let init_awaits_created = protocol == "openai";
+    // Gemini Live sends its `setup` frame immediately after connect but the
+    // server only accepts audio once it answers `setupComplete`; audio hops
+    // that arrive before then are buffered and flushed in order.
+    let audio_awaits_setup_complete = protocol == "gemini";
     let task_config = config.clone();
     let task = tokio::spawn(async move {
         let connect = tokio::time::timeout(
@@ -349,8 +378,9 @@ pub fn spawn_session(
         };
         let (mut sink, mut stream) = ws_stream.split();
         let mut init = init;
-        // IBM's start message goes out immediately; OpenAI/Azure hold theirs
-        // until the server's session.created arrives (receive arm below).
+        // Gemini's setup, and any provider without an init gate, goes out
+        // immediately; OpenAI holds its session.update until the server's
+        // session.created arrives (receive arm below).
         if !init_awaits_created {
             if let Some(init) = init.take() {
                 if sink.send(Message::Text(init)).await.is_err() {
@@ -363,6 +393,18 @@ pub fn spawn_session(
             }
         }
         let mut accumulator = adapters::TranscriptAccumulator::default();
+        let mut audio_ready = !audio_awaits_setup_complete;
+        let mut pending_audio: Vec<Message> = Vec::new();
+        // Commit coalescing: a commit is only meaningful once new audio has
+        // been sent since the previous one. Without this, a duplicate commit
+        // signal (e.g. Ask's release racing Listen's flush boundary) would
+        // send OpenAI `input_audio_buffer.commit` on an empty buffer — an
+        // error — or ask AssemblyAI/Gemini to finalize an already-final turn,
+        // producing duplicate finals. `pending_commit` holds a commit that
+        // arrives while Gemini audio is still gated on `setupComplete`, so
+        // `audioStreamEnd` can never overtake the audio it ends.
+        let mut audio_since_commit = false;
+        let mut pending_commit = false;
 
         loop {
             tokio::select! {
@@ -376,6 +418,12 @@ pub fn spawn_session(
                             }
                             match adapters::audio_message(&task_config, &samples) {
                                 Ok(message) => {
+                                    audio_since_commit = true;
+                                    if !audio_ready {
+                                        // Gemini: hold audio until setupComplete.
+                                        pending_audio.push(message);
+                                        continue;
+                                    }
                                     if sink.send(message).await.is_err() {
                                         let _ = event_tx.send(StreamEventPayload::simple(
                                             "__status__:stream closed while sending audio",
@@ -402,9 +450,9 @@ pub fn spawn_session(
                 incoming = stream.next() => {
                     match incoming {
                         Some(Ok(Message::Text(text))) => {
-                            // OpenAI/Azure: the first server event is
-                            // `session.created` — only after it may the
-                            // deferred session.update init go out.
+                            // OpenAI: the first server event is `session.created`
+                            // — only after it may the deferred session.update
+                            // init go out.
                             if init_awaits_created && text.contains("\"session.created\"") {
                                 if let Some(init) = init.take() {
                                     if sink.send(Message::Text(init)).await.is_err() {
@@ -413,6 +461,41 @@ pub fn spawn_session(
                                             false,
                                         ));
                                         return;
+                                    }
+                                }
+                                continue;
+                            }
+                            // Gemini: audio may only flow after setupComplete;
+                            // flush every buffered hop in arrival order first.
+                            if audio_awaits_setup_complete
+                                && !audio_ready
+                                && text.contains("setupComplete")
+                            {
+                                audio_ready = true;
+                                for message in std::mem::take(&mut pending_audio) {
+                                    if sink.send(message).await.is_err() {
+                                        let _ = event_tx.send(StreamEventPayload::simple(
+                                            "__status__:stream closed while flushing buffered audio",
+                                            false,
+                                        ));
+                                        return;
+                                    }
+                                }
+                                // A commit that arrived while gated goes out
+                                // AFTER the flushed audio it finalizes.
+                                if pending_commit {
+                                    pending_commit = false;
+                                    if audio_since_commit {
+                                        if let Some(commit) = adapters::commit_message(&task_config) {
+                                            if sink.send(Message::Text(commit)).await.is_err() {
+                                                let _ = event_tx.send(StreamEventPayload::simple(
+                                                    "__status__:stream closed while sending commit",
+                                                    false,
+                                                ));
+                                                return;
+                                            }
+                                            audio_since_commit = false;
+                                        }
                                     }
                                 }
                                 continue;
@@ -438,9 +521,22 @@ pub fn spawn_session(
                     }
                 }
                 _ = commit_rx.recv() => {
-                    // Utterance boundary: OpenAI/Azure manual-commit sessions
-                    // finalize only on input_audio_buffer.commit; ElevenLabs
-                    // commits explicitly (Deepgram/IBM ignore the signal).
+                    // Utterance boundary: OpenAI commits its input buffer,
+                    // AssemblyAI sends ForceEndpoint and Gemini sends
+                    // audioStreamEnd; Deepgram/ElevenLabs drive their own
+                    // boundaries and ignore the signal.
+                    if !audio_ready {
+                        // Gemini: audio is still buffered behind setupComplete;
+                        // finalize after the flush, never before it.
+                        pending_commit = true;
+                        continue;
+                    }
+                    if !audio_since_commit {
+                        // Duplicate commit with no new audio: sending it would
+                        // commit an empty buffer / finalize an already-final
+                        // turn and duplicate the transcript. Drop it.
+                        continue;
+                    }
                     if let Some(commit) = adapters::commit_message(&task_config) {
                         if sink.send(Message::Text(commit)).await.is_err() {
                             let _ = event_tx.send(StreamEventPayload::simple(
@@ -449,13 +545,21 @@ pub fn spawn_session(
                             ));
                             return;
                         }
+                        audio_since_commit = false;
                     }
                 }
             }
         }
     });
 
-    Ok((SttStreamSession { audio_tx, commit_tx, task }, event_rx))
+    Ok((
+        SttStreamSession {
+            audio_tx,
+            commit_tx,
+            task,
+        },
+        event_rx,
+    ))
 }
 
 #[cfg(test)]
@@ -483,12 +587,7 @@ mod streaming_integration_tests {
             let mut audio_frames = 0usize;
             let mut interim_sent = false;
             loop {
-                match tokio::time::timeout(
-                    std::time::Duration::from_secs(10),
-                    ws.next(),
-                )
-                .await
-                {
+                match tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
                     Ok(Some(Ok(Message::Binary(_bytes)))) => {
                         audio_frames += 1;
                         if audio_frames >= 2 && !interim_sent {
@@ -554,35 +653,26 @@ mod streaming_integration_tests {
         }
 
         // The transcript events must arrive in order: interim then final.
-        let interim = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            events.recv(),
-        )
-        .await
-        .expect("interim event within 10s")
-        .expect("event channel alive");
+        let interim = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("interim event within 10s")
+            .expect("event channel alive");
         assert!(!interim.is_final, "first event must be interim");
         assert_eq!(interim.text, "hello");
 
-        let final_event = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            events.recv(),
-        )
-        .await
-        .expect("final event within 10s")
-        .expect("event channel alive");
+        let final_event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("final event within 10s")
+            .expect("event channel alive");
         assert!(final_event.is_final, "second event must be final");
         assert_eq!(final_event.text, "hello world");
 
         // The mock actually received our audio frames (the s16le conversion
         // and the WebSocket send really happened).
-        let frames = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            frames_rx,
-        )
-        .await
-        .expect("mock finished")
-        .expect("frames count");
+        let frames = tokio::time::timeout(std::time::Duration::from_secs(10), frames_rx)
+            .await
+            .expect("mock finished")
+            .expect("frames count");
         assert!(
             frames >= 4,
             "the mock server must receive the streamed audio frames (got {})",
@@ -590,6 +680,320 @@ mod streaming_integration_tests {
         );
 
         // Dropping the sender ends the session politely.
+        drop(session);
+    }
+
+    /// Mock Gemini Live server: asserts the `setup` frame arrives first, that
+    /// NO audio frame arrives before `setupComplete` is sent, and that the
+    /// buffered audio hops are then flushed in order.
+    async fn spawn_mock_gemini() -> (u16, tokio::sync::oneshot::Receiver<(String, usize, usize)>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (report_tx, report_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (tcp, _addr) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("ws handshake");
+            // 1) The setup frame must be the very first client message.
+            let setup =
+                match tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => text,
+                    other => panic!("expected setup text frame, got {:?}", other),
+                };
+            // 2) No audio may arrive before setupComplete. The client sends
+            // its hops immediately, so they are buffered client-side; reading
+            // here must time out.
+            let early =
+                tokio::time::timeout(std::time::Duration::from_millis(300), ws.next()).await;
+            let early_audio = early.is_ok();
+            // 3) Answer setupComplete, then the buffered hops must flush.
+            let _ = ws
+                .send(Message::Text(r#"{"setupComplete":{}}"#.to_string()))
+                .await;
+            let mut audio_frames = 0usize;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while audio_frames < 3 && std::time::Instant::now() < deadline {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) if text.contains("realtimeInput") => {
+                        audio_frames += 1;
+                    }
+                    Ok(Some(Ok(_))) => continue,
+                    _ => break,
+                }
+            }
+            // Send a final transcript so the client path is exercised too.
+            let _ = ws
+                .send(Message::Text(
+                    serde_json::json!({
+                        "serverContent": {
+                            "inputTranscription": {"text": "hello", "languageCode": "en-US"}
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await;
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let _ = report_tx.send((setup, audio_frames, if early_audio { 1 } else { 0 }));
+            let _ = ws.close(None).await;
+        });
+        (port, report_rx)
+    }
+
+    #[tokio::test]
+    async fn gemini_session_gates_audio_on_setup_complete() {
+        let (port, report_rx) = spawn_mock_gemini().await;
+        let (session, mut events) = spawn_session(SttStreamConfig {
+            base_url: format!("http://127.0.0.1:{}", port),
+            api_key: "gem-key".to_string(),
+            model: "gemini-2.0-flash-live".to_string(),
+            protocol: Some("gemini".to_string()),
+            language: None,
+            language_hints: vec![],
+            multilingual_mode: false,
+            prompt: None,
+            keywords: vec![],
+        })
+        .expect("gemini session spawns");
+
+        // Feed three hops before any server message arrives; they must be
+        // buffered client-side until setupComplete.
+        let hop: Vec<f32> = vec![0.1; 1600];
+        for _ in 0..3 {
+            session.audio_tx.send(hop.clone()).expect("hop accepted");
+        }
+
+        let (setup, audio_frames, early_audio) =
+            tokio::time::timeout(std::time::Duration::from_secs(15), report_rx)
+                .await
+                .expect("mock finished")
+                .expect("report");
+        assert!(setup.contains("\"setup\""), "{}", setup);
+        assert!(
+            setup.contains("\"model\":\"models/gemini-2.0-flash-live\""),
+            "{}",
+            setup
+        );
+        assert_eq!(early_audio, 0, "no audio may be sent before setupComplete");
+        assert_eq!(audio_frames, 3, "all buffered hops must flush in order");
+
+        let final_event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("final event within 10s")
+            .expect("event channel alive");
+        assert!(final_event.is_final);
+        assert_eq!(final_event.text, "hello");
+        drop(session);
+    }
+
+    /// Mock AssemblyAI server: counts the binary PCM frames, records the
+    /// commit control frame, and answers with an interim then a final Turn.
+    async fn spawn_mock_assemblyai() -> (u16, tokio::sync::oneshot::Receiver<(usize, bool)>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (report_tx, report_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (tcp, _addr) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("ws handshake");
+            let mut binary_frames = 0usize;
+            let mut saw_force_endpoint = false;
+            let mut interim_sent = false;
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
+                    Ok(Some(Ok(Message::Binary(bytes)))) => {
+                        assert!(!bytes.is_empty(), "binary audio frame must carry PCM");
+                        binary_frames += 1;
+                        if binary_frames >= 2 && !interim_sent {
+                            interim_sent = true;
+                            let msg = serde_json::json!({
+                                "type": "Turn",
+                                "transcript": "hel",
+                                "end_of_turn": false,
+                                "turn_order": 1
+                            });
+                            let _ = ws.send(Message::Text(msg.to_string())).await;
+                        }
+                    }
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if text.contains("ForceEndpoint") {
+                            saw_force_endpoint = true;
+                            let msg = serde_json::json!({
+                                "type": "Turn",
+                                "transcript": "hello",
+                                "end_of_turn": true,
+                                "turn_order": 1,
+                                "language_code": "en"
+                            });
+                            let _ = ws.send(Message::Text(msg.to_string())).await;
+                            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                            let _ = report_tx.send((binary_frames, saw_force_endpoint));
+                            return;
+                        }
+                    }
+                    Ok(Some(Ok(_))) => continue,
+                    _ => {
+                        let _ = report_tx.send((binary_frames, saw_force_endpoint));
+                        return;
+                    }
+                }
+            }
+        });
+        (port, report_rx)
+    }
+
+    #[tokio::test]
+    async fn assemblyai_session_streams_binary_audio_and_commits() {
+        let (port, report_rx) = spawn_mock_assemblyai().await;
+        let (session, mut events) = spawn_session(SttStreamConfig {
+            base_url: format!("http://127.0.0.1:{}", port),
+            api_key: "aai-key".to_string(),
+            model: "universal-streaming".to_string(),
+            protocol: Some("assemblyai".to_string()),
+            language: None,
+            language_hints: vec![],
+            multilingual_mode: false,
+            prompt: None,
+            keywords: vec![],
+        })
+        .expect("assemblyai session spawns");
+
+        let hop: Vec<f32> = vec![0.2; 1600];
+        for _ in 0..2 {
+            session.audio_tx.send(hop.clone()).expect("hop accepted");
+        }
+
+        let interim = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("interim within 10s")
+            .expect("event channel alive");
+        assert!(!interim.is_final);
+        assert_eq!(interim.text, "hel");
+
+        // The VAD commit signal asks AssemblyAI to finalize the turn.
+        session.commit_tx.send(()).expect("commit accepted");
+
+        let final_event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("final within 10s")
+            .expect("event channel alive");
+        assert!(final_event.is_final);
+        assert_eq!(final_event.text, "hello");
+        assert_eq!(final_event.languages, Some(vec!["en".to_string()]));
+
+        let (binary_frames, saw_force_endpoint) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), report_rx)
+                .await
+                .expect("mock finished")
+                .expect("report");
+        assert!(binary_frames >= 2, "mock must receive binary PCM frames");
+        assert!(
+            saw_force_endpoint,
+            "client must send ForceEndpoint on commit"
+        );
+        drop(session);
+    }
+
+    /// Mock server that counts ForceEndpoint commits: the first one draws a
+    /// final Turn, and any duplicate (sent with no new audio in between) is
+    /// recorded but must never arrive.
+    async fn spawn_mock_assemblyai_commit_counter(
+    ) -> (u16, tokio::sync::oneshot::Receiver<(usize, usize)>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (report_tx, report_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (tcp, _addr) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("ws handshake");
+            let mut binary_frames = 0usize;
+            let mut commits = 0usize;
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_millis(800), ws.next()).await {
+                    Ok(Some(Ok(Message::Binary(_)))) => {
+                        binary_frames += 1;
+                    }
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if text.contains("ForceEndpoint") {
+                            commits += 1;
+                            let msg = serde_json::json!({
+                                "type": "Turn",
+                                "transcript": "hello",
+                                "end_of_turn": true,
+                                "turn_order": 1
+                            });
+                            let _ = ws.send(Message::Text(msg.to_string())).await;
+                        }
+                    }
+                    Ok(Some(Ok(_))) => continue,
+                    _ => {
+                        let _ = report_tx.send((binary_frames, commits));
+                        return;
+                    }
+                }
+            }
+        });
+        (port, report_rx)
+    }
+
+    #[tokio::test]
+    async fn duplicate_commit_without_new_audio_is_dropped() {
+        let (port, report_rx) = spawn_mock_assemblyai_commit_counter().await;
+        let (session, mut events) = spawn_session(SttStreamConfig {
+            base_url: format!("http://127.0.0.1:{}", port),
+            api_key: "aai-key".to_string(),
+            model: "universal-streaming".to_string(),
+            protocol: Some("assemblyai".to_string()),
+            language: None,
+            language_hints: vec![],
+            multilingual_mode: false,
+            prompt: None,
+            keywords: vec![],
+        })
+        .expect("assemblyai session spawns");
+
+        // One hop without enough PCM for a full frame is still one audio hop;
+        // the commit is now armed.
+        session
+            .audio_tx
+            .send(vec![0.2; 160])
+            .expect("hop accepted");
+        // Wait a beat so the audio send lands before the commit.
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        session.commit_tx.send(()).expect("first commit accepted");
+
+        let final_event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .expect("final within 10s")
+            .expect("event channel alive");
+        assert!(final_event.is_final);
+        assert_eq!(final_event.text, "hello");
+
+        // Two more commits with NO audio in between: both must be dropped by
+        // the coalescing guard (a duplicate would finalize an already-final
+        // turn / commit an empty OpenAI buffer).
+        session.commit_tx.send(()).expect("second commit accepted");
+        session.commit_tx.send(()).expect("third commit accepted");
+
+        let (binary_frames, commits) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), report_rx)
+                .await
+                .expect("mock finished")
+                .expect("report");
+        assert!(binary_frames >= 1, "mock must receive the audio hop");
+        assert_eq!(
+            commits, 1,
+            "exactly ONE ForceEndpoint may be sent for one audio segment (got {})",
+            commits
+        );
         drop(session);
     }
 
@@ -618,12 +1022,12 @@ mod streaming_integration_tests {
         assert!(url.contains("sample_rate=16000"), "{}", url);
         assert!(url.contains("interim_results=true"), "{}", url);
         assert!(url.contains("language=multi"), "{}", url);
-        assert!(url.contains("language_hint=en"), "{}", url);
-        assert!(url.contains("language_hint=hi"), "{}", url);
+        // Language hints were removed from the product: no language_hint even
+        // for language=multi, and the deprecated field is ignored.
+        assert!(!url.contains("language_hint"), "{}", url);
         assert!(!url.contains("pcm_s16le"), "{}", url);
 
-        // Single-language mode: concrete language, and hints are not attached
-        // because Deepgram documents language_hint only with language=multi.
+        // Single-language mode: the concrete language, still no hints.
         let single = crate::adapters::build_url(&SttStreamConfig {
             base_url: "https://api.deepgram.com".to_string(),
             api_key: "k".to_string(),
@@ -637,7 +1041,23 @@ mod streaming_integration_tests {
         })
         .expect("deepgram profile");
         assert!(single.contains("language=ur"), "{}", single);
-        assert!(!single.contains("language_hint="), "{}", single);
+        assert!(!single.contains("language_hint"), "{}", single);
+
+        // Auto-detect (no language): no language query param at all.
+        let auto = crate::adapters::build_url(&SttStreamConfig {
+            base_url: "https://api.deepgram.com".to_string(),
+            api_key: "k".to_string(),
+            model: "nova-3".to_string(),
+            protocol: Some("deepgram".to_string()),
+            language: None,
+            language_hints: vec!["en".to_string()],
+            multilingual_mode: true,
+            prompt: None,
+            keywords: vec![],
+        })
+        .expect("deepgram profile");
+        assert!(!auto.contains("language="), "{}", auto);
+        assert!(!auto.contains("language_hint"), "{}", auto);
 
         // Local hosts speak the same protocol (mock-server testing).
         let local = crate::adapters::build_url(&SttStreamConfig {
@@ -693,7 +1113,10 @@ mod streaming_integration_tests {
         let event = parse_results(&msg.to_string()).expect("parsed Results event");
         assert!(event.is_final);
         assert_eq!(event.text, "Hello کیا حال ہے");
-        assert_eq!(event.languages, Some(vec!["en".to_string(), "ur".to_string()]));
+        assert_eq!(
+            event.languages,
+            Some(vec!["en".to_string(), "ur".to_string()])
+        );
         let words = event.words.expect("word metadata");
         assert_eq!(words.len(), 3);
         assert_eq!(words[0].language.as_deref(), Some("en"));
@@ -715,7 +1138,10 @@ mod streaming_integration_tests {
             "is_final": false
         });
         let event = parse_results(&msg.to_string()).expect("parsed");
-        assert_eq!(event.languages, Some(vec!["en".to_string(), "hi".to_string()]));
+        assert_eq!(
+            event.languages,
+            Some(vec!["en".to_string(), "hi".to_string()])
+        );
         assert_eq!(event.words.map(|w| w.len()), Some(1));
     }
 }

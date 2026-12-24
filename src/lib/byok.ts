@@ -1,5 +1,8 @@
 import type { TYPE_PROVIDER } from "@/types";
-import { getSttModelDefinition, modelSupportsHints } from "../config/stt.models.ts";
+import {
+  getDefaultSttModel,
+  getSttModelDefinition,
+} from "../config/stt.models.ts";
 import {
   getSttVariable,
   resolveSttSelection,
@@ -98,25 +101,26 @@ export const buildByokProvider = (
 
 /**
  * Built-in STT providers whose endpoints speak a streaming protocol Hyperly
- * implements (the Deepgram listen protocol over WebSocket). Selecting one of
- * these from the list means streaming is available WITHOUT the BYOK form —
- * the session is built from the provider's curl URL and the configured
- * variables.
+ * implements (Deepgram, ElevenLabs, OpenAI Realtime, AssemblyAI v3 and Gemini
+ * Live over WebSocket). Selecting one of these from the list means streaming is
+ * available WITHOUT the BYOK form — the session is built from the provider's
+ * curl URL and the configured variables. These are also the providers whose
+ * BATCH path is disabled (streaming-only).
  */
 export const STREAMING_STT_PROVIDER_IDS = [
   "deepgram-stt",
   "elevenlabs-stt",
   "openai-whisper",
-  "ibm-watson-stt",
-  "azure-stt",
+  "assemblyai-stt",
+  "gemini-stt",
 ];
 
 export type SttStreamProtocol =
   | "deepgram"
   | "elevenlabs"
   | "openai"
-  | "ibm"
-  | "azure-mai";
+  | "assemblyai"
+  | "gemini";
 
 export interface SttStreamSessionConfig {
   base_url: string;
@@ -124,8 +128,6 @@ export interface SttStreamSessionConfig {
   model: string;
   protocol?: SttStreamProtocol;
   language?: string;
-  language_hints?: string[];
-  multilingual_mode?: boolean;
   prompt?: string;
   keywords?: string[];
 }
@@ -157,8 +159,7 @@ export const resolveSttStreamConfig = (
     if (!apiKey.trim()) return null;
     const resolved = resolveSttSelection(provider, variables);
     if (!resolved.ok) return null;
-    const { model, languageMode, language, languageHints, advanced } =
-      resolved.selection;
+    const { model, languageMode, language, advanced } = resolved.selection;
     if (!model.streamingProtocol) return null;
 
     const originFromCurl = (): string | null => {
@@ -171,75 +172,75 @@ export const resolveSttStreamConfig = (
       }
     };
 
-    const baseConfig = {
-      api_key: apiKey.trim(),
-      protocol: model.streamingProtocol,
-      model: model.streamingModelId ?? model.id,
-      language_hints: [] as string[],
-      multilingual_mode: false,
-    };
-
-    if (model.streamingProtocol === "azure-mai") {
-      const resource = getSttVariable(variables, "resource_name");
-      const deployment = getSttVariable(variables, "deployment");
-      if (!resource || !deployment) return null;
-      return {
-        ...baseConfig,
-        base_url: `https://${resource}.services.ai.azure.com`,
-        model: deployment,
-        language: languageMode === "single" ? language : undefined,
-      };
-    }
-
     const baseUrl = originFromCurl();
     if (!baseUrl) return null;
 
-    if (model.streamingProtocol === "deepgram") {
-      return {
-        ...baseConfig,
-        base_url: baseUrl,
-        language: languageMode === "single" ? language : "multi",
-        language_hints: modelSupportsHints(model, languageMode)
-          ? languageHints
-          : [],
-      };
-    }
+    const streamingModel = model.streamingModelId ?? model.id;
+    const singleLanguage = languageMode === "single" ? language : undefined;
 
-    if (model.streamingProtocol === "elevenlabs") {
-      return {
-        ...baseConfig,
-        base_url: baseUrl,
-        language: languageMode === "single" ? language : undefined,
-        language_hints: languageMode === "multilingual" ? languageHints : [],
-        multilingual_mode: languageMode === "multilingual",
-      };
+    switch (model.streamingProtocol) {
+      case "deepgram":
+        // Auto mode asks Deepgram for its multilingual detector.
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "deepgram",
+          model: streamingModel,
+          language: singleLanguage ?? "multi",
+        };
+      case "elevenlabs":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "elevenlabs",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "openai":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "openai",
+          model: streamingModel,
+          language: singleLanguage,
+          prompt: advanced.stt_prompt || undefined,
+          keywords: (advanced.stt_keywords ?? "")
+            .split(",")
+            .map((keyword) => keyword.trim())
+            .filter(Boolean),
+        };
+      case "assemblyai":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "assemblyai",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "gemini":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "gemini",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      default:
+        return null;
     }
-
-    if (model.streamingProtocol === "openai") {
-      return {
-        ...baseConfig,
-        base_url: baseUrl,
-        language_hints:
-          languageMode === "single" && language
-            ? [language]
-            : languageMode === "multilingual"
-            ? languageHints
-            : [],
-        prompt: advanced.stt_prompt || undefined,
-        keywords: (advanced.stt_keywords ?? "")
-          .split(",")
-          .map((keyword) => keyword.trim())
-          .filter(Boolean),
-      };
-    }
-
-    return { ...baseConfig, base_url: baseUrl };
   }
 
   return null;
 };
 
-/** Whether the provider's endpoint family has a streaming profile at all. */
+/**
+ * Whether the provider's endpoint family has a streaming profile at all.
+ *
+ * - BYOK providers marked streaming always have one (hardcoded Deepgram).
+ * - Built-in providers need to be in STREAMING_STT_PROVIDER_IDS AND the
+ *   resolved model (stored or default) must declare a streaming protocol, so a
+ *   legacy batch-only model (whisper-1, scribe_v2) reports false.
+ */
 export const isStreamingCapableStt = (
   provider: TYPE_PROVIDER | undefined,
   variables?: Record<string, string>
@@ -249,9 +250,10 @@ export const isStreamingCapableStt = (
   if (!provider.id || !STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
     return false;
   }
-  const model = getSttModelDefinition(
-    provider.id,
-    getSttVariable(variables, "model") || undefined
-  );
-  return !model || !!model.streamingProtocol;
+  const storedModel = getSttVariable(variables, "model");
+  const model = storedModel
+    ? getSttModelDefinition(provider.id, storedModel)
+    : getDefaultSttModel(provider.id);
+  if (!model) return false;
+  return !!model.streamingProtocol;
 };

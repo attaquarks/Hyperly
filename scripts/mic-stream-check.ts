@@ -5,9 +5,10 @@
 // feat/live-mic-websocket adds a SECOND streaming session fed with post-AEC
 // audio. The invariants that keep it honest are invisible at build time:
 // channels must be independent, the feed must be gated on GTCRN being
-// CONFIRMED ACTIVE (raw audio must never reach the websocket), interims must
-// stay display-only, finals must assemble exactly once, and the batch path
-// must still work when either GTCRN or the websocket fails.
+// CONFIRMED ACTIVE (Option A — Ask, which has no loopback reference feed,
+// opts out explicitly), interims must stay display-only, finals must
+// assemble exactly once, and there is NO batch fallback for a streaming
+// provider: a failed stream is reported, never uploaded to a batch endpoint.
 //
 // THIS SCRIPT ENFORCES
 //   1. PCM encoding + bounded pump fixtures (100 ms chunks, bounded backlog,
@@ -15,11 +16,13 @@
 //   2. the utterance assembler flushes EXACTLY ONCE;
 //   3. Rust glue: channel-keyed sessions, channel-tagged events, per-channel
 //      teardown, and the feed command;
-//   4. the frontend gate: frames flow ONLY while AEC is active, from the
-//      existing post-AEC frame callback (no second capture, no second AEC);
+//   4. the frontend gate: frames flow ONLY while AEC is active (unless the
+//      caller explicitly opts out, as Ask does), from the existing post-AEC
+//      frame callback (no second capture, no second AEC);
 //   5. mic interims never dispatch — provisional display only, echo-stripped;
 //   6. finals route through the EXISTING mic pipeline exactly once;
-//   7. the batch path stays the fallback when streaming is unavailable.
+//   7. streaming-owned microphones never fall back to the batch queue, and a
+//      failed stream is reported instead of uploaded.
 //
 // Run with:  node scripts/mic-stream-check.ts
 
@@ -191,11 +194,11 @@ const systemAudio = read("src/hooks/useSystemAudio.ts");
 const listenMic = read("src/pages/app/components/speech/ListenUserMic.tsx");
 
 expect(
-  /if \(micStreamEnabledRef\.current && aecActiveRef\.current\) \{\s*\n\s*onMicFrameRef\.current\?\.\(frame\);/.test(
+  /if \(\s*micStreamEnabledRef\.current &&\s*\n\s*\(!micStreamRequiresAecRef\.current \|\| aecActiveRef\.current\)\s*\n\s*\) \{\s*\n\s*onMicFrameRef\.current\?\.\(frame\);/.test(
     voice
   ),
   "useVoiceInput",
-  "frames reach the websocket ONLY while GTCRN is confirmed active (Option A)"
+  "frames reach the websocket ONLY while GTCRN is confirmed active, unless the caller opts out (Ask: requiresAec = false)"
 );
 expect(
   /const isActive = status\?\.state === "active";\s*\n\s*if \(isActive !== aecActiveRef\.current\)/.test(
@@ -205,14 +208,11 @@ expect(
   "AEC availability transitions are published on change"
 );
 expect(
-  /const streamingOwnsUtterance =\s*\n\s*!batchFallbackEnabledRef\.current &&\s*\n\s*micStreamEnabledRef\.current &&\s*\n\s*aecActiveRef\.current;/.test(
+  /if \(micStreamEnabledRef\.current\) return;\s*\n\s*getQueue\(\)\.enqueue\("microphone", audio\);/.test(
     voice
-  ) &&
-    /if \(!streamingOwnsUtterance\) \{\s*\n\s*getQueue\(\)\.enqueue\("microphone", audio\);/.test(
-      voice
-    ),
+  ) && !/batchFallbackEnabled/.test(voice),
   "useVoiceInput",
-  "the batch mic queue owns every utterance streaming cannot cover (WS down OR GTCRN not yet active)"
+  "a streaming-owned mic never hands its utterance to the batch queue (no batch fallback)"
 );
 expect(
   /onUtteranceEndRef\.current\?\.\(\);\s*\n\s*\/\/ Phase 4 R2/.test(voice),
@@ -307,16 +307,20 @@ expect(
 expect(
   /onAecActiveChange: \(active: boolean\) => \{[\s\S]*?teardownMicStream\(\);/.test(
     systemAudio
-  ),
+  ) &&
+    !/batch fallback/.test(
+      systemAudio.match(/onAecActiveChange: \(active: boolean\) => \{[\s\S]*?\n {6}\},/) ?.[0] ?? ""
+    ),
   "useSystemAudio",
-  "GTCRN becoming inactive suspends mic streaming (batch resumes)"
+  "GTCRN becoming inactive suspends mic streaming — no batch fallback"
 );
 expect(
   /if \(channel === "microphone"\) \{[\s\S]*?micStreamingActiveRef\.current = false;[\s\S]*?\n\s*return;/.test(
     systemAudio
-  ),
+  ) &&
+    /Microphone streaming transcription failed:/.test(systemAudio),
   "useSystemAudio",
-  "a mic websocket failure only resumes the batch mic path"
+  "a mic websocket failure is reported as an error, never re-uploaded to batch"
 );
 expect(
   /const wasActive = streamingActiveRef\.current;\s*\n\s*streamingActiveRef\.current = event\.payload\.active;/.test(
@@ -329,14 +333,21 @@ expect(
   /micStreamEnabled=\{micStream\.enabled\}/.test(
     read("src/pages/app/components/speech/index.tsx")
   ) &&
-    /batchFallbackEnabled=\{micStream\.batchFallbackEnabled\}/.test(
+    !/batchFallbackEnabled/.test(
       read("src/pages/app/components/speech/index.tsx")
     ) &&
+    !/batchFallbackEnabled/.test(listenMic) &&
     /onAecActiveChange=\{micStream\.onAecActiveChange\}/.test(
       read("src/pages/app/components/speech/index.tsx")
     ),
   "speech/index.tsx",
-  "the room wires the enable gate, the fallback switch and the AEC signal"
+  "the room wires the enable gate and the AEC signal, with no batch-fallback switch"
+);
+expect(
+  /if \(streamingProviderRef\.current\) return;/.test(systemAudio) &&
+    (systemAudio.match(/if \(streamingProviderRef\.current\) return;/g) ?? []).length >= 2,
+  "useSystemAudio",
+  "a streaming-only provider's failed/inactive session never falls back to the batch system handlers"
 );
 expect(
   /userProvisional=\{micProvisional\}/.test(
@@ -347,6 +358,89 @@ expect(
     ),
   "TranscriptThread",
   "provisional mic text renders distinctly and is never confirmed"
+);
+
+// ---------------------------------------------------------------------------
+// 7. Ask mode streams through the SAME infrastructure (no batch branch).
+// ---------------------------------------------------------------------------
+const ask = read("src/pages/app/components/completion/AutoSpeechVad.tsx");
+const askStream = read("src/hooks/useMicSttStream.ts");
+
+expect(
+  /import \{ useMicSttStream \} from "@\/hooks\/useMicSttStream"/.test(ask) &&
+    /useMicSttStream\(\{[\s\S]*?config: streamConfig,[\s\S]*?enabled: streamingProvider && \(enableVAD \|\| releasePending\)/.test(
+      ask
+    ),
+  "AutoSpeechVad",
+  "Ask opens the shared Tauri streaming session (useMicSttStream) on provider identity"
+);
+expect(
+  /micStreamEnabled: streamingProvider,[\s\S]{0,220}?micStreamRequiresAec: false,/.test(
+    ask
+  ),
+  "AutoSpeechVad",
+  "Ask streams raw 16 kHz frames (no loopback reference feed) and never batch-uploads"
+);
+expect(
+  /if \(!streamingProvider \|\| streamConfig\) return;/.test(ask) &&
+    /uses streaming /.test(ask) &&
+    /transcription only, but its streaming configuration is incomplete\./.test(ask) &&
+    /Batch /.test(ask) &&
+    /transcription is disabled for this provider\./.test(ask),
+  "AutoSpeechVad",
+  "an incomplete streaming config surfaces a real error instead of a silent batch branch"
+);
+expect(
+  /const releasePendingRef = useRef\(false\)/.test(ask) &&
+    /streamRef\.current\.commit\(\)/.test(ask) &&
+    /ASK_FINAL_GRACE_MS/.test(ask) &&
+    /if \(bufferRef\.current\.length === 0 && interimRef\.current\.trim\(\)\)/.test(
+      ask
+    ) &&
+    /const submitBuffered = \(\) => \{[\s\S]*?if \(submittedRef\.current\) return;[\s\S]*?submittedRef\.current = true;/.test(
+      ask
+    ),
+  "AutoSpeechVad",
+  "Ask commits on release, keeps the session open for the final, and submits exactly once"
+);
+expect(
+  /invoke\("configure_stt_streaming", \{[\s\S]*?channel: "microphone"/.test(
+    askStream
+  ) &&
+    /invoke\("feed_stt_streaming_audio", \{[\s\S]*?channel: "microphone"/.test(
+      askStream
+    ) &&
+    /invoke\("commit_stt_streaming", \{ channel: "microphone" \}\)/.test(
+      askStream
+    ) &&
+    /new MicPcmPump/.test(askStream),
+  "useMicSttStream",
+  "Ask uses the same channel-keyed Rust session, PCM pump, feed and commit commands as Listen"
+);
+expect(
+  /if \(\(event\.payload\.channel \?\? "system"\) !== "microphone"\) return;/.test(
+    askStream
+  ) &&
+    /if \(event\.payload\.reason\) \{[\s\S]*?onError\?\.\([\s\S]*?Streaming transcription failed:/.test(
+      askStream
+    ),
+  "useMicSttStream",
+  "Ask filters to its own channel and reports stream failures (no upload)"
+);
+
+// ---------------------------------------------------------------------------
+// 8. Commit safety: duplicate commits cannot duplicate (or empty-commit).
+// ---------------------------------------------------------------------------
+expect(
+  /if !audio_ready \{\s*\n\s*\/\/ Gemini: audio is still buffered behind setupComplete;[\s\S]*?pending_commit = true;/.test(
+    read("src-tauri/streaming-stt/src/lib.rs")
+  ) &&
+    /if !audio_since_commit \{\s*\n\s*\/\/ Duplicate commit with no new audio:[\s\S]*?continue;/.test(
+      read("src-tauri/streaming-stt/src/lib.rs")
+    ) &&
+    /audio_since_commit = false;/.test(read("src-tauri/streaming-stt/src/lib.rs")),
+  "streaming-stt",
+  "commit signals are coalesced: none before Gemini setupComplete, none without new audio"
 );
 
 // ---------------------------------------------------------------------------

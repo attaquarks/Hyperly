@@ -182,9 +182,10 @@ fn feed_stt_streaming_audio(
 }
 
 /// Signal the end of the current utterance for a channel's streaming session.
-/// Protocols with client-side commit (OpenAI/Azure manual turn detection,
-/// ElevenLabs manual strategy) finalize the utterance only on this; Deepgram
-/// and IBM ignore it. Fire-and-forget from the frontend VAD boundaries.
+/// OpenAI (manual commits), AssemblyAI (`ForceEndpoint`) and Gemini
+/// (`audioStreamEnd`) finalize the utterance on this; Deepgram and ElevenLabs
+/// drive their own boundaries and ignore it. Fire-and-forget from the
+/// frontend VAD boundaries.
 #[tauri::command]
 fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
     let state = app.state::<AudioState>();

@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useApp } from "@/contexts";
 import { fetchSTT, fetchAIResponse } from "@/lib/functions";
 import {
+  isStreamingCapableStt,
   resolveSttStreamConfig,
   type SttStreamSessionConfig,
 } from "@/lib/byok";
@@ -251,6 +252,14 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // which case transcripts arrive as `stt-stream-*` TEXT events and the
   // batch audio round trip is skipped entirely.
   const streamingActiveRef = useRef<boolean>(false);
+  // True when the SELECTED provider is streaming-only (Deepgram, ElevenLabs,
+  // OpenAI, AssemblyAI, Gemini, BYOK streaming), independent of whether its
+  // WebSocket session is currently open. Streaming providers have no batch
+  // endpoint, so the batch system/mic paths are disabled for them even when
+  // the session fails to start — the failure is reported instead.
+  const streamingProviderRef = useRef<boolean>(false);
+  const [streamingProviderSelected, setStreamingProviderSelected] =
+    useState<boolean>(false);
   // System streaming utterance assembly: Deepgram emits `is_final` segments
   // every ~300 ms pause, which are fragments rather than turns. Finals and the
   // current interim accumulate here until the shared turn hangover (or the
@@ -261,13 +270,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // React-state mirror so the Listen room can SHOW the streaming state —
   // the user must be able to see that the WebSocket path is live.
   const [sttStreaming, setSttStreaming] = useState<boolean>(false);
-  // LIVE MIC STREAMING (feat/live-mic-websocket): an INDEPENDENT microphone
-  // WebSocket fed with post-AEC frames (Option A — only while GTCRN is
-  // confirmed active). While it is live the batch mic hop is skipped; when
-  // GTCRN or the websocket fails, the batch path resumes. `micProvisional`
-  // is the echo-stripped interim text shown as provisional UI — never
-  // dispatched.
-  const [micStreamingActive, setMicStreamingActive] = useState(false);
+  // LIVE MIC STREAMING: an INDEPENDENT microphone WebSocket fed with post-AEC
+  // frames (Option A — only while GTCRN is confirmed active). While it is
+  // live the batch mic hop is skipped; when GTCRN or the websocket fails the
+  // streaming error is reported and NO batch upload is attempted (streaming
+  // providers have no batch endpoint). `micProvisional` is the echo-stripped
+  // interim text shown as provisional UI — never dispatched.
   const micStreamingActiveRef = useRef(false);
   const [micProvisional, setMicProvisional] = useState("");
   const micProvisionalRef = useRef("");
@@ -393,8 +401,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // A storage failure only costs the persisted preference.
     }
     // Live mic streaming follows the toggle: turning the mic on mid-capture
-    // opens the mic channel; turning it off closes it and returns the mic to
-    // the batch path.
+    // opens the mic channel; turning it off closes it. There is no batch
+    // fallback for a streaming provider.
     if (next) {
       if (
         engineActiveRef.current &&
@@ -767,9 +775,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
    * Stop case: the words ride the round composite (System + User blocks in
    * one trip) instead of opening a new one.
    */
-  /** Ask the provider to finalize the current utterance. OpenAI/Azure manual
-   * sessions only produce their final transcript after this commit; every
-   * other protocol's session ignores the signal (no-op in Rust). */
+  /** Ask the provider to finalize the current utterance. OpenAI (manual
+   * transcription commits), AssemblyAI (`ForceEndpoint`) and Gemini
+   * (`audioStreamEnd`) act on this signal; Deepgram and ElevenLabs drive
+   * their own boundaries. No-op in Rust for protocols that ignore it. */
   const commitSttStream = (channel: "system" | "microphone"): void => {
     void invoke("commit_stt_streaming", { channel }).catch(() => {});
   };
@@ -842,8 +851,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     if (micAssemblerRef.current.hasPending()) scheduleMicFlush();
   };
 
-  /** Option A teardown: stop feeding AND close the mic channel. The batch
-   * path resumes (batchFallbackEnabled flips with micStreamingActive). */
+  /** Option A teardown: stop feeding AND close the mic channel. There is no
+   * batch fallback: a streaming provider's failure is reported instead. */
   const teardownMicStream = (): void => {
     clearMicFlushTimer();
     micAssemblerRef.current.clear();
@@ -854,7 +863,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     micPumpRef.current = null;
     micStreamingActiveRef.current = false;
     micIgnoreEventsUntilRef.current = Date.now() + 500;
-    setMicStreamingActive(false);
     void invoke("configure_stt_streaming", {
       config: null,
       channel: "microphone",
@@ -871,8 +879,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           model: config.model,
           protocol: config.protocol ?? "deepgram",
           language: config.language ?? null,
-          language_hints: config.language_hints ?? [],
-          multilingual_mode: config.multilingual_mode ?? false,
           prompt: config.prompt ?? null,
           keywords: config.keywords ?? [],
         },
@@ -885,17 +891,18 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         })
       );
       micStreamingActiveRef.current = true;
-      setMicStreamingActive(true);
       console.info(
         "[listen] mic streaming STT active (post-AEC frames, Option A)"
       );
     } catch (error) {
-      console.warn(
-        "[listen] mic streaming unavailable; batch fallback stays:",
-        error
-      );
+      // No fallback: streaming providers have no batch endpoint. Report the
+      // actual failure instead of uploading the utterance anywhere else.
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[listen] mic streaming failed to start:", message);
+      setError(`Microphone streaming transcription failed to start: ${message}`);
+      micPumpRef.current?.close();
+      micPumpRef.current = null;
       micStreamingActiveRef.current = false;
-      setMicStreamingActive(false);
     }
   };
 
@@ -916,7 +923,86 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       selected: selectedSttProvider,
       providers: allSttProviders,
     };
+    const provider = allSttProviders.find(
+      (p) => p.id === selectedSttProvider.provider
+    );
+    const streaming = isStreamingCapableStt(provider, selectedSttProvider.variables);
+    streamingProviderRef.current = streaming;
+    setStreamingProviderSelected(streaming);
   }, [selectedSttProvider, allSttProviders]);
+
+  /**
+   * Open the system + microphone streaming sessions for the selected provider.
+   * Streaming providers are streaming-only: a missing config or a failed
+   * session is REPORTED as an error — there is no batch fallback. Groq and
+   * custom batch providers resolve no stream config and keep the batch path.
+   */
+  const configureStreamingSessions = async (): Promise<void> => {
+    const { selected, providers } = sttConfigRef.current;
+    const streamProvider = providers.find((p) => p.id === selected.provider);
+    const streamSessionConfig = resolveSttStreamConfig(
+      streamProvider,
+      selected.variables
+    );
+    const streamingSelected = isStreamingCapableStt(
+      streamProvider,
+      selected.variables
+    );
+    streamingProviderRef.current = streamingSelected;
+    streamingActiveRef.current = false;
+    micStreamConfigRef.current = streamSessionConfig ?? null;
+
+    if (streamSessionConfig) {
+      console.info(
+        "[listen] starting streaming STT session:",
+        streamSessionConfig.base_url,
+        "model=",
+        streamSessionConfig.model
+      );
+      try {
+        await invoke("configure_stt_streaming", {
+          config: {
+            base_url: streamSessionConfig.base_url,
+            api_key: streamSessionConfig.api_key,
+            model: streamSessionConfig.model,
+            protocol: streamSessionConfig.protocol ?? "deepgram",
+            language: streamSessionConfig.language ?? null,
+            prompt: streamSessionConfig.prompt ?? null,
+            keywords: streamSessionConfig.keywords ?? [],
+          },
+          channel: "system",
+        });
+      } catch (streamError) {
+        const message =
+          streamError instanceof Error
+            ? streamError.message
+            : String(streamError);
+        console.error("[listen] streaming STT failed to start:", message);
+        setError(`Streaming transcription failed to start: ${message}`);
+      }
+      // LIVE MIC CHANNEL: an independent session on the same provider. It
+      // opens here; feeding is gated on GTCRN being confirmed active inside
+      // useVoiceInput (Option A), so no audio can reach it before then.
+      if (micWithSystemRef.current) {
+        await startMicStream(streamSessionConfig);
+      }
+      return;
+    }
+
+    // Not a streaming session: close any previous stream on both channels.
+    void invoke("configure_stt_streaming", {
+      config: null,
+      channel: "system",
+    }).catch(() => {});
+    if (micStreamingActiveRef.current) teardownMicStream();
+    if (streamingSelected) {
+      setError(
+        `${streamProvider?.name ?? "The selected provider"} uses streaming transcription only, ` +
+          `but its streaming configuration is incomplete. Check the API key, model and ` +
+          `language in Settings. Batch transcription is disabled for this provider.`
+      );
+    }
+  };
 
   /** One attempt, with the 30 s ceiling the old inline handler enforced. */
   const withSttTimeout = <T,>(promise: Promise<T>): Promise<T> =>
@@ -1289,6 +1375,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             // Streaming mode: transcripts arrive as stt-stream-* TEXT events;
             // the batch audio round trip would duplicate them.
             if (streamingActiveRef.current) return;
+            // Streaming-only provider with a failed/inactive session: no batch
+            // fallback — the failure is reported, never uploaded.
+            if (streamingProviderRef.current) return;
             const base64Audio = event.payload as string;
             try {
               const binaryString = atob(base64Audio);
@@ -1366,6 +1455,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // (scheduleSystemStreamFlush) or the user's Stop; a VAD boundary
           // must never send on its own.
           if (streamingActiveRef.current) return;
+          // Streaming-only provider with a failed/inactive session: no batch
+          // fallback — the failure is reported, never uploaded.
+          if (streamingProviderRef.current) return;
           // Multiplicity probe: if a listener leak ever regresses, this logs
           // once per leaked copy per event and the count is visible directly.
           console.info("[listen] speech-detected delivered");
@@ -1447,17 +1539,22 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           if (disposed) return;
           const channel = event.payload.channel ?? "system";
           if (channel === "microphone") {
-            // The mic channel has its own lifecycle: losing it must resume
-            // the batch mic path and must NEVER touch the system stream.
+            // The mic channel has its own lifecycle and must NEVER touch the
+            // system stream. On failure the real reason is reported — there is
+            // no batch fallback for a streaming provider.
             if (!event.payload.active && micStreamingActiveRef.current) {
               console.warn(
-                "Mic STT stream ended; batch fallback:",
-                event.payload.reason
+                "Microphone STT stream ended:",
+                event.payload.reason ?? "session closed"
               );
+              if (event.payload.reason) {
+                setError(
+                  `Microphone streaming transcription failed: ${event.payload.reason}`
+                );
+              }
               micPumpRef.current?.close();
               micPumpRef.current = null;
               micStreamingActiveRef.current = false;
-              setMicStreamingActive(false);
             }
             return;
           }
@@ -2203,6 +2300,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         deviceId: deviceId,
       });
       await startReferenceTap();
+      // Open the streaming sessions (system + independent microphone channel)
+      // for a streaming provider. Streaming providers never fall back to batch;
+      // a missing/invalid streaming config is reported as an error. Groq and
+      // custom batch providers resolve no stream config and keep the batch path.
+      await configureStreamingSessions();
       // The engine may emit events from this point on; the listeners gate on
       // the engine lifetime, not on the React state that flips a render later.
       engineActiveRef.current = true;
@@ -2255,59 +2357,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         deviceId: deviceId,
       });
       await startReferenceTap();
-      // Tier 2 streaming STT: when the selected provider carries a detected
-      // streaming capability, start the Rust WebSocket session — transcripts
-      // arrive as `stt-stream-*` TEXT events and the batch audio round trip
-      // is skipped for this session.
-      streamingActiveRef.current = false;
-      const streamProvider = sttConfigRef.current.providers.find(
-        (p) => p.id === sttConfigRef.current.selected.provider
-      );
-      // Built-in streaming providers (Deepgram et al.) derive the session
-      // from the curl URL + configured variables; BYOK providers carry the
-      // config on the record. resolveSttStreamConfig handles both.
-      const streamSessionConfig = resolveSttStreamConfig(
-        streamProvider,
-        sttConfigRef.current.selected.variables
-      );
-      if (streamSessionConfig) {
-        console.info(
-          "[listen] starting streaming STT session:",
-          streamSessionConfig.base_url,
-          "model=",
-          streamSessionConfig.model
-        );
-        try {
-          await invoke("configure_stt_streaming", {
-            config: {
-              base_url: streamSessionConfig.base_url,
-              api_key: streamSessionConfig.api_key,
-              model: streamSessionConfig.model,
-              protocol: streamSessionConfig.protocol ?? "deepgram",
-              language: streamSessionConfig.language ?? null,
-              language_hints: streamSessionConfig.language_hints ?? [],
-              multilingual_mode: streamSessionConfig.multilingual_mode ?? false,
-              prompt: streamSessionConfig.prompt ?? null,
-              keywords: streamSessionConfig.keywords ?? [],
-            },
-            channel: "system",
-          });
-        } catch (streamError) {
-          console.warn("Streaming STT unavailable, using batch mode:", streamError);
-        }
-      } else {
-        void invoke("configure_stt_streaming", {
-          config: null,
-          channel: "system",
-        }).catch(() => {});
-      }
-      // LIVE MIC CHANNEL: an independent session on the same provider. It
-      // opens here; feeding is gated on GTCRN being confirmed active inside
-      // useVoiceInput (Option A), so no audio can reach it before then.
-      micStreamConfigRef.current = streamSessionConfig ?? null;
-      if (streamSessionConfig && micWithSystemRef.current) {
-        await startMicStream(streamSessionConfig);
-      }
+      // Open the streaming sessions (system + independent microphone channel)
+      // for a streaming provider. Streaming providers never fall back to batch;
+      // a missing/invalid streaming config is reported as an error. Groq and
+      // custom batch providers resolve no stream config and keep the batch path.
+      await configureStreamingSessions();
       // The engine may emit events from this point on; the listeners gate on
       // the engine lifetime, not on the React state that flips a render later.
       engineActiveRef.current = true;
@@ -2712,23 +2766,23 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     capturing,
     sttStreaming,
     // Live mic streaming: the Listen room wires this into ListenUserMic
-    // (frame feed + utterance boundary + batch-fallback switch) and renders
-    // the stripped provisional text.
+    // (frame feed + utterance boundary) and renders the stripped provisional
+    // text. `enabled` means the selected provider is streaming-only, so the
+    // microphone frames belong to the WebSocket and never to the batch queue.
     micProvisional,
     micStream: {
-      enabled: micStreamingActive,
+      enabled: streamingProviderSelected,
       onMicFrame: (frame: Float32Array) => {
         micPumpRef.current?.push(frame);
       },
       onUtteranceEnd: () => {
         // Streaming mic: the browser VAD boundary is NOT a commit trigger.
         // The only Auto trigger is the 3 s transcript-silence gate; Manual
-        // commits only on the user's Stop click. The VAD boundary stays for
-        // the batch fallback when streaming is unavailable.
+        // commits only on the user's Stop click. The VAD boundary only feeds
+        // the batch queue for batch providers (Groq / custom batch).
         if (micStreamingActiveRef.current) return;
         flushMicUtterance(false);
       },
-      batchFallbackEnabled: !micStreamingActive,
       onAecActiveChange: (active: boolean) => {
         if (active) {
           // GTCRN confirmed healthy again (e.g. the next mic session) —
@@ -2741,11 +2795,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             void startMicStream(micStreamConfigRef.current);
           }
         } else if (micStreamingActiveRef.current) {
-          // OPTION A: GTCRN is gone. Stop feeding the websocket and let the
-          // existing batch path (post-fallback audio + echo strip) take over.
-          console.warn(
-            "[listen] GTCRN inactive; suspending mic streaming (batch fallback)"
-          );
+          // OPTION A: GTCRN is gone. Suspend the mic stream; do not upload the
+          // utterance anywhere else — streaming providers have no batch path.
+          console.warn("[listen] GTCRN inactive; suspending mic streaming");
           teardownMicStream();
         }
       },
