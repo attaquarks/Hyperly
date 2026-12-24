@@ -181,6 +181,20 @@ fn feed_stt_streaming_audio(
     Ok(())
 }
 
+/// Signal the end of the current utterance for a channel's streaming session.
+/// Protocols with client-side commit (OpenAI/Azure manual turn detection,
+/// ElevenLabs manual strategy) finalize the utterance only on this; Deepgram
+/// and IBM ignore it. Fire-and-forget from the frontend VAD boundaries.
+#[tauri::command]
+fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+    let state = app.state::<AudioState>();
+    let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
+    if let Some(session) = sessions.get(&channel) {
+        let _ = session.engine.commit_tx.send(());
+    }
+    Ok(())
+}
+
 /// Streaming capability detection: a REAL WebSocket handshake against the
 /// provider, surfaced as the dashboard's green/red light.
 #[tauri::command]
@@ -302,6 +316,7 @@ pub fn run() {
             get_app_version,
             configure_stt_streaming,
             feed_stt_streaming_audio,
+            commit_stt_streaming,
             byok_test_streaming,
             window::set_window_size,
             window::open_dashboard,

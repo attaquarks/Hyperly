@@ -145,7 +145,7 @@ const openaiModels: SttModelDefinition[] = [
       urdu: cap("documented", "ISO 639-1 `ur` fits the documented format; accuracy unverified per OpenAI (no published list)."),
       nativeScript: cap("documented", "Original language, no translation."),
       languageHints: cap("documented", "Repeated `languages[]` multipart field."),
-      streaming: cap("tested", "Realtime WebSocket adapter (`gpt-live-transcribe`); mock tests exercise the session. Batch uses gpt-transcribe."),
+      streaming: cap("documented", "Realtime WebSocket adapter (`gpt-live-transcribe`) built per the official transcription guide: session.update shape, 24 kHz resample, client commit at the silence gate. Schema unit-tested; NOT live-verified (no key). Batch uses gpt-transcribe."),
       interimResults: cap("tested", "Realtime transcription delta events are accumulated per item."),
     },
     advancedParams: [
@@ -237,7 +237,7 @@ const elevenlabsModels: SttModelDefinition[] = [
       languageHints: cap("documented", "`secondary_language_codes` repeated form field; requires `language_code`."),
       diarization: cap("documented", "`diarize` parameter; not surfaced here."),
       wordTimestamps: cap("documented", "Word timestamps available; not surfaced here."),
-      streaming: cap("tested", "Realtime WebSocket adapter (`scribe_v3_live`) with multilang_mode; mock tests exercise the session."),
+      streaming: cap("tested", "Realtime WebSocket adapter (`scribe_v3_live`): message_type/audio_base_64 chunks, commit_strategy=vad. LIVE round-trip verified (TTS→STT, partials + committed transcript). Batch uses scribe_v3."),
       interimResults: cap("tested", "partial_transcript events drive live text; committed_transcript is final."),
     },
     advancedParams: [
@@ -383,7 +383,7 @@ const azureModels: SttModelDefinition[] = [
       ...baseCapabilities(),
       urdu: cap("documented", "Supported as `ur-IN` by Azure real-time transcription."),
       nativeScript: cap("documented"),
-      streaming: cap("tested", "MAI-Transcribe-2-Streaming Realtime WebSocket adapter (preview); requires resource_name + deployment. Mock tests exercise the session."),
+      streaming: cap("documented", "Voice Live WebSocket adapter per the 2026-06-01-preview reference (model= query, 24 kHz input, manual commit). Schema unit-tested; NOT live-verified (no key). Requires resource_name + deployment."),
       interimResults: cap("tested", "intermediate/delta + completed events drive live/final text."),
     },
     note:
@@ -408,7 +408,7 @@ const ibmModels: SttModelDefinition[] = IBM_LARGE_SPEECH_MODELS.map(
     capabilities: {
       ...baseCapabilities(),
       nativeScript: cap("documented"),
-      streaming: cap("tested", "Watson `/v1/recognize` WebSocket adapter; mock tests exercise the session."),
+      streaming: cap("documented", "Watson `/v1/recognize` WebSocket adapter (start JSON, binary PCM, inactivity_timeout=-1). Schema unit-tested; NOT live-verified (no key)."),
       interimResults: cap("tested", "Intermediate results (`final: false`) and final phrases (`final: true`) are parsed."),
     },
     note: "Batch `?model=<locale>` and WebSocket `/v1/recognize` both use the same IBM model id.",

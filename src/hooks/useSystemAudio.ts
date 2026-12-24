@@ -767,9 +767,17 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
    * Stop case: the words ride the round composite (System + User blocks in
    * one trip) instead of opening a new one.
    */
+  /** Ask the provider to finalize the current utterance. OpenAI/Azure manual
+   * sessions only produce their final transcript after this commit; every
+   * other protocol's session ignores the signal (no-op in Rust). */
+  const commitSttStream = (channel: "system" | "microphone"): void => {
+    void invoke("commit_stt_streaming", { channel }).catch(() => {});
+  };
+
   const flushMicUtterance = (holdForRound: boolean): void => {
     clearMicFlushTimer();
     micInterimRawRef.current = "";
+    commitSttStream("microphone");
     const text = micAssemblerRef.current.take();
     setMicProvisional("");
     micProvisionalRef.current = "";
@@ -1097,6 +1105,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const flushSystemStreamUtterance = (): void => {
     clearSystemStreamFlushTimer();
     systemSilenceGateRef.current.clear();
+    commitSttStream("system");
     const text = systemStreamAssemblerRef.current.take();
     if (!text) return;
     setLivePartial("");

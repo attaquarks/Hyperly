@@ -314,12 +314,15 @@ pub fn spawn_session(
 
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<f32>>();
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEventPayload>();
-    // Placeholder commit channel: the field exists so downstream callers can wire
-    // provider-specific commit signaling later without a breaking change.
-    let (commit_tx, _commit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    // VAD utterance boundaries arrive here; OpenAI/Azure/ElevenLabs need an
+    // explicit commit message so their server finalizes the current segment.
+    let (commit_tx, mut commit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let protocol = adapters::protocol_for(&config).to_string();
     let init = adapters::init_message(&config);
     let is_deepgram = protocol == "deepgram";
+    // OpenAI Realtime requires receiving `session.created` BEFORE the
+    // session.update init can be sent.
+    let init_awaits_created = protocol == "openai" || protocol == "azure-mai";
     let task_config = config.clone();
     let task = tokio::spawn(async move {
         let connect = tokio::time::timeout(
@@ -345,15 +348,21 @@ pub fn spawn_session(
             }
         };
         let (mut sink, mut stream) = ws_stream.split();
-        if let Some(init) = init {
-            if sink.send(Message::Text(init)).await.is_err() {
-                let _ = event_tx.send(StreamEventPayload::simple(
-                    "__status__:failed to send session init",
-                    false,
-                ));
-                return;
+        let mut init = init;
+        // IBM's start message goes out immediately; OpenAI/Azure hold theirs
+        // until the server's session.created arrives (receive arm below).
+        if !init_awaits_created {
+            if let Some(init) = init.take() {
+                if sink.send(Message::Text(init)).await.is_err() {
+                    let _ = event_tx.send(StreamEventPayload::simple(
+                        "__status__:failed to send session init",
+                        false,
+                    ));
+                    return;
+                }
             }
         }
+        let mut accumulator = adapters::TranscriptAccumulator::default();
 
         loop {
             tokio::select! {
@@ -393,10 +402,25 @@ pub fn spawn_session(
                 incoming = stream.next() => {
                     match incoming {
                         Some(Ok(Message::Text(text))) => {
+                            // OpenAI/Azure: the first server event is
+                            // `session.created` — only after it may the
+                            // deferred session.update init go out.
+                            if init_awaits_created && text.contains("\"session.created\"") {
+                                if let Some(init) = init.take() {
+                                    if sink.send(Message::Text(init)).await.is_err() {
+                                        let _ = event_tx.send(StreamEventPayload::simple(
+                                            "__status__:failed to send session init",
+                                            false,
+                                        ));
+                                        return;
+                                    }
+                                }
+                                continue;
+                            }
                             let event = if is_deepgram {
                                 parse_results(&text)
                             } else {
-                                adapters::parse_event(&task_config, &text)
+                                adapters::parse_event(&task_config, &text, &mut accumulator)
                             };
                             if let Some(event) = event {
                                 let _ = event_tx.send(event);
@@ -411,6 +435,20 @@ pub fn spawn_session(
                             return;
                         }
                         None => return,
+                    }
+                }
+                _ = commit_rx.recv() => {
+                    // Utterance boundary: OpenAI/Azure manual-commit sessions
+                    // finalize only on input_audio_buffer.commit; ElevenLabs
+                    // commits explicitly (Deepgram/IBM ignore the signal).
+                    if let Some(commit) = adapters::commit_message(&task_config) {
+                        if sink.send(Message::Text(commit)).await.is_err() {
+                            let _ = event_tx.send(StreamEventPayload::simple(
+                                "__status__:stream closed while sending commit",
+                                false,
+                            ));
+                            return;
+                        }
                     }
                 }
             }
