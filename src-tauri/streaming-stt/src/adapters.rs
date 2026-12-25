@@ -105,12 +105,6 @@ pub fn build_url(config: &SttStreamConfig) -> Option<String> {
     let language = configured_language(config);
     match protocol {
         "deepgram" => {
-            if !host.to_lowercase().contains("deepgram.com")
-                && !host.to_lowercase().contains("127.0.0.1")
-                && !host.to_lowercase().contains("localhost")
-            {
-                return None;
-            }
             let mut query = format!("model={}", encode_query_component(&config.model));
             if let Some(language) = language.as_deref() {
                 query.push_str("&language=");
@@ -996,6 +990,18 @@ mod tests {
         assert_eq!(sniff("https://generativelanguage.googleapis.com"), "gemini");
         assert_eq!(sniff("https://api.deepgram.com"), "deepgram");
         assert_eq!(sniff("https://example.com"), "deepgram");
+    }
+
+    #[test]
+    fn custom_host_builds_protocol_url() {
+        let url = build_url(&config("deepgram", "https://stt.example.com")).unwrap();
+        assert!(url.starts_with("wss://stt.example.com/v1/listen?"), "{}", url);
+        let gemini = build_url(&config("gemini", "https://gemini.example.com")).unwrap();
+        assert!(
+            gemini.starts_with("wss://gemini.example.com/ws/google.ai.generativelanguage"),
+            "{}",
+            gemini
+        );
     }
 
     #[test]

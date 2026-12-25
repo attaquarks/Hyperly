@@ -1078,9 +1078,10 @@ mod streaming_integration_tests {
             local
         );
 
-        // Unrecognized endpoint families have NO profile: one-shot mode.
-        assert!(crate::adapters::build_url(&SttStreamConfig {
-            base_url: "https://example.com".to_string(),
+        // Custom hosts are allowed for BYOK streaming detection: the selected
+        // protocol (deepgram here) defines the path, the base URL the host.
+        let custom = crate::adapters::build_url(&SttStreamConfig {
+            base_url: "https://stt.example.com".to_string(),
             api_key: "k".to_string(),
             model: "m".to_string(),
             protocol: Some("deepgram".to_string()),
@@ -1090,7 +1091,12 @@ mod streaming_integration_tests {
             prompt: None,
             keywords: vec![],
         })
-        .is_none());
+        .expect("custom deepgram profile");
+        assert!(
+            custom.starts_with("wss://stt.example.com/v1/listen?"),
+            "{}",
+            custom
+        );
     }
 
     #[test]

@@ -70,10 +70,7 @@ export const CustomProviderList = ({
 
   return (
     <div className="space-y-1">
-      <Header
-        title="Your custom providers"
-        description="Saved on this machine. The pencil edits a provider; the trash icon removes it."
-      />
+      <Header title="Your custom providers" description="Saved on this machine." />
       {providers.map((provider) => {
         const derived = (() => {
           try {

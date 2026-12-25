@@ -126,25 +126,73 @@ for (const def of sttModels.STT_PROVIDER_DEFINITIONS) {
 
 const nova3 = sttModels.getSttModelDefinition("deepgram-stt", "nova-3")!;
 check(
-  "Deepgram Nova-3: Urdu is monolingual-only (multi auto-detect excludes it)",
+  "Deepgram Nova-3: auto + single, Urdu is single-language only",
   nova3.languages.includes("ur") &&
-    !sttModels
-      .getSttProviderDefinition("deepgram-stt")!
-      .models.flatMap((m: any) => m.languageModes)
-      .includes("multilingual" as any),
-  () => `languages has ur=${nova3.languages.includes("ur")}`
+    nova3.languageModes.includes("auto") &&
+    nova3.languageModes.includes("single"),
+  () => `languages has ur=${nova3.languages.includes("ur")} modes=${nova3.languageModes.join(",")}`
+);
+const nova2 = sttModels.getSttModelDefinition("deepgram-stt", "nova-2")!;
+check(
+  "Deepgram Nova-2 (legacy): auto-detect disabled (single only)",
+  nova2.legacy === true &&
+    JSON.stringify(nova2.languageModes) === JSON.stringify(["single"]) &&
+    nova2.defaultMode === "single",
+  () => `legacy=${nova2.legacy} modes=${nova2.languageModes.join(",")} default=${nova2.defaultMode}`
 );
 check(
-  "Every model exposes exactly the two language modes auto|single",
+  "Exactly the required two model ids exist per streaming provider",
+  JSON.stringify(
+    sttModels.STT_PROVIDER_DEFINITIONS.map((def: any) => [
+      def.providerId,
+      def.models.map((m: any) => m.id),
+    ])
+  ) ===
+    JSON.stringify([
+      ["deepgram-stt", ["nova-3", "nova-2"]],
+      ["elevenlabs-stt", ["scribe_v3_live", "scribe_v2_realtime"]],
+      ["openai-whisper", ["gpt-live-transcribe", "gpt-4o-transcribe"]],
+      ["assemblyai-stt", ["assemblyai-stt-3-7-realtime", "universal-3-6-pro-realtime"]],
+      ["gemini-stt", ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]],
+      ["groq", ["whisper-large-v3-turbo", "whisper-large-v3"]],
+    ]),
+  () =>
+    JSON.stringify(
+      sttModels.STT_PROVIDER_DEFINITIONS.map((def: any) => [
+        def.providerId,
+        def.models.map((m: any) => m.id),
+      ])
+    )
+);
+check(
+  "Legacy models carry (legacy) in the label, never in the id",
   sttModels.STT_PROVIDER_DEFINITIONS.every((def: any) =>
     def.models.every(
       (m: any) =>
-        m.languageModes.length === 2 &&
-        m.languageModes.includes("auto") &&
-        m.languageModes.includes("single")
+        (/\(legacy\)/.test(m.label) === (m.legacy === true)) &&
+        !m.id.includes("legacy")
     )
   ),
-  () => "a model exposes a mode other than auto|single"
+  () => "legacy marker mismatch between label and id"
+);
+check(
+  "Every streaming-provider model supports auto|single except Nova-2",
+  sttModels.STT_PROVIDER_DEFINITIONS.filter(
+    (def: any) => def.providerId !== "groq" && def.providerId !== "deepgram-stt"
+  ).every((def: any) =>
+    def.models.every(
+      (m: any) =>
+        m.languageModes.includes("auto") && m.languageModes.includes("single")
+    )
+  ) &&
+    sttModels
+      .getSttProviderDefinition("deepgram-stt")!
+      .models.filter((m: any) => m.id !== "nova-2")
+      .every(
+        (m: any) =>
+          m.languageModes.includes("auto") && m.languageModes.includes("single")
+      ),
+  () => "a model is missing auto or single mode"
 );
 check(
   "Removed providers (Azure, IBM Watson, Google Chirp) are absent",
@@ -168,44 +216,77 @@ check(
     ]),
   () => `providers=${providers.map((p: any) => p.id).join(",")}`
 );
-const groqDef = sttModels.getSttProviderDefinition("groq")!;
 check(
-  "Groq is the only batch provider (no streaming adapter on any model)",
-  groqDef.models.every((m: any) => m.streamingProtocol === undefined) &&
-    sttModels.STT_PROVIDER_DEFINITIONS.filter(
-      (def: any) =>
-        def.providerId !== "groq" &&
-        def.models.some((m: any) => m.streamingProtocol !== undefined)
-    ).length === 5,
-  () => "streaming adapter present on Groq or missing on a streaming provider"
+  "Streaming providers have NO batch endpoint configured (empty curl, streamingBaseUrl only)",
+  providers
+    .filter((p: any) => p.id !== "groq")
+    .every(
+      (p: any) =>
+        p.curl === "" &&
+        typeof p.streamingBaseUrl === "string" &&
+        p.streamingBaseUrl.startsWith("https://")
+    ),
+  () => "a streaming provider still carries a batch curl"
 );
-const scribe3 = sttModels.getSttModelDefinition("elevenlabs-stt", "scribe_v3")!;
 check(
-  "ElevenLabs Scribe v3 supports Urdu and streaming uses scribe_v3_live",
+  "Groq is batch-only (batch curl, no streaming endpoint, no streaming adapter)",
+  (() => {
+    const groqProvider = providerById("groq");
+    const groqDef = sttModels.getSttProviderDefinition("groq")!;
+    return (
+      groqProvider.curl.includes("/audio/transcriptions") &&
+      !groqProvider.streamingBaseUrl &&
+      groqDef.models.every((m: any) => m.streamingProtocol === undefined)
+    );
+  })(),
+  () => "Groq has a streaming endpoint or adapter, or lost its batch curl"
+);
+const scribe3 = sttModels.getSttModelDefinition(
+  "elevenlabs-stt",
+  "scribe_v3_live"
+)!;
+check(
+  "ElevenLabs Scribe v3 Live supports Urdu + auto language",
   scribe3.languages.includes("ur") &&
     scribe3.streamingProtocol === "elevenlabs" &&
-    scribe3.streamingModelId === "scribe_v3_live" &&
-    scribe3.streamingVerification?.liveAudio === true,
-  () => `ur=${scribe3.languages.includes("ur")} proto=${scribe3.streamingProtocol} live=${scribe3.streamingVerification?.liveAudio}`
+    scribe3.languageModes.includes("auto"),
+  () => `ur=${scribe3.languages.includes("ur")} proto=${scribe3.streamingProtocol}`
 );
-const gpt = sttModels.getSttModelDefinition("openai-whisper", "gpt-transcribe")!;
+const scribe2 = sttModels.getSttModelDefinition(
+  "elevenlabs-stt",
+  "scribe_v2_realtime"
+)!;
 check(
-  "OpenAI gpt-transcribe streams via gpt-live-transcribe",
+  "ElevenLabs Scribe v2 Realtime (legacy) supports auto language",
+  scribe2.legacy === true &&
+    scribe2.streamingProtocol === "elevenlabs" &&
+    scribe2.languageModes.includes("auto"),
+  () => `legacy=${scribe2.legacy} proto=${scribe2.streamingProtocol}`
+);
+const gpt = sttModels.getSttModelDefinition("openai-whisper", "gpt-live-transcribe")!;
+check(
+  "OpenAI gpt-live-transcribe streams over the openai protocol",
   gpt.streamingProtocol === "openai" &&
-    gpt.streamingModelId === "gpt-live-transcribe" &&
-    gpt.streamingVerification?.liveAudio === false,
-  () => `proto=${gpt.streamingProtocol} model=${gpt.streamingModelId}`
+    gpt.languageModes.includes("auto") &&
+    sttModels.getSttModelDefinition("openai-whisper", "gpt-4o-transcribe")?.legacy === true,
+  () => `proto=${gpt.streamingProtocol}`
 );
 const aai = sttModels.getSttModelDefinition(
   "assemblyai-stt",
-  "assemblyai-stt-3-7-realtime-agent"
+  "assemblyai-stt-3-7-realtime"
+)!;
+const aaiLegacy = sttModels.getSttModelDefinition(
+  "assemblyai-stt",
+  "universal-3-6-pro-realtime"
 )!;
 check(
-  "AssemblyAI realtime agent streams over the assemblyai protocol and lists Urdu",
+  "AssemblyAI main lists Urdu; legacy auto-detect is limited to EN/ES/FR/DE/IT/PT",
   aai.streamingProtocol === "assemblyai" &&
     aai.languages.includes("ur") &&
-    aai.streamingVerification?.liveAudio === false,
-  () => `proto=${aai.streamingProtocol} ur=${aai.languages.includes("ur")}`
+    aaiLegacy.legacy === true &&
+    JSON.stringify(aaiLegacy.languages) ===
+      JSON.stringify(["en", "es", "fr", "de", "it", "pt"]),
+  () => `aai ur=${aai.languages.includes("ur")} legacy=${JSON.stringify(aaiLegacy.languages)}`
 );
 const gemini = sttModels.getSttModelDefinition(
   "gemini-stt",
@@ -216,15 +297,8 @@ check(
   gemini.streamingProtocol === "gemini" &&
     !gemini.languages.includes("ur") &&
     gemini.capabilities.urdu.status === "unsupported" &&
-    gemini.streamingVerification?.liveAudio === false,
+    sttModels.getSttModelDefinition("gemini-stt", "gemini-3.5-transcribe-live")?.legacy === true,
   () => `proto=${gemini.streamingProtocol} ur=${gemini.languages.includes("ur")} cap=${gemini.capabilities.urdu.status}`
-);
-check(
-  "Only ElevenLabs claims a live-audio round-trip (honesty)",
-  sttModels.STT_PROVIDER_DEFINITIONS.flatMap((def: any) =>
-    def.models.filter((m: any) => m.streamingVerification?.liveAudio === true)
-  ).every((m: any) => m.id === "scribe_v3"),
-  () => "a provider without live credentials claims liveAudio=true"
 );
 
 console.log("=".repeat(72));
@@ -384,12 +458,6 @@ await rejectsBeforeNetwork(
   "not supported"
 );
 await rejectsBeforeNetwork(
-  "Scribe v2 rejects numbers_format (Scribe v3 only)",
-  "elevenlabs-stt",
-  { model: "scribe_v2", stt_numbers_format: "digits" },
-  "not supported"
-);
-await rejectsBeforeNetwork(
   "stale advanced param from another model rejected",
   "groq",
   { model: "whisper-large-v3", stt_numbers_format: "digits" },
@@ -451,7 +519,7 @@ const streamVars = (
 {
   const config = byok.resolveSttStreamConfig(
     providerById("elevenlabs-stt"),
-    streamVars({ model: "scribe_v3", stt_language_mode: "auto" })
+    streamVars({ model: "scribe_v3_live", stt_language_mode: "auto" })
   );
   check(
     "ElevenLabs streaming: scribe_v3_live, auto omits language",
@@ -465,44 +533,71 @@ const streamVars = (
 }
 {
   const config = byok.resolveSttStreamConfig(
-    providerById("openai-whisper"),
-    streamVars({
-      model: "gpt-transcribe",
-      stt_language_mode: "single",
-      stt_language: "ur",
-      stt_prompt: "support call",
-      stt_keywords: "AC-42, billing",
-    })
+    providerById("elevenlabs-stt"),
+    streamVars({ model: "scribe_v2_realtime", stt_language_mode: "auto" })
   );
   check(
-    "OpenAI streaming: gpt-live-transcribe with language, prompt, keywords",
+    "ElevenLabs legacy streaming: scribe_v2_realtime still uses the adapter",
+    !!config &&
+      config.protocol === "elevenlabs" &&
+      config.model === "scribe_v2_realtime",
+    () => `config=${JSON.stringify(config)}`
+  );
+}
+{
+  const config = byok.resolveSttStreamConfig(
+    providerById("openai-whisper"),
+    streamVars({
+      model: "gpt-live-transcribe",
+      stt_language_mode: "single",
+      stt_language: "ur",
+    })
+  );
+  const legacy = byok.resolveSttStreamConfig(
+    providerById("openai-whisper"),
+    streamVars({ model: "gpt-4o-transcribe", stt_language_mode: "auto" })
+  );
+  check(
+    "OpenAI streaming: gpt-live-transcribe and legacy gpt-4o-transcribe",
     !!config &&
       config.protocol === "openai" &&
       config.model === "gpt-live-transcribe" &&
       config.language === "ur" &&
-      config.prompt === "support call" &&
-      JSON.stringify(config.keywords) === '["AC-42","billing"]' &&
-      config.base_url === "https://api.openai.com",
-    () => `config=${JSON.stringify(config)}`
+      config.base_url === "https://api.openai.com" &&
+      !!legacy &&
+      legacy.model === "gpt-4o-transcribe" &&
+      legacy.language === undefined,
+    () => `config=${JSON.stringify(config)} legacy=${JSON.stringify(legacy)}`
   );
 }
 {
   const config = byok.resolveSttStreamConfig(
     providerById("assemblyai-stt"),
     streamVars({
-      model: "assemblyai-stt-3-7-realtime-agent",
+      model: "assemblyai-stt-3-7-realtime",
       stt_language_mode: "single",
       stt_language: "ur",
     })
   );
+  const legacy = byok.resolveSttStreamConfig(
+    providerById("assemblyai-stt"),
+    streamVars({
+      model: "universal-3-6-pro-realtime",
+      stt_language_mode: "single",
+      stt_language: "fr",
+    })
+  );
   check(
-    "AssemblyAI streaming: protocol assemblyai on streaming.assemblyai.com",
+    "AssemblyAI streaming: main + legacy on streaming.assemblyai.com",
     !!config &&
       config.protocol === "assemblyai" &&
-      config.model === "assemblyai-stt-3-7-realtime-agent" &&
+      config.model === "assemblyai-stt-3-7-realtime" &&
       config.language === "ur" &&
-      config.base_url === "https://streaming.assemblyai.com",
-    () => `config=${JSON.stringify(config)}`
+      config.base_url === "https://streaming.assemblyai.com" &&
+      !!legacy &&
+      legacy.model === "universal-3-6-pro-realtime" &&
+      legacy.language === "fr",
+    () => `config=${JSON.stringify(config)} legacy=${JSON.stringify(legacy)}`
   );
 }
 {
@@ -518,16 +613,22 @@ const streamVars = (
     providerById("gemini-stt"),
     streamVars({ model: "gemini-transcribe-live-1", stt_language_mode: "auto" })
   );
+  const legacy = byok.resolveSttStreamConfig(
+    providerById("gemini-stt"),
+    streamVars({ model: "gemini-3.5-transcribe-live", stt_language_mode: "auto" })
+  );
   check(
-    "Gemini streaming: protocol gemini, single locale passed, auto omits it",
+    "Gemini streaming: main + legacy, single locale passed, auto omits it",
     !!config &&
       config.protocol === "gemini" &&
       config.model === "gemini-transcribe-live-1" &&
       config.language === "ar-EG" &&
       config.base_url === "https://generativelanguage.googleapis.com" &&
       !!auto &&
-      auto.language === undefined,
-    () => `config=${JSON.stringify(config)} auto=${JSON.stringify(auto)}`
+      auto.language === undefined &&
+      !!legacy &&
+      legacy.model === "gemini-3.5-transcribe-live",
+    () => `config=${JSON.stringify(config)} auto=${JSON.stringify(auto)} legacy=${JSON.stringify(legacy)}`
   );
 }
 {
@@ -540,27 +641,73 @@ const streamVars = (
     groq === null,
     () => `groq=${JSON.stringify(groq)}`
   );
-}
-{
-  const legacy = byok.resolveSttStreamConfig(
-    providerById("openai-whisper"),
-    streamVars({ model: "whisper-1" })
-  );
   check(
-    "a legacy batch-only model resolves no streaming session",
-    legacy === null,
-    () => `legacy=${JSON.stringify(legacy)}`
-  );
-  check(
-    "isStreamingCapableStt is false for legacy models and batch providers",
-    byok.isStreamingCapableStt(providerById("openai-whisper"), {
-      model: "whisper-1",
-    }) === false &&
+    "isStreamingCapableStt: true for all five streaming providers, false for Groq",
+    [
+      "deepgram-stt",
+      "elevenlabs-stt",
+      "openai-whisper",
+      "assemblyai-stt",
+      "gemini-stt",
+    ].every((id) => byok.isStreamingCapableStt(providerById(id), {}) === true) &&
       byok.isStreamingCapableStt(providerById("groq"), {
         model: "whisper-large-v3",
-      }) === false &&
-      byok.isStreamingCapableStt(providerById("gemini-stt"), {}) === true,
+      }) === false,
     () => "isStreamingCapableStt misclassified a provider"
+  );
+}
+{
+  const customStreaming = byok.buildByokProvider(
+    {
+      name: "My ElevenLabs proxy",
+      baseUrl: "https://proxy.example.com",
+      apiKey: "k",
+      model: "scribe_v3_live",
+      streaming: true,
+      protocol: "elevenlabs",
+      autoDetectLanguage: true,
+    },
+    "stt"
+  );
+  const provider = { ...customStreaming, id: "custom-stt-1", isCustom: true };
+  const config = byok.resolveSttStreamConfig(provider, {
+    stt_language_mode: "single",
+    stt_language: "ur",
+  });
+  const auto = byok.resolveSttStreamConfig(provider, {
+    stt_language_mode: "auto",
+  });
+  check(
+    "custom streaming provider: chosen protocol + language mode reach the shared engine",
+    provider.byok?.protocol === "elevenlabs" &&
+      provider.byok?.autoDetectLanguage === true &&
+      !!config &&
+      config.protocol === "elevenlabs" &&
+      config.base_url === "https://proxy.example.com" &&
+      config.model === "scribe_v3_live" &&
+      config.language === "ur" &&
+      !!auto &&
+      auto.language === undefined &&
+      byok.isStreamingCapableStt(provider, {}) === true,
+    () => `config=${JSON.stringify(config)} auto=${JSON.stringify(auto)}`
+  );
+  const customBatch = byok.buildByokProvider(
+    {
+      name: "My batch server",
+      baseUrl: "https://batch.example.com/v1",
+      apiKey: "k",
+      model: "whisper-1",
+      streaming: false,
+    },
+    "stt"
+  );
+  const batchProvider = { ...customBatch, id: "custom-stt-2", isCustom: true };
+  check(
+    "custom non-streaming provider: batch curl exists, streaming resolves nothing",
+    batchProvider.curl.includes("/audio/transcriptions") &&
+      byok.resolveSttStreamConfig(batchProvider, {}) === null &&
+      byok.isStreamingCapableStt(batchProvider, {}) === false,
+    () => `curl=${batchProvider.curl}`
   );
 }
 

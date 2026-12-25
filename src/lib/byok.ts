@@ -37,6 +37,10 @@ export interface ByokForm {
   streaming: boolean;
   /** AI only: include an image slot in the request template. */
   supportsImages?: boolean;
+  /** STT only: Wire protocol the custom streaming endpoint speaks. */
+  protocol?: SttStreamProtocol;
+  /** STT only: the endpoint natively auto-detects language/code-switches. */
+  autoDetectLanguage?: boolean;
 }
 
 /** Trim trailing slashes and a lone /v1 duplication guard for URL building. */
@@ -86,7 +90,11 @@ export const buildByokProvider = (
       curl: buildSttCurl(form),
       responseContentPath: "text",
       streaming: form.streaming,
-      byok,
+      byok: {
+        ...byok,
+        protocol: form.protocol ?? "deepgram",
+        autoDetectLanguage: form.autoDetectLanguage === true,
+      },
     };
   }
   return {
@@ -145,11 +153,15 @@ export const resolveSttStreamConfig = (
   if (!provider) return null;
 
   if (provider.streaming && provider.byok) {
+    const languageMode = getSttVariable(variables, "stt_language_mode");
+    const language =
+      languageMode === "single" ? getSttVariable(variables, "stt_language") : "";
     return {
       base_url: provider.byok.baseUrl,
       api_key: provider.byok.apiKey,
       model: provider.byok.model,
-      protocol: "deepgram",
+      protocol: provider.byok.protocol ?? "deepgram",
+      language: language || undefined,
     };
   }
 
@@ -159,7 +171,7 @@ export const resolveSttStreamConfig = (
     if (!apiKey.trim()) return null;
     const resolved = resolveSttSelection(provider, variables);
     if (!resolved.ok) return null;
-    const { model, languageMode, language, advanced } = resolved.selection;
+    const { model, languageMode, language } = resolved.selection;
     if (!model.streamingProtocol) return null;
 
     const originFromCurl = (): string | null => {
@@ -172,10 +184,10 @@ export const resolveSttStreamConfig = (
       }
     };
 
-    const baseUrl = originFromCurl();
+    const baseUrl = provider.streamingBaseUrl ?? originFromCurl();
     if (!baseUrl) return null;
 
-    const streamingModel = model.streamingModelId ?? model.id;
+    const streamingModel = model.id;
     const singleLanguage = languageMode === "single" ? language : undefined;
 
     switch (model.streamingProtocol) {
@@ -203,11 +215,6 @@ export const resolveSttStreamConfig = (
           protocol: "openai",
           model: streamingModel,
           language: singleLanguage,
-          prompt: advanced.stt_prompt || undefined,
-          keywords: (advanced.stt_keywords ?? "")
-            .split(",")
-            .map((keyword) => keyword.trim())
-            .filter(Boolean),
         };
       case "assemblyai":
         return {

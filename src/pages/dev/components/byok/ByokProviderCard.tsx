@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Card, Button, Header, TextInput } from "@/components";
+import { ApiKeyInput, Button, Card, Header, Selection, TextInput } from "@/components";
 import { useApp } from "@/contexts";
 import {
   addCustomAiProvider,
@@ -11,7 +11,12 @@ import {
   updateCustomSttProvider,
 } from "@/lib/storage/stt-providers";
 import type { TYPE_PROVIDER } from "@/types";
-import { buildByokProvider, normalizeByokBase, ByokForm } from "@/lib/byok";
+import {
+  buildByokProvider,
+  normalizeByokBase,
+  ByokForm,
+  type SttStreamProtocol,
+} from "@/lib/byok";
 import {
   testProviderVision,
   visionProbeProviderFromForm,
@@ -61,6 +66,12 @@ const ByokFormFields = ({
   const [streaming, setStreaming] = useState(
     editing?.streaming ?? kind === "ai"
   );
+  const [protocol, setProtocol] = useState<SttStreamProtocol>(
+    editing?.byok?.protocol ?? "deepgram"
+  );
+  const [autoDetectLanguage, setAutoDetectLanguage] = useState(
+    editing?.byok?.autoDetectLanguage ?? false
+  );
   const [supportsImages, setSupportsImages] = useState(
     kind === "ai" &&
       (editing
@@ -88,7 +99,7 @@ const ByokFormFields = ({
           baseUrl: normalizeByokBase(baseUrl),
           apiKey,
           model: model.trim(),
-          protocol: "deepgram",
+          protocol,
           language: null,
           prompt: null,
           keywords: [],
@@ -164,6 +175,7 @@ const ByokFormFields = ({
       model: model.trim(),
       streaming,
       ...(kind === "ai" ? { supportsImages } : {}),
+      ...(kind === "stt" ? { protocol, autoDetectLanguage } : {}),
     };
     const record = buildByokProvider(form, kind);
     const saved = editingId
@@ -194,11 +206,7 @@ const ByokFormFields = ({
     <Card className="p-3 border !bg-transparent border-input/50 space-y-3">
       <Header
         title={editing ? "Edit provider" : "Bring your own key"}
-        description={
-          kind === "stt"
-            ? `Connect any OpenAI-compatible STT endpoint — local servers (Ollama, freellmapi, LM Studio) or cloud. Test it here before using the overlay.`
-            : `Connect any OpenAI-compatible AI endpoint — local servers (Ollama, freellmapi, LM Studio) or cloud. Test it here before using the overlay.`
-        }
+        description=""
       />
 
       <div className="grid grid-cols-2 gap-2">
@@ -224,13 +232,9 @@ const ByokFormFields = ({
         </div>
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground">
-            API key (leave empty for local servers without auth)
+            API key (optional for local servers)
           </label>
-          <TextInput
-            placeholder="sk-…"
-            value={apiKey}
-            onChange={setApiKey}
-          />
+          <ApiKeyInput placeholder="sk-…" value={apiKey} onChange={setApiKey} />
         </div>
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground">
@@ -340,35 +344,68 @@ const ByokFormFields = ({
         </div>
       )}
       {kind === "stt" && (
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              className="text-xs"
-              disabled={detectingStreaming || !baseUrl.trim() || !model.trim()}
-              onClick={detectStreaming}
-            >
-              {detectingStreaming ? "Checking…" : "Detect streaming support"}
-            </Button>
-            {streaming && (
-              <span className="text-xs text-green-500">
-                ● Streaming enabled — live words while someone talks
-              </span>
-            )}
+        <div className="space-y-3">
+          <div className="space-y-2">
+            <label className="text-xs text-muted-foreground">
+              Streaming protocol
+            </label>
+            <Selection
+              selected={protocol}
+              options={[
+                { label: "Deepgram", value: "deepgram" },
+                { label: "ElevenLabs", value: "elevenlabs" },
+                { label: "OpenAI Realtime", value: "openai" },
+                { label: "AssemblyAI", value: "assemblyai" },
+                { label: "Gemini Live", value: "gemini" },
+              ]}
+              placeholder="Choose a protocol"
+              onChange={(value) => setProtocol(value as SttStreamProtocol)}
+            />
           </div>
-          {streamingMessage && (
-            <p
-              className={`text-xs ${
-                streamingDetected ? "text-green-500" : "text-muted-foreground"
-              }`}
+          <div className="flex items-center gap-2">
+            <input
+              id="byok-auto-language-toggle"
+              type="checkbox"
+              checked={autoDetectLanguage}
+              onChange={(e) => setAutoDetectLanguage(e.target.checked)}
+              className="accent-primary"
+            />
+            <label
+              htmlFor="byok-auto-language-toggle"
+              className="text-xs text-muted-foreground"
             >
-              {streamingMessage}
+              Multilingual / code-switching — supports auto-detect language
+            </label>
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                className="text-xs"
+                disabled={detectingStreaming || !baseUrl.trim() || !model.trim()}
+                onClick={detectStreaming}
+              >
+                {detectingStreaming ? "Checking…" : "Detect streaming support"}
+              </Button>
+              {streaming && (
+                <span className="text-xs text-green-500">
+                  ● Streaming enabled
+                </span>
+              )}
+            </div>
+            {streamingMessage && (
+              <p
+                className={`text-xs ${
+                  streamingDetected ? "text-green-500" : "text-muted-foreground"
+                }`}
+              >
+                {streamingMessage}
+              </p>
+            )}
+            <p className="text-xs italic text-muted-foreground">
+              Without streaming, the batch endpoint is used.
             </p>
-          )}
-          <p className="text-xs italic text-muted-foreground">
-            Without streaming, this provider runs in one-shot mode: one upload
-            per utterance, text after each one.
-          </p>
+          </div>
         </div>
       )}
 
