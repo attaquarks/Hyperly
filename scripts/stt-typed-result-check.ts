@@ -314,48 +314,19 @@ console.log("\nA. fetchSTT returns ok | empty | error | cancelled");
 
 console.log("\nB. the provider contracts");
 
-// B6. Azure resolves at the real case of the path, and only that case.
+// B6. the removed providers stay removed: Azure Speech, IBM Watson and Google
+// Chirp are gone from the registry entirely (they were replaced by the five
+// streaming-only providers and Groq batch).
 {
-  const azure = providerById("azure-stt");
-  const selectedProvider = {
-    provider: "azure-stt",
-    variables: { api_key: "k", region: "westus" },
-  };
-  const upper = requestRecorder(() =>
-    json({ RecognitionStatus: "Success", DisplayText: "hello world" })
-  );
-  const resolved = await fetchSTT({
-    provider: azure,
-    selectedProvider,
-    audio: audioBlob(),
-    fetchImpl: upper.impl,
-  });
+  const removed = ["azure-stt", "ibm-watson-stt", "google-stt"];
   check(
-    "Azure's DisplayText resolves at its real case",
-    resolved.status === "ok" && resolved.text === "hello world",
-    () => `got ${JSON.stringify(resolved)}`
-  );
-  check(
-    "the binary body carries the audio and the URL the region",
-    upper.calls.length === 1 &&
-      upper.calls[0].init.body instanceof Blob &&
-      upper.calls[0].url.includes("westus"),
-    () => `url=${upper.calls[0]?.url}`
-  );
-
-  const lower = requestRecorder(() =>
-    json({ recognitionStatus: "Success", displayText: "wrong case" })
-  );
-  const mismatched = await fetchSTT({
-    provider: azure,
-    selectedProvider,
-    audio: audioBlob(),
-    fetchImpl: lower.impl,
-  });
-  check(
-    "the lookup stays case-sensitive (a wrong case does not match)",
-    mismatched.status === "empty",
-    () => `got ${JSON.stringify(mismatched)}`
+    "Azure / IBM Watson / Google Chirp are absent from the provider list",
+    !providers.some((provider) => removed.includes(provider.id)),
+    () =>
+      `still listed: ${providers
+        .map((provider) => provider.id)
+        .filter((id) => removed.includes(id))
+        .join(", ")}`
   );
 }
 
@@ -413,35 +384,63 @@ console.log("\nB. the provider contracts");
   );
 }
 
-// B8. `file={{AUDIO}}` providers keep working, header included.
+// B8. `file={{AUDIO}}` providers keep working, header included. Groq is the
+// remaining batch provider, so it is the one that must still post the blob.
 {
-  const whisper = providerById("openai-whisper");
+  const groq = providerById("groq");
   const audio = audioBlob();
-  const { impl, calls } = requestRecorder(() => json({ text: "openai text" }));
+  const { impl, calls } = requestRecorder(() => json({ text: "groq text" }));
   const result = await fetchSTT({
-    provider: whisper,
+    provider: groq,
     selectedProvider: {
-      provider: "openai-whisper",
-      variables: { api_key: "k", model: "whisper-1" },
+      provider: "groq",
+      variables: { api_key: "k", model: "whisper-large-v3-turbo" },
     },
     audio,
     fetchImpl: impl,
   });
   const body = calls[0]?.init.body as FormData;
-  const headers = calls[0]?.init.headers as Record<string, string>;
+  const headers = (calls[0]?.init.headers ?? {}) as Record<string, string>;
+  const authorization = String(headers.Authorization ?? headers.authorization ?? "");
   check(
-    "an OpenAI-shaped provider posts the blob under `file` with its model",
+    "a Groq-shaped batch provider posts the blob under `file` with its model",
     result.status === "ok" &&
-      result.text === "openai text" &&
+      result.text === "groq text" &&
       (body?.get("file") as Blob)?.size === audio.size &&
-      body?.get("model") === "whisper-1" &&
-      headers?.Authorization === "Bearer k" &&
-      calls[0].url.includes("api.openai.com"),
+      body?.get("model") === "whisper-large-v3-turbo" &&
+      authorization.toLowerCase().includes("bearer k") &&
+      calls[0].url.includes("api.groq.com"),
     () =>
-      `result=${JSON.stringify(result)} model=${body?.get("model")} auth=${
-        headers?.Authorization
-      }`
+      `result=${JSON.stringify(result)} model=${body?.get("model")} auth=${authorization}`
   );
+}
+// B8b. every streaming-only provider refuses batch before any HTTP call.
+{
+  for (const id of [
+    "deepgram-stt",
+    "elevenlabs-stt",
+    "openai-whisper",
+    "assemblyai-stt",
+    "gemini-stt",
+  ]) {
+    const { impl, calls } = requestRecorder(() => json({ text: "never" }));
+    const result = await fetchSTT({
+      provider: providerById(id),
+      selectedProvider: {
+        provider: id,
+        variables: { api_key: "k" },
+      },
+      audio: audioBlob(),
+      fetchImpl: impl,
+    });
+    check(
+      `${id} refuses batch transcription (streaming-only)`,
+      result.status === "error" &&
+        result.message.includes("streaming transcription only") &&
+        calls.length === 0,
+      () => `result=${JSON.stringify(result)} calls=${calls.length}`
+    );
+  }
 }
 
 // B9. the job APIs are gone: one non-polling request can never yield text

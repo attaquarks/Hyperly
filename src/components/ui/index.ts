@@ -2,6 +2,7 @@ export * from "./button";
 export * from "./card";
 export * from "./dialog";
 export * from "./input";
+export * from "./api-key-input";
 export * from "./label";
 export * from "./popover";
 export * from "./scroll-area";

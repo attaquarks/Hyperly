@@ -1,4 +1,4 @@
-import { Header } from "@/components";
+import { Card, Header } from "@/components";
 import { UseSettingsReturn, TYPE_PROVIDER } from "@/types";
 import { useState } from "react";
 import { Providers } from "./Providers";
@@ -9,21 +9,18 @@ export const STTProviders = (settings: UseSettingsReturn) => {
   const [editing, setEditing] = useState<TYPE_PROVIDER | null>(null);
   return (
     <div id="stt-providers" className="space-y-3">
-      <Header
-        title="Choose your STT provider"
-        description="Pick a built-in provider, or add your own below — base URL, key, model."
-        isMainTitle
-      />
-
-      {/* Providers Selection (built-ins + saved custom providers, by name) */}
-      <Providers {...settings} />
-      {/* Streaming availability for the selected provider */}
-      {/* Edit / delete icons for saved custom providers */}
+      <Card className="p-4 space-y-4 border-input/50 !bg-transparent">
+        <Header
+          title="Choose your STT Provider"
+          description="Pick a provider, add its key, model and language."
+          isMainTitle
+        />
+        <Providers {...settings} />
+      </Card>
       <CustomProviderList
         kind="stt"
         onEdit={(provider) => setEditing(provider)}
       />
-      {/* Simple BYOK form with streaming detection, collapsed by default */}
       <ByokProviderCard
         kind="stt"
         editing={editing}

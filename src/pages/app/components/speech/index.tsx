@@ -234,7 +234,6 @@ export const SystemAudio = (props: useSystemAudioType) => {
             micStreamEnabled={micStream.enabled}
             onMicFrame={micStream.onMicFrame}
             onUtteranceEnd={micStream.onUtteranceEnd}
-            batchFallbackEnabled={micStream.batchFallbackEnabled}
             onAecActiveChange={micStream.onAecActiveChange}
           />
         </Suspense>

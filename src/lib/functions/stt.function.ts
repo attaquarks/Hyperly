@@ -7,6 +7,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 
 import type { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
+import { buildSttRequest } from "../stt-request";
 
 /**
  * The outcome of a transcription attempt (Phase 4 R4, issue #17).
@@ -60,10 +61,10 @@ const AUDIO_PLACEHOLDER = "{{AUDIO}}";
  * Substitute `{{ANY_CASE}}` placeholders in a URL, case-insensitively.
  *
  * Only the URL needs this: curl2json feeds it through the WHATWG URL parser,
- * which lowercases the host — so Azure's `{{REGION}}` host arrives as
- * `{{region}}` while variable keys are uppercase by convention, and an exact
- * match would leave the literal placeholder in the host, sending the request to
- * a nonexistent domain. Everything else (headers, form fields, JSON body) keeps
+ * which lowercases the host — so a templated `{{REGION}}`-style host arrives
+ * lowercase while variable keys are uppercase by convention, and an exact match
+ * would leave the literal placeholder in the host, sending the request to a
+ * nonexistent domain. Everything else (headers, form fields, JSON body) keeps
  * exact case, which is what the providers declare.
  */
 const replaceUrlPlaceholders = (
@@ -106,11 +107,16 @@ const formEntries = (form: unknown): Array<[string, string]> => {
  *
  * Failure is never signalled by returning text: the four `SttResult` outcomes
  * are distinct, and no path returns `ok` when no transcript was produced.
- * Provider misconfiguration that used to look like working speech (Azure's
- * case-mangled path, the unsubstituted `{{AUDIO}}` placeholder) now surfaces
- * as an explicit `error`. (D9: the job-based providers that answered with a
- * job id are gone entirely — one non-polling request can never yield text
- * from them, so they were removed rather than left to fail.)
+ * Provider misconfiguration that used to look like working speech (a
+ * case-mangled `responseContentPath`, the unsubstituted `{{AUDIO}}` placeholder)
+ * now surfaces as an explicit `error`. (D9: the job-based providers that
+ * answered with a job id are gone entirely — one non-polling request can never
+ * yield text from them, so they were removed rather than left to fail.)
+ *
+ * Streaming-only built-in providers (Deepgram, ElevenLabs, OpenAI, AssemblyAI,
+ * Gemini) are refused by `buildSttRequest` with an explicit "uses streaming
+ * transcription only" error: their WebSocket path is the only request path, so
+ * this function only ever transcribes Groq Whisper or a custom/BYOK curl.
  */
 export async function fetchSTT(params: STTParams): Promise<SttResult> {
   const { provider, selectedProvider, audio, signal, fetchImpl } = params;
@@ -121,9 +127,18 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     if (!audio) return failed("Audio file is required");
     if (signal?.aborted) return cancelled();
 
+    // Built-in providers go through the model registry: it validates the
+    // selected model/language/advanced params and builds the provider-specific
+    // request (removing hardcoded English defaults); streaming-only providers
+    // are refused here. Custom/BYOK providers keep their stored curl untouched.
+    const built = buildSttRequest(provider, selectedProvider.variables);
+    if (!built.ok) return failed(built.error);
+    const effectiveProvider = built.provider;
+    const effectiveVariablesSource = built.variables;
+
     let curlJson: any;
     try {
-      curlJson = curl2Json(provider.curl);
+      curlJson = curl2Json(effectiveProvider.curl);
     } catch (error) {
       return failed(`Failed to parse curl: ${messageOf(error)}`);
     }
@@ -138,23 +153,29 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     // each transport below attaches it, because a form field needs the blob and
     // a JSON body needs base64.
     const allVariables = Object.fromEntries(
-      Object.entries(selectedProvider.variables).map(([key, value]) => [
+      Object.entries(effectiveVariablesSource).map(([key, value]) => [
         key.toUpperCase(),
         value,
       ])
     ) as Record<string, string>;
 
-    // Prepare request
-    let url = replaceUrlPlaceholders(
-      deepVariableReplacer(curlJson.url || "", allVariables),
-      allVariables
-    );
+    // Prepare request. Prefer the URL exactly as written in the curl: curl2json
+    // flattens repeated query keys into a single `params` entry, so re-building
+    // from `curlJson.params` would silently drop all but the last one. The raw
+    // URL keeps every repetition verbatim.
+    const rawUrlMatch = effectiveProvider.curl.match(/https?:\/\/[^\s"'\\]+/);
+    let url = rawUrlMatch
+      ? replaceUrlPlaceholders(rawUrlMatch[0], allVariables)
+      : replaceUrlPlaceholders(
+          deepVariableReplacer(curlJson.url || "", allVariables),
+          allVariables
+        );
     const headers = deepVariableReplacer(curlJson.header || {}, allVariables);
     const formData = deepVariableReplacer(curlJson.form || {}, allVariables);
 
     // To Check if API accepts Binary Data
-    const isBinaryUpload = provider.curl.includes("--data-binary");
-    // Fetch URL Params
+    const isBinaryUpload = effectiveProvider.curl.includes("--data-binary");
+    // Fetch URL Params (custom fallback only — see rawUrlMatch above).
     const rawParams = curlJson.params || {};
     // Decode Them
     const decodedParams = Object.fromEntries(
@@ -166,10 +187,12 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     // Get the Parameters from allVariables
     const replacedParams = deepVariableReplacer(decodedParams, allVariables);
 
-    // Add query parameters to URL
-    const queryString = new URLSearchParams(replacedParams).toString();
-    if (queryString) {
-      url += (url.includes("?") ? "&" : "?") + queryString;
+    // Add query parameters to URL only when the raw URL was not available.
+    if (!rawUrlMatch) {
+      const queryString = new URLSearchParams(replacedParams).toString();
+      if (queryString) {
+        url += (url.includes("?") ? "&" : "?") + queryString;
+      }
     }
 
     let finalHeaders = { ...headers };
@@ -180,7 +203,8 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       new Blob([await audio.arrayBuffer()], { type: audio.type });
 
     const isForm =
-      provider.curl.includes("-F ") || provider.curl.includes("--form");
+      effectiveProvider.curl.includes("-F ") ||
+      effectiveProvider.curl.includes("--form");
     if (isForm) {
       const form = new FormData();
       const headerKeys = Object.keys(headers).map((k) =>
@@ -214,10 +238,10 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       delete finalHeaders["Content-Type"];
       body = form;
     } else if (isBinaryUpload) {
-      // Deepgram/Azure/Watson-style: raw binary body
+      // `--data-binary` curl: raw binary body
       body = await freshAudio();
     } else {
-      // Google-style: JSON payload with base64
+      // JSON payload curl: body template with base64 audio
       allVariables.AUDIO = await blobToBase64(audio);
       const dataObj = curlJson.data ? { ...curlJson.data } : {};
       body = JSON.stringify(deepVariableReplacer(dataObj, allVariables));
@@ -270,16 +294,16 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     try {
       data = JSON.parse(responseText);
     } catch {
-      // `response_format=text` providers (Groq, OpenAI's default) answer with
-      // the transcript itself, so a 2xx body that is not JSON is speech.
+      // `response_format=text` providers (Groq) answer with the transcript
+      // itself, so a 2xx body that is not JSON is speech.
       const plain = responseText.trim();
       return plain ? ok(plain) : empty();
     }
 
     // Extract transcription — exactly as configured, case-sensitively. The old
-    // code lower-cased the first character, which turned Azure's `DisplayText`
-    // into `displayText` and guaranteed an empty result (R4).
-    const path = provider.responseContentPath || "text";
+    // code lower-cased the first character, which turned a capitalised path
+    // segment into a miss and guaranteed an empty result (R4).
+    const path = effectiveProvider.responseContentPath || "text";
     const raw = getByPath(data, path);
     // Only a string is speech. A path that lands on an object would otherwise be
     // stringified into "[object Object]" and passed off as a transcript.

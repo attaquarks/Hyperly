@@ -21,6 +21,20 @@ export function setByPath(obj: any, path: string, value: any): void {
 }
 
 export async function blobToBase64(blob: Blob): Promise<string> {
+  // Node has no FileReader; the browser/Tauri WebView may have no Buffer.
+  // Prefer FileReader (event-driven, available in every webview) and fall
+  // back to ArrayBuffer+Buffer so guards and tooling can run in plain Node.
+  if (typeof FileReader === "undefined") {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return globalThis.Buffer
+      ? globalThis.Buffer.from(binary, "binary").toString("base64")
+      : btoa(binary);
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(blob);

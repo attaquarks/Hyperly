@@ -1,4 +1,12 @@
 import type { TYPE_PROVIDER } from "@/types";
+import {
+  getDefaultSttModel,
+  getSttModelDefinition,
+} from "../config/stt.models.ts";
+import {
+  getSttVariable,
+  resolveSttSelection,
+} from "./stt-request.ts";
 
 /**
  * Bring-your-own-key (BYOK) provider generation.
@@ -29,6 +37,10 @@ export interface ByokForm {
   streaming: boolean;
   /** AI only: include an image slot in the request template. */
   supportsImages?: boolean;
+  /** STT only: Wire protocol the custom streaming endpoint speaks. */
+  protocol?: SttStreamProtocol;
+  /** STT only: the endpoint natively auto-detects language/code-switches. */
+  autoDetectLanguage?: boolean;
 }
 
 /** Trim trailing slashes and a lone /v1 duplication guard for URL building. */
@@ -78,7 +90,11 @@ export const buildByokProvider = (
       curl: buildSttCurl(form),
       responseContentPath: "text",
       streaming: form.streaming,
-      byok,
+      byok: {
+        ...byok,
+        protocol: form.protocol ?? "deepgram",
+        autoDetectLanguage: form.autoDetectLanguage === true,
+      },
     };
   }
   return {
@@ -93,17 +109,35 @@ export const buildByokProvider = (
 
 /**
  * Built-in STT providers whose endpoints speak a streaming protocol Hyperly
- * implements (the Deepgram listen protocol over WebSocket). Selecting one of
- * these from the list means streaming is available WITHOUT the BYOK form —
- * the session is built from the provider's curl URL and the configured
- * variables.
+ * implements (Deepgram, ElevenLabs, OpenAI Realtime, AssemblyAI v3 and Gemini
+ * Live over WebSocket). Selecting one of these from the list means streaming is
+ * available WITHOUT the BYOK form — the session is built from the provider's
+ * curl URL and the configured variables. These are also the providers whose
+ * BATCH path is disabled (streaming-only).
  */
-export const STREAMING_STT_PROVIDER_IDS = ["deepgram-stt"];
+export const STREAMING_STT_PROVIDER_IDS = [
+  "deepgram-stt",
+  "elevenlabs-stt",
+  "openai-whisper",
+  "assemblyai-stt",
+  "gemini-stt",
+];
+
+export type SttStreamProtocol =
+  | "deepgram"
+  | "elevenlabs"
+  | "openai"
+  | "assemblyai"
+  | "gemini";
 
 export interface SttStreamSessionConfig {
   base_url: string;
   api_key: string;
   model: string;
+  protocol?: SttStreamProtocol;
+  language?: string;
+  prompt?: string;
+  keywords?: string[];
 }
 
 /**
@@ -119,37 +153,114 @@ export const resolveSttStreamConfig = (
   if (!provider) return null;
 
   if (provider.streaming && provider.byok) {
+    const languageMode = getSttVariable(variables, "stt_language_mode");
+    const language =
+      languageMode === "single" ? getSttVariable(variables, "stt_language") : "";
     return {
       base_url: provider.byok.baseUrl,
       api_key: provider.byok.apiKey,
       model: provider.byok.model,
+      protocol: provider.byok.protocol ?? "deepgram",
+      language: language || undefined,
     };
   }
 
   if (provider.id && STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
-    const match = provider.curl.match(/https?:\/\/[^"'\s\\]+/);
-    if (!match) return null;
-    let base: string;
-    try {
-      base = new URL(match[0]).origin;
-    } catch {
-      return null;
-    }
     const apiKey =
       variables?.api_key || variables?.API_KEY || variables?.APIKEY || "";
     if (!apiKey.trim()) return null;
-    const model =
-      variables?.MODEL || variables?.model || "nova-3";
-    return { base_url: base, api_key: apiKey.trim(), model: model.trim() };
+    const resolved = resolveSttSelection(provider, variables);
+    if (!resolved.ok) return null;
+    const { model, languageMode, language } = resolved.selection;
+    if (!model.streamingProtocol) return null;
+
+    const originFromCurl = (): string | null => {
+      const match = provider.curl.match(/https?:\/\/[^"'\s\\]+/);
+      if (!match) return null;
+      try {
+        return new URL(match[0]).origin;
+      } catch {
+        return null;
+      }
+    };
+
+    const baseUrl = provider.streamingBaseUrl ?? originFromCurl();
+    if (!baseUrl) return null;
+
+    const streamingModel = model.id;
+    const singleLanguage = languageMode === "single" ? language : undefined;
+
+    switch (model.streamingProtocol) {
+      case "deepgram":
+        // Auto mode asks Deepgram for its multilingual detector.
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "deepgram",
+          model: streamingModel,
+          language: singleLanguage ?? "multi",
+        };
+      case "elevenlabs":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "elevenlabs",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "openai":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "openai",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "assemblyai":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "assemblyai",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "gemini":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "gemini",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      default:
+        return null;
+    }
   }
 
   return null;
 };
 
-/** Whether the provider's endpoint family has a streaming profile at all. */
+/**
+ * Whether the provider's endpoint family has a streaming profile at all.
+ *
+ * - BYOK providers marked streaming always have one (hardcoded Deepgram).
+ * - Built-in providers need to be in STREAMING_STT_PROVIDER_IDS AND the
+ *   resolved model (stored or default) must declare a streaming protocol, so a
+ *   legacy batch-only model (whisper-1, scribe_v2) reports false.
+ */
 export const isStreamingCapableStt = (
-  provider: TYPE_PROVIDER | undefined
-): boolean =>
-  !!provider &&
-  ((!!provider.byok && provider.streaming === true) ||
-    (!!provider.id && STREAMING_STT_PROVIDER_IDS.includes(provider.id)));
+  provider: TYPE_PROVIDER | undefined,
+  variables?: Record<string, string>
+): boolean => {
+  if (!provider) return false;
+  if (!!provider.byok && provider.streaming === true) return true;
+  if (!provider.id || !STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
+    return false;
+  }
+  const storedModel = getSttVariable(variables, "model");
+  const model = storedModel
+    ? getSttModelDefinition(provider.id, storedModel)
+    : getDefaultSttModel(provider.id);
+  if (!model) return false;
+  return !!model.streamingProtocol;
+};

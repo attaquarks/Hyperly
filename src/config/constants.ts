@@ -12,6 +12,10 @@ export const STORAGE_KEYS = {
   CUSTOM_SPEECH_PROVIDERS: "curl_custom_speech_providers",
   SELECTED_AI_PROVIDER: "curl_selected_ai_provider",
   SELECTED_STT_PROVIDER: "curl_selected_stt_provider",
+  // Per-provider saved variables (api keys, model, language) keyed by provider
+  // id, so switching providers never erases credentials already entered.
+  AI_PROVIDER_VARIABLES: "ai_provider_variables",
+  STT_PROVIDER_VARIABLES: "stt_provider_variables",
   SYSTEM_AUDIO_CONTEXT: "system_audio_context",
   SYSTEM_AUDIO_QUICK_ACTIONS: "system_audio_quick_actions",
   SYSTEM_AUDIO_LISTEN_MODE: "system_audio_listen_mode",

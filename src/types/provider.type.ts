@@ -7,6 +7,8 @@ export interface TYPE_PROVIDER {
   responseContentPath?: string;
   isCustom?: boolean;
   curl: string;
+  /** Streaming STT providers: WebSocket endpoint origin (no batch curl). */
+  streamingBaseUrl?: string;
   /** Explicit image/vision capability. When unset, the capability falls back
    * to the curl template's image slot and any saved per-model override. */
   supportsImages?: boolean;
@@ -17,5 +19,8 @@ export interface TYPE_PROVIDER {
     baseUrl: string;
     apiKey: string;
     model: string;
+    protocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini";
+    /** Custom STT: the provider natively auto-detects language / code-switches. */
+    autoDetectLanguage?: boolean;
   };
 }

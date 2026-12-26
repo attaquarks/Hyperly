@@ -133,7 +133,7 @@ const speechHandler =
 expect(
   /if \(streamingActiveRef\.current\) return;/.test(speechHandler) &&
     !/flushSystemStreamUtterance\(\)/.test(speechHandler),
-  "system speech-detected must never commit streaming text (batch fallback only)"
+  "system speech-detected must never commit streaming text (streaming providers are streaming-only)"
 );
 const finalHandler =
   hook.match(/"stt-stream-final"[\s\S]*?streamFinalUnlisten\(\)/)?.[0] ?? "";
@@ -161,7 +161,7 @@ const micEndHandler =
 expect(
   /if \(micStreamingActiveRef\.current\) return;/.test(micEndHandler) &&
     /flushMicUtterance\(false\);/.test(micEndHandler),
-  "the mic VAD boundary must not commit while streaming (batch fallback only)"
+  "the mic VAD boundary must not commit while streaming (streaming providers are streaming-only)"
 );
 expect(
   /scheduleMicFlush[\s\S]*?gate\.noteActivity\(now\)[\s\S]*?gate\.isSatisfied\(Date\.now\(\)\)/.test(

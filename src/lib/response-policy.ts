@@ -7,13 +7,26 @@ import type { TranscriptSource } from "@/types/system-audio";
 // it impossible to exercise without real audio.
 
 // "Auto · On questions" gate: an utterance reaches the AI only when it reads
-// as a question — a trailing question mark or a question opener.
+// as a question — a trailing question mark (Latin `?` or Arabic/Urdu `؟`) or a
+// question opener in English or native Urdu script.
 const QUESTION_OPENER =
   /^(what|why|how|when|where|who|whom|whose|which|can|could|would|should|is|are|was|were|do|does|did|may|might|shall|will)\b/i;
 
+// Native Urdu interrogatives (written right-to-left; the string still begins
+// with the opening word). Kept to unambiguous question words so statements
+// such as "یہ ہے" are not treated as questions.
+const URDU_QUESTION_OPENER =
+  /^(?:کیا|کیوں|کیسے|کیسا|کیسی|کہاں|کب|کون|کس|کسے|کتنے|کتنا|کتنی|کونسا|کونسی)(?=\s|$|[؟?])/;
+
 export const looksLikeQuestion = (text: string): boolean => {
   const trimmed = text.trim();
-  return trimmed.endsWith("?") || QUESTION_OPENER.test(trimmed);
+  if (!trimmed) return false;
+  return (
+    trimmed.endsWith("?") ||
+    trimmed.endsWith("؟") ||
+    QUESTION_OPENER.test(trimmed) ||
+    URDU_QUESTION_OPENER.test(trimmed)
+  );
 };
 
 /**
