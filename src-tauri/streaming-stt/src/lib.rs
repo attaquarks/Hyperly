@@ -449,7 +449,19 @@ pub fn spawn_session(
                 }
                 incoming = stream.next() => {
                     match incoming {
-                        Some(Ok(Message::Text(text))) => {
+                        Some(Ok(message)) => {
+                            // Gemini Live sends JSON in BINARY WebSocket frames;
+                            // Deepgram/ElevenLabs/AssemblyAI send TEXT. Decode
+                            // both so the parser sees the same JSON either way.
+                            let text = match message {
+                                Message::Text(text) => text,
+                                Message::Binary(bytes) => match String::from_utf8(bytes.to_vec()) {
+                                    Ok(text) => text,
+                                    Err(_) => continue,
+                                },
+                                Message::Close(_) => return,
+                                _ => continue,
+                            };
                             // OpenAI: the first server event is `session.created`
                             // — only after it may the deferred session.update
                             // init go out.
@@ -509,7 +521,6 @@ pub fn spawn_session(
                                 let _ = event_tx.send(event);
                             }
                         }
-                        Some(Ok(_)) => {}
                         Some(Err(error)) => {
                             let _ = event_tx.send(StreamEventPayload::simple(
                                 format!("__status__:stream error: {}", error),
@@ -710,8 +721,10 @@ mod streaming_integration_tests {
                 tokio::time::timeout(std::time::Duration::from_millis(300), ws.next()).await;
             let early_audio = early.is_ok();
             // 3) Answer setupComplete, then the buffered hops must flush.
+            // Gemini Live delivers JSON in BINARY frames in production, so
+            // the mock uses binary here on purpose.
             let _ = ws
-                .send(Message::Text(r#"{"setupComplete":{}}"#.to_string()))
+                .send(Message::Binary(r#"{"setupComplete":{}}"#.as_bytes().to_vec().into()))
                 .await;
             let mut audio_frames = 0usize;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -726,13 +739,15 @@ mod streaming_integration_tests {
             }
             // Send a final transcript so the client path is exercised too.
             let _ = ws
-                .send(Message::Text(
+                .send(Message::Binary(
                     serde_json::json!({
                         "serverContent": {
                             "inputTranscription": {"text": "hello", "languageCode": "en-US"}
                         }
                     })
-                    .to_string(),
+                    .to_string()
+                    .into_bytes()
+                    .into(),
                 ))
                 .await;
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;

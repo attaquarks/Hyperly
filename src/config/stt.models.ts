@@ -219,9 +219,9 @@ const assemblyaiModels: SttModelDefinition[] = [
     note: "Streaming WebSocket only.",
   },
   {
-    id: "universal-3-6-pro-realtime",
+    id: "universal-3-6-pro",
     providerId: "assemblyai-stt",
-    label: "Universal 3.6 Pro Realtime (legacy)",
+    label: "Universal 3.6 Pro (legacy)",
     legacy: true,
     streamingProtocol: "assemblyai",
     languages: assemblyaiLegacy,

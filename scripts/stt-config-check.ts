@@ -152,7 +152,7 @@ check(
       ["deepgram-stt", ["nova-3", "nova-2"]],
       ["elevenlabs-stt", ["scribe_v3_live", "scribe_v2_realtime"]],
       ["openai-whisper", ["gpt-live-transcribe", "gpt-4o-transcribe"]],
-      ["assemblyai-stt", ["assemblyai-stt-3-7-realtime", "universal-3-6-pro-realtime"]],
+      ["assemblyai-stt", ["assemblyai-stt-3-7-realtime", "universal-3-6-pro"]],
       ["gemini-stt", ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]],
       ["groq", ["whisper-large-v3-turbo", "whisper-large-v3"]],
     ]),
@@ -277,7 +277,7 @@ const aai = sttModels.getSttModelDefinition(
 )!;
 const aaiLegacy = sttModels.getSttModelDefinition(
   "assemblyai-stt",
-  "universal-3-6-pro-realtime"
+  "universal-3-6-pro"
 )!;
 check(
   "AssemblyAI main lists Urdu; legacy auto-detect is limited to EN/ES/FR/DE/IT/PT",
@@ -582,7 +582,7 @@ const streamVars = (
   const legacy = byok.resolveSttStreamConfig(
     providerById("assemblyai-stt"),
     streamVars({
-      model: "universal-3-6-pro-realtime",
+      model: "universal-3-6-pro",
       stt_language_mode: "single",
       stt_language: "fr",
     })
@@ -595,7 +595,7 @@ const streamVars = (
       config.language === "ur" &&
       config.base_url === "https://streaming.assemblyai.com" &&
       !!legacy &&
-      legacy.model === "universal-3-6-pro-realtime" &&
+      legacy.model === "universal-3-6-pro" &&
       legacy.language === "fr",
     () => `config=${JSON.stringify(config)} legacy=${JSON.stringify(legacy)}`
   );
