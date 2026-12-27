@@ -6,7 +6,8 @@
 
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
-    PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent, UpdateSystemPromptInput,
+    LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
+    UpdateSystemPromptInput,
 };
 use hyperly_core::{AppError, ErrorCode};
 use sqlx::SqlitePool;
@@ -133,6 +134,17 @@ pub async fn conversations_delete(app: AppHandle, id: String) -> Result<bool, Ap
 pub async fn conversations_delete_all(app: AppHandle) -> Result<(), AppError> {
     let pool = app_pool(&app).await?;
     db::conversations::delete_all_conversations(&pool).await
+}
+
+/// One-time import of legacy `chat_history` conversations from the WebView.
+/// Idempotent: ids already present are skipped, never overwritten.
+#[tauri::command]
+pub async fn conversations_import_legacy(
+    app: AppHandle,
+    conversations: Vec<Conversation>,
+) -> Result<LegacyImportReport, AppError> {
+    let pool = app_pool(&app).await?;
+    db::conversations::import_legacy_conversations(&pool, conversations, now_ms()).await
 }
 
 // ---------------------------------------------------------------------------

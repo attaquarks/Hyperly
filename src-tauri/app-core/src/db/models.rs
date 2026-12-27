@@ -51,6 +51,14 @@ pub struct ChatMessage {
     pub attached_files: Option<serde_json::Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyImportReport {
+    pub imported: u32,
+    pub skipped: u32,
+    pub failed: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
