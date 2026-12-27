@@ -29,6 +29,15 @@
   FE2's next task after Q01.
 
 ## In progress
+### Current state 2026-12-28 (latest)
+- F03 reviewed (bc98e6e repositories, 3b593c2 migration 5 + legacy copy hardening + commands, 625cab9 migration-5 guard); pushed `m/09-rust-db-repos` @ 625cab9; CI E2E run 52158936202 in progress (needed to compile app crate; local RAM blocked it). F04 assigned to FE2 on `m/10-switch-persistence-core` cut from F03 tip (adds TS wrappers, replaces SQL, legacy import, and MUST add rust-persistence E2E spec).
+- F08 first slice reviewed (7915714 pure `hyperly-core::ai::prompt` composer, 85 core tests); pushed `m/14-rust-prompt-composer`; CI E2E run 52158946001 in progress. F06 assigned to RUST1 on `m/12-settings-store` cut from F03 tip (app_settings API/commands, legacy import, settings-changed, mic consent, Rust tests).
+- OC1: previous OpenCode TUI had crashed to a plain PowerShell prompt (idle); coordinator relaunched `opencode --auto` in `oc1` worktree, opened a new session, and sent F02 (`m/08-shared-registries`). It is processing (minimal local builds). After F02 → H01 (`m/24-e2e-harness-rust-migration`).
+- User directive: E2E harness runs on GitHub CI only, never locally; local heavy builds minimized; every state/command/secret/AI/STT/sync migration task must update E2E harness/specs (or coordinate with H01) so the harness actually exercises the new path; coordinator reviews every branch before push/E2E/merge; keep all workers busy.
+- H01 E2E harness evolution added to TASKS (OC1): rust-persistence, rust-settings, ai-gateway, stt-service, security-hygiene specs using mock provider server + typed Rust command helpers; CI glob already runs all specs.
+- Note: git push from worker worktrees intermittently fails with credential prompt; coordinator pushes branches from coord worktree after review.
+
+### Earlier log
 - FE2: Q01 COMPLETE — `m/01-e2e-harness` @ 7718471 reviewed, pushed, desktop-e2e run 52135029843 both jobs green, merged at 44c85a5 (2026-12-27). Local review: diff clean (only e2e helpers/spec/README/package + workflow guards step), tsc exit 0; local `aec-asset-provenance-check` throughput 1.84x vs 2x is a machine timing flake (branch doesn't touch scripts).
 - RUST1: F01 MERGED at f08864c (2026-12-27) after E2E run 52138926729 both jobs green; local cargo test 68/68. RUST1 now on Q03 (`m/03-rust-transport-hardening`).
 - Q02 MERGED at 8324d73 (E2E run 52143724050 green); G01 MERGED at 6793501 (E2E run 52144227877 green); Q04 MERGED at fe5b2dc (E2E run 52144237619 green). Integration local checks after merges: build OK, 38/38 guards PASS, tsc PASS, cargo workspace tests PASS. Integration E2E run 52145722344 dispatched on migration/rust-native.

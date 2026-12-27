@@ -292,7 +292,7 @@ Rules:
 - Exit: cargo tests all workspace members, guards, tsc green.
 
 ### F02 — Shared AI/STT registry single source of truth
-- Status: `[~]` in progress (OC1, branch `m/08-shared-registries`, cut from integration `fe5b2dc`)
+- Status: `[~]` in progress (OC1, OpenCode restarted in `oc1` worktree; branch `m/08-shared-registries` from integration)
 - Owner: OC1 · Branch: `m/08-shared-registries` · Depends: F01
 - Scope:
   - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
@@ -311,7 +311,7 @@ Rules:
   tests, tsc, E2E green.
 
 ### F03 — Rust SQLite repositories, migration 5, legacy DB copy safety
-- Status: `[~]` in progress (FE2, branch `m/09-rust-db-repos`, cut from integration `c492bf3`)
+- Status: `[~]` reviewed; pushed `m/09-rust-db-repos` @ 625cab9 (commits bc98e6e/3b593c2/625cab9; local core 76 tests + 41 guards pass; app-crate compile blocked locally by RAM); E2E run 52158936202 in progress on CI
 - Owner: FE2 · Branch: `m/09-rust-db-repos` · Depends: F01
 - Scope:
   - Direct `sqlx` sqlite dependency matching `tauri-plugin-sql`; helper to
@@ -334,6 +334,7 @@ Rules:
   expectations to new checks without weakening originals), E2E green.
 
 ### F04 — Switch system prompts and conversation persistence to Rust
+- Status: `[~]` in progress (FE2, branch `m/10-switch-persistence-core`, cut from F03 tip `m/09-rust-db-repos`)
 - Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
 - Scope:
   - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
@@ -369,6 +370,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, both E2E jobs.
 
 ### F06 — Rust settings store and legacy state import
+- Status: `[~]` in progress (RUST1, branch `m/12-settings-store`, cut from F03 tip `m/09-rust-db-repos`)
 - Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
 - Scope:
   - `app_settings` typed API in `hyperly-core`: known keys + schema validation,
@@ -409,7 +411,7 @@ Rules:
 - Exit: guards incl. updated, tsc, Rust tests, E2E both jobs.
 
 ### F08 — Rust prompt composer
-- Status: `[~]` started (RUST1, branch `m/14-rust-prompt-composer`, pure `hyperly-core::ai::prompt` composer only; settings wiring waits for F06)
+- Status: `[~]` reviewed; pushed `m/14-rust-prompt-composer` @ 7915714 (85 hyperly-core tests pass); E2E run 52158946001 in progress on CI; settings wiring waits for F06
 - Owner: RUST1 · Branch: `m/14-rust-prompt-composer` · Depends: F06
 - Scope:
   - Move `composeEnhancedSystemPrompt` order into `hyperly-core::ai::prompt`:
