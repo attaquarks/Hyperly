@@ -299,7 +299,8 @@ check(
   gemini.streamingProtocol === "gemini" &&
     !gemini.languages.includes("ur") &&
     gemini.capabilities.urdu.status === "unsupported" &&
-    sttModels.getSttModelDefinition("gemini-stt", "gemini-3.5-transcribe-live")?.legacy === true,
+    sttModels.getSttModelDefinition("gemini-stt", "gemini-3.5-transcribe-live")?.streamingProtocol === "gemini" &&
+    !sttModels.getSttModelDefinition("gemini-stt", "gemini-3.5-transcribe-live")?.label.includes("legacy"),
   () => `proto=${gemini.streamingProtocol} ur=${gemini.languages.includes("ur")} cap=${gemini.capabilities.urdu.status}`
 );
 

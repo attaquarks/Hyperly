@@ -260,8 +260,7 @@ const geminiModels: SttModelDefinition[] = [
   {
     id: "gemini-3.5-transcribe-live",
     providerId: "gemini-stt",
-    label: "Gemini 3.5 Transcribe Live (legacy)",
-    legacy: true,
+    label: "Gemini 3.5 Transcribe Live",
     streamingProtocol: "gemini",
     languages: geminiLive,
     languageModes: ["auto", "single"],
@@ -270,7 +269,7 @@ const geminiModels: SttModelDefinition[] = [
     languageListVerified: true,
     languageNote: "82 BCP-47 locales as documented by Gemini Live.",
     capabilities: modelCapabilities({ languages: geminiLive, auto: true, streaming: true }),
-    note: "Streaming WebSocket only. Legacy model.",
+    note: "Streaming WebSocket only.",
   },
 ];
 
