@@ -4,7 +4,8 @@
 //! handing the link to the opener plugin. The WebView never invokes
 //! `plugin:opener|open_url` directly (the capability grant is gone).
 
-use hyperly_core::net::external_url::{is_allowed_external_url_window, validate_external_url};
+use hyperly_core::command_auth::OPEN_EXTERNAL_URL_COMMAND;
+use hyperly_core::net::external_url::validate_external_url;
 use hyperly_core::{AppError, ErrorCode};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -15,13 +16,7 @@ pub fn open_external_url(
     window: WebviewWindow,
     url: String,
 ) -> Result<(), AppError> {
-    let label = window.label();
-    if !is_allowed_external_url_window(label) {
-        return Err(AppError::new(
-            ErrorCode::Unauthorized,
-            format!("Window '{label}' is not allowed to open external links"),
-        ));
-    }
+    crate::command_auth::require_command_window(&window, OPEN_EXTERNAL_URL_COMMAND)?;
 
     let parsed = validate_external_url(&url)?;
     app.opener()
