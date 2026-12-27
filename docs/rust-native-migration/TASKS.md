@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter` because WebdriverIO's client treats any command response whose `value` object has truthy `error`/`stackTrace` as a WebDriver error (DeadLetterAudio has an `error` field). OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs, then next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
+- Status: `[~]` slice 1 merged at 2d5cc2e after CI E2E run 52177181437 both jobs green (e2e/helpers/rust.ts + rust-transcripts.spec.ts + app.ts invoke wrapper for WebdriverIO error-field false positives); slice 2 rust-settings.spec.ts @ 976985f pushed, CI run 52178185559 running; next slices ai-gateway/stt-service/security-hygiene after AI02/STT01/SEC
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -351,7 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
-- Status: `[~]` in progress (FE2, branch `m/11-switch-transcript-store`, cut from latest integration incl. F04)
+- Status: `[~]` review complete, pending merge (FE2, branch `m/11-switch-transcript-store` @ 3cae867; commits ebbe6a9 adapter over Rust commands, e5f8056 remove SQL caps + plugin-sql dep, 5762c59 rust-boundary guard + transcript-store parity, f576d93 drop duplicate E2E spec (H01 rust-transcripts.spec.ts covers commands), 3cae867 restore compact capability JSON). H01 invoke fix merged at 2d5cc2e; FE2 merging integration then coordinator pushes + CI
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -393,7 +393,8 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### F07 — Switch settings/prompts/context UI and cross-window sync to Rust
-- Owner: FE2 · Branch: `m/13-switch-settings` · Depends: F06
+- Status: `[~]` in progress (OC2, new opencode worker, branch `m/13-switch-settings` @ 7fe4384 cut from integration incl. F06; reassigned from FE2 to keep 4 workers busy)
+- Owner: OC2 (new opencode worker 2) - Branch: `m/13-switch-settings` - Depends: F06 (reassigned from FE2)
 - Scope:
   - `src/lib/rust/settings.ts` + bootstrap hook; replace direct localStorage
     reads/writes for migrated keys in `app.context`, `useSystemPrompts`,
@@ -510,7 +511,7 @@ Rules:
 ## Phase 3 — STT cutover
 
 ### STT01 — Rust STT service: provider store, batch HTTP, streaming config builder
-- Owner: RUST1 · Branch: `m/19-stt-service` · Depends: F02, AI01, F08
+- Owner: FE2 (after F05 + AI01 land; RUST1 keeps AI01 -> AI02) - Branch: `m/19-stt-service` - Depends: F02, AI01, F08
 - Scope:
   - Extend provider repository for STT custom profiles/BYOK/legacy curl → structured
     batch template; STT secrets keychain + legacy STT import.

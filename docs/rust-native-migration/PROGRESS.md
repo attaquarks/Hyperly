@@ -30,9 +30,11 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- F02 merged 1de3415; F04 merged 0212a4b; F06 merged at 3a0337c (pushed) after CI E2E run 52164407309 both jobs green; integration E2E run 52176041382 dispatched to validate merged tree. Integration includes F01-F04, F06, F08s1, Q01-Q06, G01.
-- H01 first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter`: WebdriverIO's client (`node_modules/webdriver` hasErrorResponse) treats any response value with truthy `error`/`stackTrace` as a WebDriver error, so DeadLetterAudio's `error` field is thrown even though Rust succeeded. OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs in a container object, then merging origin/migration/rust-native for the next H01 slice (`rust-settings.spec.ts`).
-- FE2 on F05 (`m/11-switch-transcript-store`) has WIP (package/capabilities/transcript-adapter, rust-boundary-check.ts, transcript-store.spec.ts), nudged after Freepi route error. RUST1 on AI01 (`m/15-ai-provider-secrets`) has WIP (secrets.rs, Cargo.toml), nudged after Freepi route error.
+- Integration tip 2d5cc2e (pushed): F06 merge 3a0337c + duplicate LegacyImportReport fix 7fe4384 + H01 slice 1 + invoke fix 2d5cc2e. CI E2E: integration run 52176637383 green at 7fe4384; m/24 run 52177181437 green at 3561084.
+- H01 slice 2 (`rust-settings.spec.ts`, OC1 @ 976985f) pushed; CI run 52178185559 in progress. Next H01 slices: ai-gateway (after AI02), stt-service (after STT01), security-hygiene (after SEC).
+- F05 (FE2, `m/11-switch-transcript-store` @ 3cae867): reviewed incl. follow-ups (dropped duplicate E2E spec - H01 covers transcript commands; capability JSON compact). FE2 pinged to merge integration (H01 invoke fix), then coordinator pushes + dispatches CI.
+- F07 reassigned to new opencode worker OC2 (surface `surf-ce4dc1ac-ab81-43a7-90d5-ac1ff4dfaf1d`, worktree `Hyperly-wt\oc2`, branch `m/13-switch-settings` from 7fe4384).
+- RUST1 on AI01 (`m/15-ai-provider-secrets`, WIP secrets.rs/providers/tests); next AI02 (`m/16-ai-gateway`). FE2 queued for STT01 (`m/19-stt-service`) once AI01 lands.
 - Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (evening)
