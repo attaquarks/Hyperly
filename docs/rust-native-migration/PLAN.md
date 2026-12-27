@@ -93,10 +93,16 @@ used only as a map; every finding below was verified from source.
    `http:default`, `sql:default`/`sql:allow-execute`, `shell:allow-open`, and JS
    plugin HTTP/SQL/opener dependencies; production CSP `connect-src` is reduced
    to self + IPC.
-5. **Overlay glass is a CSS preference, not an OS feature.** The implementa-
-   tion already states acrylic was removed (`src/pages/app/index.tsx:28-32`).
-   Stale comments claiming Rust `set_overlay_glass` / `overlay-glass-status`
-   are corrected; no command is added.
+5. **Overlay ambient glass is a real CSS material, not an OS feature.**
+   Acrylic/`window-vibrancy` was removed in `1945870` because it never showed,
+   and an embedded-GPU machine must not depend on OS blur. That left the overlay
+   with only a tint and no visible glass design: the overlay has no aurora /
+   ambient backdrop (the dashboard does), the light theme overrides the shell to
+   a near-opaque white sheet that ignores transparency, and the CSS still claims
+   `glass-os` is confirmed by Rust. G01 implements a visible, deterministic
+   layered ambient-glass surface for the overlay in both themes, wired to the
+   Ambient Glass toggle and Transparency slider, and removes every stale OS
+   acrylic claim.
 
 ---
 
@@ -323,6 +329,9 @@ strings), the importer:
 | L23 | `useSettings` variables effect | Depends only on selected provider id, not definition/variables; stale variable list after provider reload/model change | Q02 / AI03 |
 | L24 | `useWindow.ts` | Focus listener async setup has no cancellation; can leak listener if unmounted before promise resolves | Q02 |
 | L25 | `common.function.ts::setByPath` | Unused but prototype-unsafe setter; delete or guard if not needed | Q05 |
+| L26 | `OverlayChrome.tsx`, `pages/app/index.tsx`, `global.css:208-340`, `global.css:1233-1250`, `theme.context.tsx` | **Overlay glass design never actually renders as glass.** The overlay renders no `GlassBackdrop`/aurora layer and has no CSS backdrop sampling, so there is no visible frost/refraction. Light theme hard-overrides the shell to `rgb(255 255 255 / 0.99)` and `.glass-os` to `0.94`, ignoring `--opacity`; the ambient-glass toggle is near-invisible. Dark `.glass-os` is only a gradient+alpha with no backdrop. Comments/types still claim `window-vibrancy`, `src-tauri/src/glass.rs`, Rust `overlay-glass-status`, and optimistic `glass-os` confirmation | G01 |
+| L27 | `theme.context.tsx:100-105`, `global.css` | `--backdrop-blur` is written by the Theme provider but never consumed; the transparency slider therefore has no glass effect. `html:not(.dark)` shell/wing rules drop `--opacity` entirely | G01 |
+| L28 | `app.context.tsx` + `pages/settings/index.tsx` + `GlassToggle.tsx` | Glass preference is called "ambient glass" in Settings but semantic/copy/comments still imply OS acrylic; overlay `glassActive` prop is named/documented as Rust-confirmed OS state. `Ambient Glass` should be a visible on/off material with no misleading claim | G01 / Q06 |
 
 ### 4.3 Security findings and resolution
 

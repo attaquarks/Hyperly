@@ -40,6 +40,60 @@ Rules:
 - Exit: E2E workflow dispatched on branch passes both jobs and logs show guards
   step executed.
 
+### G01 — Overlay ambient-glass material: visible in dark + light, transparency-wired, honest
+- Priority: high (user-reported UI gap; currently the liquid-glass overlay
+  design is not visibly rendered)
+- Owner: FE2 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01
+- Scope:
+  - Implement the overlay material properly using CSS only (no `window-vibrancy`,
+    no OS blur; embedded-GPU friendly):
+    - Add an overlay ambient layer (e.g. `.hyperly-ambient-layer` inside
+      `OverlayChrome`, rendered only when ambient glass is enabled): soft aurora
+      radial gradients + subtle tint, positioned behind the header/content and
+      above the shell base, clipped by the shell radius, non-interactive.
+    - Give the glass-on shell a genuinely translucent layered base and make
+      `.hyperly-overlay-content` / key surfaces sample it (one scoped
+      `backdrop-filter` layer or carefully chosen surfaces; no unfiltered
+      desktop-dependent blur promise). Ensure header/content sit above the
+      ambient layer (z-index) and that the existing grain/rim/sheen remain.
+    - Dark theme: visible ambient tint/gradient + glass surfaces; keep text
+      contrast readable over bright and dark desktops.
+    - Light theme: remove the near-opaque `0.99`/`0.94` white overrides while
+      glass is enabled; use a translucent white/glass base + pastel ambient
+      layer with dark text/hairlines. Off state remains the clean solid fallback.
+    - Both themes: multiply glass alpha by `--opacity` so the Theme Transparency
+      slider actually changes the overlay and wings; remove the orphan
+      `--backdrop-blur` variable or wire it deliberately. Verify the toggle
+      switches visibly (glass on vs off) and live across windows.
+    - Rename ambiguous `glassOS`/`glassActive`/`glass-os` terminology to
+      `ambientGlass`/`glass-ambient` (or keep a compatibility class if a guard
+      pins it, updating the guard deliberately). No Rust command is needed.
+  - Fix all stale claims in `global.css`, `customizable.storage.ts`,
+    `types/context.type.ts`, `OverlayChrome.tsx`, `pages/app/index.tsx`,
+    `pages/settings/index.tsx` (no OS acrylic, `glass.rs`, `window-vibrancy`,
+    `overlay-glass-status`, `set_overlay_glass`).
+  - Update `GlassToggle` copy to describe the real visible ambient glass
+    material (no GPU/OS-blur claim).
+  - Add `scripts/overlay-glass-check.ts`:
+    * CSS has distinct glass-on vs glass-off layers in both dark and light;
+    * light theme no longer collapses glass to near-opaque white;
+    * ambient layer exists and is wired in OverlayChrome/App;
+    * both themes use `--opacity` for the glass shell;
+    * no stale OS-acrylic/`glass.rs`/`overlay-glass-status` strings remain;
+    * `GlassToggle` pref drives the overlay class live.
+  - Add real-app E2E (`e2e/test/overlay-glass.spec.ts` or extend smoke):
+    * default/glass-on overlay has the ambient layer visible (non-zero box) and
+      computed shell background alpha < 1; glass-off removes/changes it and
+      changes computed styles;
+    * toggle Ambient Glass in dashboard Settings (and/or via storage), return to
+      overlay, assert class/style changes live; save screenshots `glass-on-dark`,
+      `glass-off-dark`, `glass-on-light`, `glass-off-light`;
+    * set `theme=light` + glass on and assert computed background alpha/ambient
+      layer still active (not the old opaque white override);
+    * set transparency slider/value and assert computed alpha changes.
+- Exit: new guard + existing guards, tsc, cargo tests, both E2E jobs green;
+  screenshots recorded as artifacts for user visual review.
+
 ### Q02 — Provider/state frontend bug fixes
 - Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
 - Scope:
@@ -140,9 +194,9 @@ Rules:
 ### Q06 — TypeScript stale docs/dead code cleanup
 - Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
 - Scope:
-  - Fix overlay-glass comments/types: remove OS acrylic / `set_overlay_glass` /
-    `overlay-glass-status` claims; document CSS-only `glass` preference in
-    `customizable.storage.ts`, `types/context.type.ts`, `global.css` comment.
+  - Verify no stale overlay-glass docs/types remain after G01 (OS acrylic /
+    `set_overlay_glass` / `overlay-glass-status`); G01 owns the glass
+    implementation and comment cleanup.
   - Remove `{ reason }` arg from `close_overlay_window` invoke.
   - Update `microphone.ts` docs to reflect WebView enumeration (no
     `get_input_devices` command).

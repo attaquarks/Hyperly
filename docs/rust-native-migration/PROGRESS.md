@@ -21,9 +21,15 @@
 - Created isolated worker worktrees + ran `npm ci --ignore-scripts` in coord/rust1/fe2.
 - Warm cargo test target in coord worktree (compiled successfully, tests pass).
 
+## User-reported gaps added to plan
+- Overlay glass design never renders as glass (L26–L28, task G01, high priority):
+  no overlay aurora/ambient layer, no backdrop sampling, light-theme opacity
+  overrides hide glass/transparency, stale OS-acrylic claims. G01 assigned as
+  FE2's next task after Q01.
+
 ## In progress
-- FE2: Q01 (`m/01-e2e-harness`) — first attempt hit Freepi HTTP 502 (model route); coordinator re-sent at ~post-F01 assignment; watching for completion.
-- RUST1: F01 (`m/07-core-primitives`) — working, wrote ~7 app-core files at last screen check.
+- FE2: Q01 (`m/01-e2e-harness`) — DeepSeek and GLM free routes returned HTTP 502; coordinator accepted the interactive switch to Particle-1 (free) and FE2 is retrying the prompt.
+- RUST1: F01 (`m/07-core-primitives`) — working on DeepSeek; at last check wrote ~9 app-core files (redact.rs etc.) and was still running.
 
 ## Verification checklist after each worker report
 1. Inspect worker worktree branch: `git -C <worktree> status`, `git log --oneline origin/migration/rust-native..HEAD`, `git -C <worktree> diff --stat origin/migration/rust-native...HEAD`.
