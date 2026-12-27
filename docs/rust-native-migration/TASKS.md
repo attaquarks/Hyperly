@@ -18,7 +18,7 @@ Rules:
 ## Phase 0 — Safety net and quick fixes
 
 ### Q01 — E2E mock-provider harness and guard step in desktop E2E
-- Status: `[~]` in progress (FE2, branch `m/01-e2e-harness`)
+- Status: `[x]` complete — merged at 44c85a5; desktop-e2e run 52135029843 both jobs green
 - Owner: FE2 · Branch: `m/01-e2e-harness` · Depends: none
 - Scope:
   - `e2e/helpers/mock-provider-server.ts`: Node `http` server on `127.0.0.1:0`
@@ -96,6 +96,7 @@ Rules:
   screenshots recorded as artifacts for user visual review.
 
 ### Q02 — Provider/state frontend bug fixes
+- Status: `[~]` in progress (FE2, branch `m/02-provider-state-fixes` cut from Q01 tip)
 - Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
 - Scope:
   - Fix `CustomProviderList.remove`: stop STT streaming sessions with explicit
