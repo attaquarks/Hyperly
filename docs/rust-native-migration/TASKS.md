@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` slice 1 merged at 2d5cc2e after CI E2E run 52177181437 both jobs green (e2e/helpers/rust.ts + rust-transcripts.spec.ts + app.ts invoke wrapper for WebdriverIO error-field false positives); slice 2 rust-settings.spec.ts @ 976985f pushed, CI run 52178185559 running; next slices ai-gateway/stt-service/security-hygiene after AI02/STT01/SEC
+- Status: `[~]` slice 1 merged at 2d5cc2e (CI 52177181437 green); slice 2 rust-settings.spec.ts merged at 8dda384 (CI 52178185559 green); OC1 temporarily on SEC01 opener slice (m/25-open-url-rust). Next H01 slices: ai-gateway (after AI02), stt-service (after STT01), security-hygiene (after SEC)
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -351,7 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
-- Status: `[~]` review complete, pending merge (FE2, branch `m/11-switch-transcript-store` @ 3cae867; commits ebbe6a9 adapter over Rust commands, e5f8056 remove SQL caps + plugin-sql dep, 5762c59 rust-boundary guard + transcript-store parity, f576d93 drop duplicate E2E spec (H01 rust-transcripts.spec.ts covers commands), 3cae867 restore compact capability JSON). H01 invoke fix merged at 2d5cc2e; FE2 merging integration then coordinator pushes + CI
+- Status: `[x]` merged at 873c58d after CI E2E run 52178367780 both jobs green (Rust transcript adapter over commands, plugin-sql JS dep + sql capability removed, rust-boundary-check + transcript-store parity; 44 guards)
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -566,6 +566,7 @@ Rules:
 ## Phase 4 — Security lockdown and cleanup
 
 ### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
+- Status: `[~]` opener slice in progress (OC1, branch `m/25-open-url-rust` from 873c58d): Rust `open_external_url` allowlist + sender-window check + remove plugin-opener JS dep/capability; remainder after AI03/STT02
 - Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
   · Depends: F05, AI03, STT02
 - Scope:
