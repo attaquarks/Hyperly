@@ -156,12 +156,14 @@ export const reloadApp = async (): Promise<void> => {
     // Mark the OLD document and schedule the reload on a later task. Calling
     // window.location.reload() inline inside execute() hangs the WebDriver
     // script command until the navigation tears the context down (the 60s
-    // "script execution timed out" failure); setTimeout lets execute() return
-    // first, then the reload runs as a fresh navigation.
+    // "script execution timed out" failure). A 0ms timer races the driver in
+    // the embedded build (the timer can fire before the execute response
+    // reaches WebDriver), so give the driver a real window to receive the
+    // result before navigation starts.
     await browser.execute(
       (key: string, value: string) => {
         (window as unknown as Record<string, unknown>)[key] = value;
-        setTimeout(() => window.location.reload(), 0);
+        setTimeout(() => window.location.reload(), 500);
       },
       tokenKey,
       token
