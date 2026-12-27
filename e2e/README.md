@@ -66,8 +66,9 @@ npm run test:harness --prefix e2e
 
 ## CI
 
-Both desktop E2E jobs run `npm run guards` before building, so a branch run
-proves the frontend regression guards too.
+Both desktop E2E jobs run `npm run guards` after the frontend build and before
+the Rust app build, so a branch run proves the frontend regression guards too
+(the bundle guard inspects the emitted `dist/`).
 
 `.github/workflows/desktop-e2e.yml` runs the same suite on `windows-latest`
 on every relevant push/PR and manually (`gh workflow run desktop-e2e`).
