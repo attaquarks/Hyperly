@@ -2,6 +2,7 @@ use super::*;
 use crate::db::providers::get_provider;
 use crate::db::test_support::{cleanup, test_pool};
 use crate::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+use serde_json::json;
 
 fn import(providers: &str, variables: &str, selected: &str) -> LegacyAiImport {
     LegacyAiImport {
@@ -237,5 +238,40 @@ async fn legacy_import_flags_needs_reentry_when_the_secret_is_missing_or_ambiguo
     let ambiguous_template = serde_json::to_string(&ambiguous.template).unwrap();
     assert!(!ambiguous_template.contains("first-secret-abcd"));
     assert!(!ambiguous_template.contains("second-secret-wxyz"));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn malformed_legacy_import_never_leaks_a_fake_secret_or_fails() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let fake_secret = "legacy-fake-secret-9876";
+    let broken_curl = format!(
+        r#"curl https://api.legacy.example/v1/chat/completions -H "Authorization: Bearer {fake_secret}" -d '{{not json with {fake_secret}'"#
+    );
+    let providers = json!([
+        {"id": "bad-legacy", "name": "Bad", "curl": broken_curl, "streaming": false}
+    ])
+    .to_string();
+    let variables = json!({"bad-legacy": {"API_KEY": fake_secret, "MODEL": "m"}}).to_string();
+
+    let report = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert!(report.skipped.contains(&"bad-legacy".to_string()));
+    assert!(!report.imported.contains(&"bad-legacy".to_string()));
+    assert!(!serde_json::to_string(&report).unwrap().contains(fake_secret));
+
+    // Malformed provider never creates a row or credential, and no raw key
+    // lands in the settings snapshot.
+    assert!(get_provider(&pool, &store, "bad-legacy")
+        .await
+        .unwrap()
+        .is_none());
+    let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+    assert!(!serde_json::to_string(&snapshot)
+        .unwrap()
+        .contains(fake_secret));
+
     cleanup(pool, path).await;
 }
