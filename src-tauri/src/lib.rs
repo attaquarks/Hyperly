@@ -16,6 +16,7 @@ use tauri::{Emitter, Manager};
 use tauri_nspanel::{cocoa::appkit::NSWindowCollectionBehavior, panel_delegate, WebviewWindowExt};
 // PostHog analytics removed for the personal build.
 use tokio::task::JoinHandle;
+mod ai_commands;
 mod byok;
 mod custom_stt;
 mod http_guard;
@@ -292,6 +293,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AudioState::default())
+        .manage(ai_commands::ChatCancels::default())
         .manage(CaptureState::default())
         .manage(shortcuts::WindowVisibility {
             is_hidden: Mutex::new(false),
@@ -445,6 +447,14 @@ pub fn run() {
             db::commands::provider_delete,
             db::commands::provider_copy_secret,
             db::commands::provider_import_legacy,
+            ai_commands::chat_start,
+            ai_commands::chat_cancel,
+            ai_commands::models_list,
+            ai_commands::models_list_draft,
+            ai_commands::provider_test_draft,
+            ai_commands::provider_test_saved,
+            ai_commands::provider_test_vision_draft,
+            ai_commands::provider_test_vision_saved,
         ])
         .setup(|app| {
             // Remove registrations left by releases that supported autostart.
