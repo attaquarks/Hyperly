@@ -43,7 +43,7 @@ Rules:
 ### G01 — Overlay ambient-glass material: visible in dark + light, transparency-wired, honest
 - Priority: high (user-reported UI gap; currently the liquid-glass overlay
   design is not visibly rendered)
-- Status: `[~]` E2E running (branch `m/02-overlay-ambient-glass` @ a8e7661, run 52137809672; local guards 35/35, tsc, build pass; merged?)
+- Status: `[~]` CI E2E failed run 52137809672; OC1 fixing: (1) Lightning CSS drops std backdrop-filter when std+webkit both declared -> write std only, verify dist CSS (+ dashboard .glass-card/.glass-popover same fix); (2) wait for computed style in E2E predicates; (3) reset dashboard to /chats in after hook
 - Owner: OC1 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01 (E2E helpers optional; existing smoke spec can be extended independently)
 - Scope:
   - Implement the overlay material properly using CSS only (no `window-vibrancy`,
@@ -96,7 +96,7 @@ Rules:
   screenshots recorded as artifacts for user visual review.
 
 ### Q02 — Provider/state frontend bug fixes
-- Status: `[~]` E2E running (branch `m/02-provider-state-fixes` @ abc63a5, run 52138684439; local guards 35/35, tsc, build pass)
+- Status: `[~]` CI E2E failed run 52138684439; FE2 fixing: Q01 reloadApp hangs on window.location.reload (script timeout) -> setTimeout reload + token wait; add after hook resetting dashboard to /chats
 - Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
 - Scope:
   - Fix `CustomProviderList.remove`: stop STT streaming sessions with explicit
@@ -149,7 +149,7 @@ Rules:
 - Exit: cargo tests, guards, E2E green.
 
 ### Q04 - TypeScript transport correctness and immediate secret-expansion fix
-- Status: `[~]` in progress (OC1, branch `m/04-ts-transport-correctness`, started parallel with Q02 — disjoint files)
+- Status: `[~]` reported (OC1, branch `m/04-ts-transport-correctness` @ a99a5ac, commits 179aabd/e367b36/a99a5ac; review pending)
 - Owner: OC1 · Branch: `m/04-ts-transport-correctness` · Depends: Q02 (soft; file sets disjoint)
 - Scope:
   - Split template variable substitution from conversation content: ensure user
@@ -219,7 +219,7 @@ Rules:
 ## Phase 1 — Core foundation
 
 ### F01 - `hyperly-core` crate and pure primitives
-- Status: `[~]` E2E running (branch `m/07-core-primitives` @ 30729f7, run 52138926729; local cargo test 68/68)
+- Status: `[x]` complete — E2E run 52138926729 both jobs green; merged at f08864c (2026-12-27)
 - Owner: RUST1 · Branch: `m/07-core-primitives` · Depends: none
 - Scope:
   - Add workspace member `src-tauri/app-core` (`hyperly-core`, Tauri-free).
