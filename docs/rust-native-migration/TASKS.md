@@ -196,7 +196,7 @@ Rules:
 - Exit: guards, cargo tests, E2E green.
 
 ### Q06 — TypeScript stale docs/dead code cleanup
-- Status: `[~]` in progress (FE2, branch `m/06-fe-cleanup`, cut from integration `fe5b2dc`)
+- Status: `[~]` reviewed locally (39/39 guards, tsc, build pass; no existing guard modified); pushed `m/06-fe-cleanup` @ 506af00; E2E run 52148007304 in progress
 - Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
 - Scope:
   - Verify no stale overlay-glass docs/types remain after G01 (OS acrylic /
@@ -257,7 +257,8 @@ Rules:
   tests, tsc, E2E green.
 
 ### F03 — Rust SQLite repositories, migration 5, legacy DB copy safety
-- Owner: RUST1 · Branch: `m/09-rust-db-repos` · Depends: F01
+- Status: `[~]` in progress (FE2, branch `m/09-rust-db-repos`, cut from integration `c492bf3`)
+- Owner: FE2 · Branch: `m/09-rust-db-repos` · Depends: F01
 - Scope:
   - Direct `sqlx` sqlite dependency matching `tauri-plugin-sql`; helper to
     borrow `Pool<Sqlite>` from `tauri_plugin_sql::DbInstances` for
