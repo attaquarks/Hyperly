@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::error::{AppError, ErrorCode};
 use crate::json_path::get_path;
 use crate::net::redact::Redactor;
+use crate::net::url_policy::{validate_url, UrlPolicy};
 use crate::registry::{ModelListFilter, ModelListResolution, Registry};
 use crate::template::{render_string_with_vars, ProviderTemplate, ProviderVariables};
 
@@ -209,8 +210,18 @@ pub async fn fetch_models(
     spec: &ModelListSpec,
     redactor: &Redactor,
 ) -> Result<ModelListResult, AppError> {
+    // Draft model-list requests are caller-supplied URLs: enforce the shared
+    // outbound policy (https anywhere, plaintext loopback only, no userinfo).
+    let parsed_url = validate_url(&spec.url, UrlPolicy::strict())
+        .map_err(|error| AppError::new(ErrorCode::InvalidUrl, redactor.redact(&error.message)))?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return Err(AppError::new(
+            ErrorCode::UnsupportedScheme,
+            format!("Unsupported URL scheme '{}'", parsed_url.scheme()),
+        ));
+    }
     let client = build_client(Some(Duration::from_secs(MODELS_TIMEOUT_SECS)))?;
-    let mut request = client.get(&spec.url);
+    let mut request = client.get(parsed_url);
     for (name, value) in &spec.headers {
         request = request.header(name.as_str(), value.as_str());
     }

@@ -154,3 +154,35 @@ async fn fetch_models_error_body_is_redacted() {
     assert_eq!(err.code, ErrorCode::ProviderError);
     assert!(!err.message.contains("KEY"), "{}", err.message);
 }
+
+#[tokio::test]
+async fn fetch_models_rejects_plaintext_public_and_userinfo_urls() {
+    let redactor = Redactor::new(&["KEY".to_string()]);
+    let base_spec = |url: &str| ModelListSpec {
+        url: url.to_string(),
+        headers: vec![],
+        list_path: "data".into(),
+        id_path: "id".into(),
+        strip_prefix: None,
+        filter: None,
+    };
+    let err = fetch_models(&base_spec("http://example.com/v1/models"), &redactor)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidUrl);
+    assert!(err.message.contains("Plaintext"), "{}", err.message);
+
+    let err = fetch_models(
+        &base_spec("https://user:pw@example.com/v1/models"),
+        &redactor,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidUrl);
+    assert!(err.message.contains("credentials"), "{}", err.message);
+
+    // https (even private) and loopback http pass validation (they fail later
+    // only on connection in this test, not on policy).
+    assert!(validate_url("https://192.168.1.20/v1/models", UrlPolicy::strict()).is_ok());
+    assert!(validate_url("http://127.0.0.1:1234/v1/models", UrlPolicy::strict()).is_ok());
+}

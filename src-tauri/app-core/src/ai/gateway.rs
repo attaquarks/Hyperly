@@ -295,6 +295,40 @@ pub struct ChatRequest {
     pub streaming: Option<bool>,
 }
 
+/// UX guard: a template that references `{{API_KEY}}` must have a non-empty
+/// key, otherwise the request would go out with an empty credential and fail
+/// at the provider with an opaque 401. Returns the same message the TS client
+/// surfaced (`Missing required variable: api_key...`).
+pub fn ensure_required_api_key(
+    template: &ProviderTemplate,
+    variables: &ProviderVariables,
+) -> Result<(), AppError> {
+    let referenced = template.url.contains("{{API_KEY}}")
+        || template
+            .headers
+            .iter()
+            .any(|(name, value)| name.contains("{{API_KEY}}") || value.contains("{{API_KEY}}"))
+        || template
+            .body
+            .as_ref()
+            .and_then(|body| serde_json::to_string(body).ok())
+            .map(|serialized| serialized.contains("{{API_KEY}}"))
+            .unwrap_or(false);
+    if referenced {
+        let key = variables
+            .get("API_KEY")
+            .map(|value| value.trim())
+            .unwrap_or("");
+        if key.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::MissingVariable,
+                "Missing required variable: api_key. Please configure it in settings.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Timeouts for one gateway call (overridable in tests).
 #[derive(Debug, Clone, Copy)]
 pub struct GatewayTimeouts {
@@ -357,6 +391,7 @@ where
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
+    ensure_required_api_key(template, variables)?;
     let request = render_template(template, variables, content)?;
     let parsed_url = validate_url(&request.url, crate::net::url_policy::UrlPolicy::strict())
         .map_err(|error| AppError::new(ErrorCode::InvalidUrl, redactor.redact(&error.message)))?;

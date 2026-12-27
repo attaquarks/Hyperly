@@ -299,3 +299,48 @@ fn stream_and_content_extractors_cover_provider_shapes() {
         Some("done")
     );
 }
+
+#[tokio::test]
+async fn missing_api_key_reports_the_settings_ux_error() {
+    let mut empty = vars();
+    empty.insert("API_KEY".into(), "".into());
+    let err = run_chat(
+        &template("https://api.example.com/v1/chat/completions"),
+        &empty,
+        &content(),
+        &Redactor::empty(),
+        false,
+        CancelToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::MissingVariable);
+    assert_eq!(
+        err.message,
+        "Missing required variable: api_key. Please configure it in settings."
+    );
+}
+
+#[tokio::test]
+async fn keyless_template_does_not_require_an_api_key() {
+    let (base, _) =
+        start_mock(|_| MockResponse::json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#))
+            .await;
+    let mut keyless = template(&format!("{base}/v1/chat/completions"));
+    keyless.headers.clear();
+    let mut empty = vars();
+    empty.insert("API_KEY".into(), "".into());
+    let text = run_chat(
+        &keyless,
+        &empty,
+        &content(),
+        &Redactor::empty(),
+        false,
+        CancelToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "ok");
+}

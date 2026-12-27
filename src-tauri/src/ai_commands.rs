@@ -123,14 +123,14 @@ async fn resolve_saved(app: &AppHandle, provider_id: &str) -> Result<ResolvedPro
             registry_id: provider_id.to_string(),
             template,
             variables: row.variables,
-            api_key: read_secret(&store,,
+            api_key: read_stored_secret(provider_id)?,
         });
     }
     Ok(ResolvedProvider {
         registry_id: provider_id.to_string(),
         template: builtin_template(provider_id)?,
         variables: BTreeMap::new(),
-        api_key: read_secret(&store,,
+        api_key: read_stored_secret(provider_id)?,
     })
 }
 
@@ -227,6 +227,7 @@ pub async fn chat_start(
 
     // Validate the template synchronously so missing variables / bad URLs are
     // reported as command errors before any task is spawned.
+    hyperly_core::ai::gateway::ensure_required_api_key(&resolved.template, &variables)?;
     let _ = render_template(&resolved.template, &variables, &content)?;
 
     let streaming = request.streaming.unwrap_or(resolved.template.streaming);
