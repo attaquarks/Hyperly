@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[ ]` queued (OC1, starts after F02; works alongside F03-F07/AI/STT)
+- Status: `[~]` first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter` because WebdriverIO's client treats any command response whose `value` object has truthy `error`/`stackTrace` as a WebDriver error (DeadLetterAudio has an `error` field). OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs, then next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -292,7 +292,7 @@ Rules:
 - Exit: cargo tests all workspace members, guards, tsc green.
 
 ### F02 — Shared AI/STT registry single source of truth
-- Status: `[~]` in progress (OC1, OpenCode restarted in `oc1` worktree; branch `m/08-shared-registries` from integration)
+- Status: `[x]` complete — E2E run 52162864332 both jobs green; merged at 1de3415 (2026-12-28)
 - Owner: OC1 · Branch: `m/08-shared-registries` · Depends: F01
 - Scope:
   - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
@@ -334,7 +334,7 @@ Rules:
   expectations to new checks without weakening originals), E2E green.
 
 ### F04 — Switch system prompts and conversation persistence to Rust
-- Status: `[~]` in progress (FE2, branch `m/10-switch-persistence-core`, cut from F03 tip `m/09-rust-db-repos`)
+- Status: `[x]` complete — E2E run 52163121672 both jobs green (includes rust-persistence.spec.ts); merged at 0212a4b (2026-12-28)
 - Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
 - Scope:
   - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
@@ -351,6 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
+- Status: `[~]` in progress (FE2, branch `m/11-switch-transcript-store`, cut from latest integration incl. F04)
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -370,7 +371,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, both E2E jobs.
 
 ### F06 — Rust settings store and legacy state import
-- Status: `[~]` in progress (RUST1, branch `m/12-settings-store`, cut from F03 tip `m/09-rust-db-repos`)
+- Status: `[x]` merged at 3a0337c after CI E2E run 52164407309 both jobs green (settings store + versioned import + commands; 86 core tests, 41 guards)
 - Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
 - Scope:
   - `app_settings` typed API in `hyperly-core`: known keys + schema validation,
@@ -429,6 +430,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
+- Status: `[~]` in progress (RUST1, branch `m/15-ai-provider-secrets`, cut from F06 tip `m/12-settings-store`)
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation

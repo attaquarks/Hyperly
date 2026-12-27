@@ -1,0 +1,1343 @@
+{
+  "languages": {
+    "whisper": [
+      "en",
+      "zh",
+      "de",
+      "es",
+      "ru",
+      "ko",
+      "fr",
+      "ja",
+      "pt",
+      "tr",
+      "pl",
+      "ca",
+      "nl",
+      "ar",
+      "sv",
+      "it",
+      "id",
+      "hi",
+      "fi",
+      "vi",
+      "he",
+      "uk",
+      "el",
+      "ms",
+      "cs",
+      "ro",
+      "da",
+      "hu",
+      "ta",
+      "no",
+      "th",
+      "ur",
+      "hr",
+      "bg",
+      "lt",
+      "la",
+      "mi",
+      "ml",
+      "cy",
+      "sk",
+      "te",
+      "fa",
+      "lv",
+      "bn",
+      "sr",
+      "az",
+      "sl",
+      "kn",
+      "et",
+      "mk",
+      "br",
+      "eu",
+      "is",
+      "hy",
+      "ne",
+      "mn",
+      "bs",
+      "kk",
+      "sq",
+      "sw",
+      "gl",
+      "mr",
+      "pa",
+      "si",
+      "km",
+      "sn",
+      "yo",
+      "so",
+      "af",
+      "oc",
+      "ka",
+      "be",
+      "tg",
+      "sd",
+      "gu",
+      "am",
+      "yi",
+      "lo",
+      "uz",
+      "fo",
+      "ht",
+      "ps",
+      "tk",
+      "nn",
+      "mt",
+      "sa",
+      "lb",
+      "my",
+      "bo",
+      "tl",
+      "mg",
+      "as",
+      "tt",
+      "haw",
+      "ln",
+      "ha",
+      "ba",
+      "jw",
+      "su",
+      "yue"
+    ],
+    "deepgramNova3Multilingual": [
+      "af",
+      "ar",
+      "be",
+      "bn",
+      "bs",
+      "bg",
+      "ca",
+      "zh-HK",
+      "zh",
+      "zh-CN",
+      "zh-Hans",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "en-US",
+      "en-GB",
+      "en-AU",
+      "en-NZ",
+      "en-IN",
+      "en-CA",
+      "et",
+      "fi",
+      "nl-BE",
+      "fr",
+      "gl",
+      "de",
+      "el",
+      "gu",
+      "he",
+      "hi",
+      "hu",
+      "id",
+      "it",
+      "ja",
+      "kn",
+      "ko",
+      "lv",
+      "lt",
+      "mk",
+      "ms",
+      "mr",
+      "no",
+      "fa",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sr",
+      "sk",
+      "sl",
+      "es",
+      "sv",
+      "tl",
+      "ta",
+      "te",
+      "th",
+      "tr",
+      "uk",
+      "vi",
+      "xh",
+      "zu"
+    ],
+    "deepgramNova3Monolingual": [
+      "ab",
+      "ady",
+      "af",
+      "af-ZA",
+      "ak",
+      "sq",
+      "am",
+      "ar",
+      "ar-AE",
+      "ar-SA",
+      "ar-QA",
+      "ar-KW",
+      "ar-SY",
+      "ar-LB",
+      "ar-PS",
+      "ar-JO",
+      "ar-EG",
+      "ar-SD",
+      "ar-TD",
+      "ar-MA",
+      "ar-DZ",
+      "ar-TN",
+      "ar-IQ",
+      "ar-IR",
+      "hy",
+      "as",
+      "as-IN",
+      "az",
+      "eu",
+      "be",
+      "bn",
+      "brx",
+      "bs",
+      "bg",
+      "ca",
+      "ckb",
+      "zh-HK",
+      "zh",
+      "zh-CN",
+      "zh-Hans",
+      "zh-TW",
+      "zh-Hant",
+      "hr",
+      "cs",
+      "cs-CZ",
+      "da",
+      "da-DK",
+      "dv",
+      "nl",
+      "nl-BE",
+      "mhr",
+      "en",
+      "en-US",
+      "en-AU",
+      "en-GB",
+      "en-IN",
+      "en-NZ",
+      "et",
+      "fi",
+      "fr",
+      "fr-CA",
+      "gl",
+      "ka",
+      "ka-GE",
+      "de",
+      "de-DE",
+      "de-AT",
+      "de-CH",
+      "el",
+      "gu",
+      "gu-IN",
+      "ha",
+      "he",
+      "hi",
+      "hu",
+      "is",
+      "is-IS",
+      "id",
+      "it",
+      "ja",
+      "kbd",
+      "kab",
+      "kln",
+      "kn",
+      "ks",
+      "kk",
+      "kk-KZ",
+      "rw",
+      "kok",
+      "ko",
+      "ko-KR",
+      "ky",
+      "lv",
+      "lt",
+      "lg",
+      "luo",
+      "mk",
+      "ms",
+      "ml",
+      "mr",
+      "mn",
+      "ne",
+      "kmr",
+      "no",
+      "or",
+      "ps",
+      "ps-AF",
+      "fa",
+      "pl",
+      "pt",
+      "pt-BR",
+      "pt-PT",
+      "pa",
+      "pa-IN",
+      "ro",
+      "ru",
+      "sat",
+      "sr",
+      "sk",
+      "sl",
+      "nr",
+      "es",
+      "es-419",
+      "sw",
+      "sv",
+      "sv-SE",
+      "tl",
+      "dav",
+      "ta",
+      "te",
+      "th",
+      "th-TH",
+      "tn",
+      "tr",
+      "tr-TR",
+      "uk",
+      "ur",
+      "ug",
+      "uz",
+      "uz-UZ",
+      "ve",
+      "vi",
+      "cy",
+      "fy",
+      "yo",
+      "zu"
+    ],
+    "deepgramNova2": [
+      "bg",
+      "ca",
+      "zh",
+      "zh-CN",
+      "zh-Hans",
+      "zh-TW",
+      "zh-Hant",
+      "zh-HK",
+      "cs",
+      "da",
+      "da-DK",
+      "nl",
+      "en",
+      "en-US",
+      "en-AU",
+      "en-GB",
+      "en-NZ",
+      "en-IN",
+      "et",
+      "fi",
+      "nl-BE",
+      "fr",
+      "fr-CA",
+      "de",
+      "de-CH",
+      "el",
+      "hi",
+      "hu",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "ko-KR",
+      "lv",
+      "lt",
+      "ms",
+      "no",
+      "pl",
+      "pt",
+      "pt-BR",
+      "pt-PT",
+      "ro",
+      "ru",
+      "sk",
+      "es",
+      "es-419",
+      "sv",
+      "sv-SE",
+      "th",
+      "th-TH",
+      "tr",
+      "uk",
+      "vi"
+    ],
+    "elevenlabs": [
+      "af",
+      "am",
+      "ar",
+      "hy",
+      "as",
+      "ast",
+      "az",
+      "be",
+      "bn",
+      "bs",
+      "bg",
+      "my",
+      "yue",
+      "ca",
+      "ceb",
+      "ny",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fil",
+      "fi",
+      "fr",
+      "ff",
+      "gl",
+      "lg",
+      "ka",
+      "de",
+      "el",
+      "gu",
+      "ha",
+      "he",
+      "hi",
+      "hu",
+      "is",
+      "ig",
+      "id",
+      "ga",
+      "it",
+      "ja",
+      "jv",
+      "kea",
+      "kn",
+      "kk",
+      "km",
+      "ko",
+      "ku",
+      "ky",
+      "lo",
+      "lv",
+      "ln",
+      "lt",
+      "luo",
+      "lb",
+      "mk",
+      "ms",
+      "ml",
+      "mt",
+      "zh",
+      "mi",
+      "mr",
+      "mn",
+      "ne",
+      "nso",
+      "no",
+      "oc",
+      "or",
+      "ps",
+      "fa",
+      "pl",
+      "pt",
+      "pa",
+      "ro",
+      "ru",
+      "sr",
+      "sn",
+      "sd",
+      "si",
+      "sk",
+      "sl",
+      "so",
+      "es",
+      "sw",
+      "sv",
+      "ta",
+      "tg",
+      "te",
+      "th",
+      "tr",
+      "uk",
+      "umb",
+      "ur",
+      "uz",
+      "vi",
+      "cy",
+      "wo",
+      "xh",
+      "yo",
+      "zu"
+    ],
+    "assemblyaiStreaming": [
+      "af",
+      "ar",
+      "yue",
+      "ca",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fi",
+      "fr",
+      "gl",
+      "de",
+      "he",
+      "hi",
+      "it",
+      "ja",
+      "ko",
+      "zh",
+      "mr",
+      "no",
+      "nn",
+      "fa",
+      "pt",
+      "ro",
+      "ru",
+      "es",
+      "sv",
+      "tr",
+      "ur",
+      "vi",
+      "xh",
+      "zu"
+    ],
+    "assemblyaiLegacy": [
+      "en",
+      "es",
+      "fr",
+      "de",
+      "it",
+      "pt"
+    ],
+    "geminiLive": [
+      "af-ZA",
+      "am-ET",
+      "ar-EG",
+      "hy-AM",
+      "as-IN",
+      "az-AZ",
+      "be-BY",
+      "bn-BD",
+      "bn-IN",
+      "bs-BA",
+      "bg-BG",
+      "rup-BG",
+      "my-MM",
+      "yue-Hant-HK",
+      "ca-ES",
+      "ceb",
+      "km-KH",
+      "hr-HR",
+      "cs-CZ",
+      "da-DK",
+      "nl-NL",
+      "en-GB",
+      "en-IN",
+      "en-US",
+      "et-EE",
+      "fa-IR",
+      "fil-PH",
+      "fi-FI",
+      "fr-FR",
+      "gl-ES",
+      "ka-GE",
+      "de-DE",
+      "el-GR",
+      "gu-IN",
+      "ha-NG",
+      "he-IL",
+      "hi-IN",
+      "hu-HU",
+      "is-IS",
+      "id-ID",
+      "it-IT",
+      "ja-JP",
+      "jv-ID",
+      "kea-CV",
+      "kn-IN",
+      "kk-KZ",
+      "ko-KR",
+      "ky-KG",
+      "lv-LV",
+      "ln-CD",
+      "lt-LT",
+      "mk-MK",
+      "ms-MY",
+      "ml-IN",
+      "mt-MT",
+      "mr-IN",
+      "mn-MN",
+      "ne-NP",
+      "nb-NO",
+      "or-IN",
+      "pl-PL",
+      "pt-BR",
+      "pt-PT",
+      "pa-IN",
+      "pa-Guru-IN",
+      "ro-RO",
+      "ru-RU",
+      "sr-RS",
+      "sd-Arab-IN",
+      "sk-SK",
+      "sl-SI",
+      "es-419",
+      "es-US",
+      "sw-KE",
+      "sv-SE",
+      "tg-TJ",
+      "te-IN",
+      "th-TH",
+      "tr-TR",
+      "uk-UA",
+      "uz-UZ",
+      "vi-VN"
+    ],
+    "sarvam": [
+      "as-IN",
+      "bn-IN",
+      "brx-IN",
+      "doi-IN",
+      "en-IN",
+      "gu-IN",
+      "hi-IN",
+      "kn-IN",
+      "kok-IN",
+      "ks-IN",
+      "mai-IN",
+      "ml-IN",
+      "mni-IN",
+      "mr-IN",
+      "ne-IN",
+      "or-IN",
+      "pa-IN",
+      "sa-IN",
+      "sat-IN",
+      "sd-IN",
+      "ta-IN",
+      "te-IN",
+      "ur-IN"
+    ]
+  },
+  "providers": [
+    {
+      "id": "deepgram-stt",
+      "name": "Deepgram",
+      "curl": "",
+      "streamingBaseUrl": "https://api.deepgram.com",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "elevenlabs-stt",
+      "name": "ElevenLabs",
+      "curl": "",
+      "streamingBaseUrl": "https://api.elevenlabs.io",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "openai-whisper",
+      "name": "OpenAI",
+      "curl": "",
+      "streamingBaseUrl": "https://api.openai.com",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "assemblyai-stt",
+      "name": "AssemblyAI",
+      "curl": "",
+      "streamingBaseUrl": "https://streaming.assemblyai.com",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "gemini-stt",
+      "name": "Gemini Live",
+      "curl": "",
+      "streamingBaseUrl": "https://generativelanguage.googleapis.com",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "sarvam-stt",
+      "name": "Sarvam AI",
+      "curl": "",
+      "streamingBaseUrl": "https://api.sarvam.ai",
+      "responseContentPath": "",
+      "streaming": true
+    },
+    {
+      "id": "groq",
+      "name": "Groq Whisper",
+      "curl": "curl -X POST https://api.groq.com/openai/v1/audio/transcriptions \\\n      -H \"Authorization: bearer {{API_KEY}}\" \\\n      -F \"file={{AUDIO}}\" \\\n      -F model={{MODEL}} \\\n      -F \"language={{LANGUAGE}}\" \\\n      -F \"prompt={{PROMPT}}\" \\\n      -F temperature=0 \\\n      -F response_format=text",
+      "responseContentPath": "text",
+      "streaming": false
+    }
+  ],
+  "providerDefinitions": [
+    {
+      "providerId": "deepgram-stt",
+      "displayName": "Deepgram",
+      "defaultModelId": "nova-3",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "nova-3",
+          "providerId": "deepgram-stt",
+          "label": "Nova-3",
+          "streamingProtocol": "deepgram",
+          "languageTable": "deepgramNova3Monolingual",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "Auto-detect sends Deepgram's `language=multi` (55 languages, excludes Urdu). Urdu requires specific language `ur`.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only."
+        },
+        {
+          "id": "nova-2",
+          "providerId": "deepgram-stt",
+          "label": "Nova-2 (legacy)",
+          "legacy": true,
+          "streamingProtocol": "deepgram",
+          "languageTable": "deepgramNova2",
+          "languageModes": [
+            "single"
+          ],
+          "defaultMode": "single",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "Specific language only — auto-detect is not supported for Nova-2.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "unsupported"
+            },
+            "multilingualTranscription": {
+              "status": "unsupported"
+            },
+            "codeSwitching": {
+              "status": "unsupported"
+            },
+            "urdu": {
+              "status": "unsupported"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only. Legacy model."
+        }
+      ]
+    },
+    {
+      "providerId": "elevenlabs-stt",
+      "displayName": "ElevenLabs",
+      "defaultModelId": "scribe_v3_live",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "scribe_v3_live",
+          "providerId": "elevenlabs-stt",
+          "label": "Scribe v3 Live",
+          "streamingProtocol": "elevenlabs",
+          "languageTable": "elevenlabs",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "90+ languages including Urdu (`ur`).",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only."
+        },
+        {
+          "id": "scribe_v2_realtime",
+          "providerId": "elevenlabs-stt",
+          "label": "Scribe v2 Realtime (legacy)",
+          "legacy": true,
+          "streamingProtocol": "elevenlabs",
+          "languageTable": "elevenlabs",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "90+ languages including Urdu (`ur`).",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only. Legacy model."
+        }
+      ]
+    },
+    {
+      "providerId": "openai-whisper",
+      "displayName": "OpenAI",
+      "defaultModelId": "gpt-live-transcribe",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "gpt-live-transcribe",
+          "providerId": "openai-whisper",
+          "label": "GPT Live Transcribe",
+          "streamingProtocol": "openai",
+          "languageTable": "whisper",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "languageNote": "Full multilingual; OpenAI does not publish a per-model language table.",
+          "note": "Streaming WebSocket only."
+        },
+        {
+          "id": "gpt-4o-transcribe",
+          "providerId": "openai-whisper",
+          "label": "GPT-4o Transcribe (legacy)",
+          "legacy": true,
+          "streamingProtocol": "openai",
+          "languageTable": "whisper",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "languageNote": "Full multilingual; OpenAI does not publish a per-model language table.",
+          "note": "Streaming WebSocket only. Legacy model."
+        }
+      ]
+    },
+    {
+      "providerId": "assemblyai-stt",
+      "displayName": "AssemblyAI",
+      "defaultModelId": "assemblyai-stt-3-7-realtime",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "assemblyai-stt-3-7-realtime",
+          "providerId": "assemblyai-stt",
+          "label": "Universal 3.7 Realtime",
+          "streamingProtocol": "assemblyai",
+          "languageTable": "assemblyaiStreaming",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "32 streaming languages including Urdu (`ur`).",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only."
+        },
+        {
+          "id": "universal-3-6-pro",
+          "providerId": "assemblyai-stt",
+          "label": "Universal 3.6 Pro (legacy)",
+          "legacy": true,
+          "streamingProtocol": "assemblyai",
+          "languageTable": "assemblyaiLegacy",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "languageListVerified": true,
+          "languageNote": "Auto-detect/code-switching is limited to EN/ES/FR/DE/IT/PT for this legacy model.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "unsupported"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only. Legacy model."
+        }
+      ]
+    },
+    {
+      "providerId": "gemini-stt",
+      "displayName": "Gemini Live",
+      "defaultModelId": "gemini-transcribe-live-1",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "gemini-transcribe-live-1",
+          "providerId": "gemini-stt",
+          "label": "Gemini Transcribe Live 1",
+          "streamingProtocol": "gemini",
+          "languageTable": "geminiLive",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en-US",
+          "languageListVerified": true,
+          "languageNote": "82 BCP-47 locales as documented by Gemini Live.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "unsupported"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only."
+        },
+        {
+          "id": "gemini-3.5-transcribe-live",
+          "providerId": "gemini-stt",
+          "label": "Gemini 3.5 Transcribe Live",
+          "streamingProtocol": "gemini",
+          "languageTable": "geminiLive",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en-US",
+          "languageListVerified": true,
+          "languageNote": "82 BCP-47 locales as documented by Gemini Live.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "unsupported"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only."
+        }
+      ]
+    },
+    {
+      "providerId": "sarvam-stt",
+      "displayName": "Sarvam AI",
+      "defaultModelId": "saaras:v4",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "saaras:v4",
+          "providerId": "sarvam-stt",
+          "label": "Saaras v4 (translit)",
+          "streamingProtocol": "sarvam",
+          "languageTable": "sarvam",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "ur-IN",
+          "languageListVerified": true,
+          "languageNote": "Realtime WebSocket uses mode=translit (Latin/Hinglish output); auto sends language_code=auto.",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "documented"
+            },
+            "interimResults": {
+              "status": "documented"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "note": "Streaming WebSocket only. Mode: translit."
+        }
+      ]
+    },
+    {
+      "providerId": "groq",
+      "displayName": "Groq Whisper",
+      "defaultModelId": "whisper-large-v3-turbo",
+      "visibleCredentialVariables": [],
+      "models": [
+        {
+          "id": "whisper-large-v3-turbo",
+          "providerId": "groq",
+          "label": "Whisper Large v3 Turbo (default)",
+          "languageTable": "whisper",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "unsupported"
+            },
+            "interimResults": {
+              "status": "unsupported"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "languageNote": "Batch-only Groq Whisper.",
+          "advancedParams": [
+            {
+              "key": "stt_prompt",
+              "label": "Transcription prompt",
+              "description": "Optional hint to guide spelling or style.",
+              "kind": "text",
+              "placeholder": "Optional spelling/context hint"
+            }
+          ],
+          "note": "Batch transcription only."
+        },
+        {
+          "id": "whisper-large-v3",
+          "providerId": "groq",
+          "label": "Whisper Large v3",
+          "languageTable": "whisper",
+          "languageModes": [
+            "auto",
+            "single"
+          ],
+          "defaultMode": "auto",
+          "defaultLanguage": "en",
+          "capabilities": {
+            "languageDetection": {
+              "status": "documented"
+            },
+            "multilingualTranscription": {
+              "status": "documented"
+            },
+            "codeSwitching": {
+              "status": "documented"
+            },
+            "urdu": {
+              "status": "documented"
+            },
+            "nativeScript": {
+              "status": "documented"
+            },
+            "streaming": {
+              "status": "unsupported"
+            },
+            "interimResults": {
+              "status": "unsupported"
+            },
+            "diarization": {
+              "status": "unsupported"
+            },
+            "wordTimestamps": {
+              "status": "documented"
+            }
+          },
+          "languageNote": "Batch-only Groq Whisper.",
+          "advancedParams": [
+            {
+              "key": "stt_prompt",
+              "label": "Transcription prompt",
+              "description": "Optional hint to guide spelling or style.",
+              "kind": "text",
+              "placeholder": "Optional spelling/context hint"
+            }
+          ],
+          "note": "Batch transcription only."
+        }
+      ]
+    }
+  ]
+}

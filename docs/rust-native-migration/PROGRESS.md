@@ -29,7 +29,20 @@
   FE2's next task after Q01.
 
 ## In progress
-### Current state 2026-12-28 (latest)
+### Current state 2026-12-28 (night)
+- F02 merged 1de3415; F04 merged 0212a4b; F06 merged at 3a0337c (pushed) after CI E2E run 52164407309 both jobs green; integration E2E run 52176041382 dispatched to validate merged tree. Integration includes F01-F04, F06, F08s1, Q01-Q06, G01.
+- H01 first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter`: WebdriverIO's client (`node_modules/webdriver` hasErrorResponse) treats any response value with truthy `error`/`stackTrace` as a WebDriver error, so DeadLetterAudio's `error` field is thrown even though Rust succeeded. OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs in a container object, then merging origin/migration/rust-native for the next H01 slice (`rust-settings.spec.ts`).
+- FE2 on F05 (`m/11-switch-transcript-store`) has WIP (package/capabilities/transcript-adapter, rust-boundary-check.ts, transcript-store.spec.ts), nudged after Freepi route error. RUST1 on AI01 (`m/15-ai-provider-secrets`) has WIP (secrets.rs, Cargo.toml), nudged after Freepi route error.
+- Do not run local heavy builds/E2E (CI only).
+
+### Earlier state 2026-12-28 (evening)
+- F02 shared registry MERGED at 1de3415 (E2E run 52162864332 both jobs green).
+- F04 prompts/conversations to Rust MERGED at 0212a4b (E2E run 52163121672 both jobs green, includes rust-persistence.spec.ts).
+- H01 first slice (OC1): e2e/helpers/rust.ts (20 typed wrappers) + e2e/test/rust-transcripts.spec.ts; pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress.
+- RUST1 on F06 (`m/12-settings-store`, switched to DeepSeek route after Freepi 502); FE2 idle after F04 (next: F05 once F06/F04 chain ready or help H01/F07); OC1 resumes H01 after this slice.
+- Integration tip 0212a4b; rebuild/CI E2E on integration pending after H01/F06 merges.
+
+### Earlier state 2026-12-28
 - F03 MERGED at 7e1785d after CI E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI). F04 in progress on `m/10-switch-persistence-core` (FE2, from F03 tip); F06 in progress on `m/12-settings-store` (RUST1, from F03 tip).
 - F08 first slice MERGED at ca279a2 after CI E2E run 52158946001 both jobs green (pure `hyperly-core::ai::prompt` composer, 85 core tests; settings wiring pending F06/AI02). F06 in progress on `m/12-settings-store` (RUST1, from F03 tip). Integration E2E dispatched after F03+F08 merges.
 - OC1: previous OpenCode TUI had crashed to a plain PowerShell prompt (idle); coordinator relaunched `opencode --auto` in `oc1` worktree, opened a new session, and sent F02 (`m/08-shared-registries`). It is processing (minimal local builds). After F02 → H01 (`m/24-e2e-harness-rust-migration`).
