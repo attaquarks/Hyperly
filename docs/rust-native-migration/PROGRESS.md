@@ -31,9 +31,9 @@
 ## In progress
 - FE2: Q01 COMPLETE — `m/01-e2e-harness` @ 7718471 reviewed, pushed, desktop-e2e run 52135029843 both jobs green, merged at 44c85a5 (2026-12-27). Local review: diff clean (only e2e helpers/spec/README/package + workflow guards step), tsc exit 0; local `aec-asset-provenance-check` throughput 1.84x vs 2x is a machine timing flake (branch doesn't touch scripts).
 - RUST1: F01 MERGED at f08864c (2026-12-27) after E2E run 52138926729 both jobs green; local cargo test 68/68. RUST1 now on Q03 (`m/03-rust-transport-hardening`).
-- FE2: Q02 E2E run 52138684439 FAILED both jobs: provider-state.spec timed out 120s because Q01 helper `reloadApp` hung on `browser.execute(() => window.location.reload())` (WebDriver script timeout). FE2 fixing reloadApp (token + setTimeout reload + wait fresh doc) and adding after hook to reset dashboard to /chats on `m/02-provider-state-fixes`.
-- OC1: Q04 implemented and committed (179aabd, e367b36, a99a5ac) on `m/04-ts-transport-correctness`; review pending. G01 E2E run 52137809672 FAILED both jobs: (1) Lightning CSS drops standard `backdrop-filter` in built CSS when std+webkit both declared → only `-webkit-backdrop-filter` emitted, computed backdropFilter "none" in embedded build; (2) E2E read computed styles before they updated (shellAlpha/backdrop lag); (3) after hook left dashboard on /settings, breaking providers/smoke window heuristics. OC1 switched back to `m/02-overlay-ambient-glass` to fix all three (plus same `.glass-card`/`.glass-popover` declaration fix). New finding L29: dashboard `.glass-card`/`.glass-popover` also build to only -webkit for the same reason.
-
+- FE2: Q02 fix pushed (@ 4899720: non-blocking reloadApp + /chats after-hook); E2E rerun 52143724050 in progress.
+- OC1: G01 fix pushed (@ 82a15a0: standard-only backdrop-filter + dashboard rules, computed-style waits in E2E, /chats after-hook); E2E rerun 52144227877 in progress.
+- Q04: reviewed locally in coord (36/36 guards, tsc, build pass); pushed `m/04-ts-transport-correctness` @ a99a5ac; E2E run 52144237619 in progress. OpenExternal allowlist rejects relative/anchor links by design (documented risk).
 ## Verification checklist after each worker report
 1. Inspect worker worktree branch: `git -C <worktree> status`, `git log --oneline origin/migration/rust-native..HEAD`, `git -C <worktree> diff --stat origin/migration/rust-native...HEAD`.
 2. Review actual diff (not just report) for guard weakening, scope creep, secrets, unwrap, Windows/CI issues.

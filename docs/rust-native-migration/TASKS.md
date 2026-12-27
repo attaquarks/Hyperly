@@ -43,7 +43,7 @@ Rules:
 ### G01 — Overlay ambient-glass material: visible in dark + light, transparency-wired, honest
 - Priority: high (user-reported UI gap; currently the liquid-glass overlay
   design is not visibly rendered)
-- Status: `[~]` CI E2E failed run 52137809672; OC1 fixing: (1) Lightning CSS drops std backdrop-filter when std+webkit both declared -> write std only, verify dist CSS (+ dashboard .glass-card/.glass-popover same fix); (2) wait for computed style in E2E predicates; (3) reset dashboard to /chats in after hook
+- Status: `[~]` fixes pushed (@ 82a15a0); local 35/35 guards + tsc + build pass; E2E rerun 52144227877 in progress
 - Owner: OC1 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01 (E2E helpers optional; existing smoke spec can be extended independently)
 - Scope:
   - Implement the overlay material properly using CSS only (no `window-vibrancy`,
@@ -96,7 +96,7 @@ Rules:
   screenshots recorded as artifacts for user visual review.
 
 ### Q02 — Provider/state frontend bug fixes
-- Status: `[~]` CI E2E failed run 52138684439; FE2 fixing: Q01 reloadApp hangs on window.location.reload (script timeout) -> setTimeout reload + token wait; add after hook resetting dashboard to /chats
+- Status: `[~]` fixes pushed (@ 4899720); local 35/35 guards + tsc + build pass; E2E rerun 52143724050 in progress
 - Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
 - Scope:
   - Fix `CustomProviderList.remove`: stop STT streaming sessions with explicit
@@ -149,7 +149,7 @@ Rules:
 - Exit: cargo tests, guards, E2E green.
 
 ### Q04 - TypeScript transport correctness and immediate secret-expansion fix
-- Status: `[~]` reported (OC1, branch `m/04-ts-transport-correctness` @ a99a5ac, commits 179aabd/e367b36/a99a5ac; review pending)
+- Status: `[~]` reviewed locally (36/36 guards + tsc + build pass); pushed `m/04-ts-transport-correctness` @ a99a5ac; E2E run 52144237619 in progress
 - Owner: OC1 · Branch: `m/04-ts-transport-correctness` · Depends: Q02 (soft; file sets disjoint)
 - Scope:
   - Split template variable substitution from conversation content: ensure user
