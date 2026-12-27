@@ -93,6 +93,21 @@ export interface PruneOrphansResult {
   deadLetters: number;
 }
 
+export interface SettingsSnapshot {
+  values: Record<string, unknown>;
+}
+
+export interface LegacyStateImport {
+  entries: Record<string, string>;
+}
+
+export interface SettingsLegacyImportReport {
+  version: number;
+  alreadyImported: boolean;
+  imported: string[];
+  skipped: string[];
+}
+
 // ---------------------------------------------------------------------------
 // System prompts
 // ---------------------------------------------------------------------------
@@ -197,3 +212,39 @@ export const transcriptPruneOrphans = (): Promise<PruneOrphansResult> =>
 
 export const transcriptCountEvents = (): Promise<number> =>
   invoke<number>("transcript_count_events");
+
+// ---------------------------------------------------------------------------
+// Settings store + legacy state import (F06)
+// ---------------------------------------------------------------------------
+
+export const settingsGetAll = (): Promise<SettingsSnapshot> =>
+  invoke<SettingsSnapshot>("settings_get_all");
+
+export const settingsSet = (
+  key: string,
+  value: unknown
+): Promise<SettingsSnapshot> =>
+  invoke<SettingsSnapshot>("settings_set", { key, value });
+
+export const settingsReset = (key: string): Promise<SettingsSnapshot> =>
+  invoke<SettingsSnapshot>("settings_reset", { key });
+
+export const settingsClearDeadLetterAudio = (): Promise<number> =>
+  invoke<number>("settings_clear_dead_letter_audio");
+
+export const stateImportLegacy = (
+  entries: Record<string, string>
+): Promise<SettingsLegacyImportReport> => {
+  const payload: LegacyStateImport = { entries };
+  return invoke<SettingsLegacyImportReport>("state_import_legacy", {
+    payload,
+  });
+};
+
+export const syncMicConsent = (): Promise<boolean> =>
+  invoke<boolean>("sync_mic_consent");
+
+export const openConversationInOverlay = (
+  conversationId: string
+): Promise<void> =>
+  invoke<void>("open_conversation_in_overlay", { conversationId });
