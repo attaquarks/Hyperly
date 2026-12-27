@@ -96,7 +96,7 @@ Rules:
   screenshots recorded as artifacts for user visual review.
 
 ### Q02 — Provider/state frontend bug fixes
-- Status: `[~]` in progress (FE2, branch `m/02-provider-state-fixes` cut from Q01 tip)
+- Status: `[~]` E2E running (branch `m/02-provider-state-fixes` @ abc63a5, run 52138684439; local guards 35/35, tsc, build pass)
 - Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
 - Scope:
   - Fix `CustomProviderList.remove`: stop STT streaming sessions with explicit
