@@ -121,7 +121,8 @@ Rules:
   selected provider -> fallback + stored variables removed from localStorage.
 - Exit: guards incl. new guard, tsc, cargo tests, both E2E jobs green.
 
-### Q03 — Rust probe/URL/redaction/streaming-input hardening
+### Q03 - Rust probe/URL/redaction/streaming-input hardening
+- Status: `[~]` in progress (RUST1, branch `m/03-rust-transport-hardening` cut from F01 tip)
 - Owner: RUST1 · Branch: `m/03-rust-transport-hardening` · Depends: F01
 - Scope:
   - Move/reuse URL policy + redaction + JSON path from `hyperly-core` (F01) in
@@ -217,8 +218,8 @@ Rules:
 
 ## Phase 1 — Core foundation
 
-### F01 — `hyperly-core` crate and pure primitives
-- Status: `[~]` in progress (RUST1, branch `m/07-core-primitives`)
+### F01 - `hyperly-core` crate and pure primitives
+- Status: `[~]` E2E running (branch `m/07-core-primitives` @ 30729f7, run 52138926729; local cargo test 68/68)
 - Owner: RUST1 · Branch: `m/07-core-primitives` · Depends: none
 - Scope:
   - Add workspace member `src-tauri/app-core` (`hyperly-core`, Tauri-free).
