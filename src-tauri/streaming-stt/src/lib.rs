@@ -295,34 +295,56 @@ fn parse_results(text: &str) -> Option<StreamEventPayload> {
     })
 }
 
-fn validate_custom_stream_url(url: &str) -> Result<(), String> {
-    if url.starts_with("wss://") {
-        return Ok(());
-    }
-    if let Some(rest) = url.strip_prefix("ws://") {
-        let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host = if host_port.starts_with('[') {
-            host_port
-                .split(']')
-                .next()
-                .map(|h| format!("{}]", h))
-                .unwrap_or_else(|| host_port.to_string())
-        } else {
-            host_port.split(':').next().unwrap_or("").to_string()
-        };
-        if matches!(
-            host.to_lowercase().as_str(),
-            "localhost" | "127.0.0.1" | "::1" | "[::1]"
-        ) {
-            return Ok(());
+fn validate_stream_url(raw: &str) -> Result<(), String> {
+    hyperly_core::validate_url(raw, hyperly_core::UrlPolicy::strict())
+        .map(|_| ())
+        .map_err(|error| error.message)
+}
+
+/// Seconds to wait for the provider's first server frame during detection.
+const HANDSHAKE_WAIT_SECS: u64 = 4;
+
+/// Heuristic: does a server frame look like a provider-level error?
+fn text_looks_like_provider_error(text: &str) -> bool {
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(parsed) => {
+            if parsed.get("error").is_some() {
+                return true;
+            }
+            let kind = parsed
+                .get("type")
+                .or_else(|| parsed.get("message_type"))
+                .or_else(|| parsed.get("event"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            kind.to_ascii_lowercase().contains("error")
         }
-        return Err("ws:// is only allowed for localhost; use wss://".to_string());
+        Err(_) => {
+            let lower = text.to_ascii_lowercase();
+            lower.contains("\"error\"") || lower.contains("error:")
+        }
     }
-    Err("Custom streaming URL must start with wss:// (or ws:// for localhost)".to_string())
+}
+
+/// A `__status__` event whose text has every known secret redacted.
+fn status_payload(
+    redactor: &hyperly_core::Redactor,
+    text: impl Into<String>,
+    _is_final: bool,
+) -> StreamEventPayload {
+    let text: String = text.into();
+    StreamEventPayload::simple(redactor.redact(&text), false)
 }
 
 /// Perform a REAL WebSocket handshake to detect streaming support. Called at
 /// configuration-test time; the dashboard shows the green/red light from this.
+///
+/// A bare TCP/TLS connect is not enough: a provider that rejects the session
+/// init (bad key, unsupported model) must report as unsupported. The detection
+/// sends the provider's init frame (when it has one) and waits briefly for the
+/// first server frame: an error frame or an early close is a failure, a normal
+/// frame is a confirmed handshake, and a silent timeout is reported honestly as
+/// "assumed, not confirmed".
 pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupport {
     let Some(url) = adapters::build_url(config) else {
         return StreamingSupport {
@@ -330,20 +352,22 @@ pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupp
             message: "This provider does not publish a streaming endpoint Hyperly knows. It will be used in one-shot mode (upload per utterance).".to_string(),
         };
     };
-    if config.custom.is_some() {
-        if let Err(message) = validate_custom_stream_url(&url) {
-            return StreamingSupport {
-                supported: false,
-                message,
-            };
-        }
+    if let Err(message) = validate_stream_url(&url) {
+        return StreamingSupport {
+            supported: false,
+            message,
+        };
     }
+    let redactor = hyperly_core::Redactor::new(&[config.api_key.clone()]);
     let mut request = match url.as_str().into_client_request() {
         Ok(request) => request,
         Err(error) => {
             return StreamingSupport {
                 supported: false,
-                message: format!("Invalid streaming URL built from the base URL: {}", error),
+                message: redactor.redact(&format!(
+                    "Invalid streaming URL built from the base URL: {}",
+                    error
+                )),
             }
         }
     };
@@ -354,31 +378,111 @@ pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupp
             request.headers_mut().insert(header_name, header_value);
         }
     }
-    let connect = tokio_tungstenite::connect_async(request).await;
-    match connect {
-        Ok((ws_stream, _response)) => {
-            let (mut sink, _stream) = ws_stream.split();
-            if let Some(init) = adapters::init_message(config) {
-                let _ = sink.send(Message::Text(init)).await;
-            }
-            // Closing cleanly proves the handshake AND that auth passed.
-            let _ = sink.close().await;
-            StreamingSupport {
-                supported: true,
-                message:
-                    "Streaming supported — live words will arrive while someone is still talking."
-                        .to_string(),
+    let connect = tokio::time::timeout(
+        std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS as u64),
+        tokio_tungstenite::connect_async(request),
+    )
+    .await;
+    let (ws_stream, _response) = match connect {
+        Err(_) => {
+            return StreamingSupport {
+                supported: false,
+                message: "Streaming not available: the connection attempt timed out. It will be used in one-shot mode.".to_string(),
             }
         }
-        Err(error) => StreamingSupport {
-            supported: false,
-            message: format!(
-                "Streaming not available for this provider ({}). It will be used in one-shot mode.",
-                error
-            ),
-        },
+        Ok(Err(error)) => {
+            return StreamingSupport {
+                supported: false,
+                message: redactor.redact(&format!(
+                    "Streaming not available for this provider ({}). It will be used in one-shot mode.",
+                    error
+                )),
+            }
+        }
+        Ok(Ok(pair)) => pair,
+    };
+    let (mut sink, mut stream) = ws_stream.split();
+    if let Some(init) = adapters::init_message(config) {
+        if sink
+            .send(tokio_tungstenite::tungstenite::Message::Text(init))
+            .await
+            .is_err()
+        {
+            return StreamingSupport {
+                supported: false,
+                message: "Streaming not available: the provider closed the connection before the session could be initialised.".to_string(),
+            };
+        }
+    }
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(HANDSHAKE_WAIT_SECS);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            let _ = sink.close().await;
+            return StreamingSupport {
+                supported: true,
+                message: "WebSocket connection and session init succeeded, but the provider sent no confirmation frame within 4 s; streaming is assumed, not confirmed.".to_string(),
+            };
+        }
+        match tokio::time::timeout(deadline - now, stream.next()).await {
+            Ok(Some(Ok(message))) => {
+                let text = match message {
+                    tokio_tungstenite::tungstenite::Message::Text(text) => Some(text),
+                    tokio_tungstenite::tungstenite::Message::Binary(bytes) => {
+                        String::from_utf8(bytes.to_vec()).ok()
+                    }
+                    tokio_tungstenite::tungstenite::Message::Close(_) => None,
+                    _ => continue,
+                };
+                match text {
+                    Some(text) => {
+                        let _ = sink.close().await;
+                        if text_looks_like_provider_error(&text) {
+                            let snippet =
+                                hyperly_core::body_snippet(&redactor.redact(&text), 200);
+                            return StreamingSupport {
+                                supported: false,
+                                message: format!(
+                                    "Streaming not available: the provider rejected the session ({}). It will be used in one-shot mode.",
+                                    snippet
+                                ),
+                            };
+                        }
+                        return StreamingSupport {
+                            supported: true,
+                            message: "Streaming supported — live words will arrive while someone is still talking.".to_string(),
+                        };
+                    }
+                    None => {
+                        let _ = sink.close().await;
+                        return StreamingSupport {
+                            supported: false,
+                            message: "Streaming not available: the provider closed the connection during the session handshake.".to_string(),
+                        };
+                    }
+                }
+            }
+            Ok(Some(Err(error))) => {
+                return StreamingSupport {
+                    supported: false,
+                    message: redactor.redact(&format!(
+                        "Streaming not available for this provider ({}). It will be used in one-shot mode.",
+                        error
+                    )),
+                }
+            }
+            Ok(None) => {
+                return StreamingSupport {
+                    supported: false,
+                    message: "Streaming not available: the provider closed the connection before any session confirmation.".to_string(),
+                }
+            }
+            Err(_) => continue,
+        }
     }
 }
+
 /// The live session: the capture loop pushes f32 hops through `audio_tx`; the
 /// task below converts, streams, and translates server messages into events.
 pub struct SttStreamSession {
@@ -405,9 +509,7 @@ pub fn spawn_session(
             "This provider has no known streaming endpoint; it runs in one-shot mode.".to_string(),
         );
     };
-    if config.custom.is_some() {
-        validate_custom_stream_url(&url)?;
-    }
+    validate_stream_url(&url)?;
     let mut request = url
         .as_str()
         .into_client_request()
@@ -461,6 +563,7 @@ pub fn spawn_session(
         .unwrap_or("setupComplete")
         .to_string();
     let task_config = config.clone();
+    let redactor = hyperly_core::Redactor::new(&[config.api_key.clone()]);
     let task = tokio::spawn(async move {
         let connect = tokio::time::timeout(
             std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS as u64),
@@ -470,14 +573,16 @@ pub fn spawn_session(
         let ws_stream = match connect {
             Ok(Ok((ws_stream, _))) => ws_stream,
             Ok(Err(error)) => {
-                let _ = event_tx.send(StreamEventPayload::simple(
+                let _ = event_tx.send(status_payload(
+                    &redactor,
                     format!("__status__:connect failed: {}", error),
                     false,
                 ));
                 return;
             }
             Err(_) => {
-                let _ = event_tx.send(StreamEventPayload::simple(
+                let _ = event_tx.send(status_payload(
+                    &redactor,
                     "__status__:connect timed out",
                     false,
                 ));
@@ -492,7 +597,8 @@ pub fn spawn_session(
         if !init_awaits_marker {
             if let Some(init) = init.take() {
                 if sink.send(Message::Text(init)).await.is_err() {
-                    let _ = event_tx.send(StreamEventPayload::simple(
+                    let _ = event_tx.send(status_payload(
+                        &redactor,
                         "__status__:failed to send session init",
                         false,
                     ));
@@ -534,7 +640,7 @@ pub fn spawn_session(
                                     if !turn_started {
                                         if let Some(start) = adapters::start_message(&task_config) {
                                             if sink.send(Message::Text(start)).await.is_err() {
-                                                let _ = event_tx.send(StreamEventPayload::simple(
+                                                let _ = event_tx.send(status_payload(&redactor,
                                                     "__status__:stream closed while opening turn",
                                                     false,
                                                 ));
@@ -549,7 +655,7 @@ pub fn spawn_session(
                                         continue;
                                     }
                                     if sink.send(message).await.is_err() {
-                                        let _ = event_tx.send(StreamEventPayload::simple(
+                                        let _ = event_tx.send(status_payload(&redactor,
                                             "__status__:stream closed while sending audio",
                                             false,
                                         ));
@@ -557,7 +663,7 @@ pub fn spawn_session(
                                     }
                                 }
                                 Err(error) => {
-                                    let _ = event_tx.send(StreamEventPayload::simple(
+                                    let _ = event_tx.send(status_payload(&redactor,
                                         format!("__status__:audio send error: {}", error),
                                         false,
                                     ));
@@ -596,7 +702,7 @@ pub fn spawn_session(
                                 init_await_marker = None;
                                 if let Some(init) = init.take() {
                                     if sink.send(Message::Text(init)).await.is_err() {
-                                        let _ = event_tx.send(StreamEventPayload::simple(
+                                        let _ = event_tx.send(status_payload(&redactor,
                                             "__status__:failed to send session init",
                                             false,
                                         ));
@@ -614,7 +720,7 @@ pub fn spawn_session(
                                 audio_ready = true;
                                 for message in std::mem::take(&mut pending_audio) {
                                     if sink.send(message).await.is_err() {
-                                        let _ = event_tx.send(StreamEventPayload::simple(
+                                        let _ = event_tx.send(status_payload(&redactor,
                                             "__status__:stream closed while flushing buffered audio",
                                             false,
                                         ));
@@ -628,7 +734,7 @@ pub fn spawn_session(
                                     if audio_since_commit {
                                         if let Some(commit) = adapters::commit_message(&task_config) {
                                             if sink.send(Message::Text(commit)).await.is_err() {
-                                                let _ = event_tx.send(StreamEventPayload::simple(
+                                                let _ = event_tx.send(status_payload(&redactor,
                                                     "__status__:stream closed while sending commit",
                                                     false,
                                                 ));
@@ -646,6 +752,7 @@ pub fn spawn_session(
                                 adapters::parse_event(&task_config, &text, &mut accumulator)
                             };
                             if let Some(mut event) = event {
+                                event.text = redactor.redact(&event.text);
                                 if !event.text.starts_with("__status__:") {
                                     event.text = hinglish::to_hinglish(&event.text);
                                 }
@@ -653,7 +760,7 @@ pub fn spawn_session(
                             }
                         }
                         Some(Err(error)) => {
-                            let _ = event_tx.send(StreamEventPayload::simple(
+                            let _ = event_tx.send(status_payload(&redactor,
                                 format!("__status__:stream error: {}", error),
                                 false,
                             ));
@@ -681,7 +788,7 @@ pub fn spawn_session(
                     }
                     if let Some(commit) = adapters::commit_message(&task_config) {
                         if sink.send(Message::Text(commit)).await.is_err() {
-                            let _ = event_tx.send(StreamEventPayload::simple(
+                            let _ = event_tx.send(status_payload(&redactor,
                                 "__status__:stream closed while sending commit",
                                 false,
                             ));
@@ -857,7 +964,9 @@ mod streaming_integration_tests {
             // Gemini Live delivers JSON in BINARY frames in production, so
             // the mock uses binary here on purpose.
             let _ = ws
-                .send(Message::Binary(r#"{"setupComplete":{}}"#.as_bytes().to_vec().into()))
+                .send(Message::Binary(
+                    r#"{"setupComplete":{}}"#.as_bytes().to_vec().into(),
+                ))
                 .await;
             let mut audio_frames = 0usize;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1113,10 +1222,7 @@ mod streaming_integration_tests {
 
         // One hop without enough PCM for a full frame is still one audio hop;
         // the commit is now armed.
-        session
-            .audio_tx
-            .send(vec![0.2; 160])
-            .expect("hop accepted");
+        session.audio_tx.send(vec![0.2; 160]).expect("hop accepted");
         // Wait a beat so the audio send lands before the commit.
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         session.commit_tx.send(()).expect("first commit accepted");
@@ -1305,5 +1411,137 @@ mod streaming_integration_tests {
             Some(vec!["en".to_string(), "hi".to_string()])
         );
         assert_eq!(event.words.map(|w| w.len()), Some(1));
+    }
+
+    fn local_config(port: u16, protocol: &str) -> SttStreamConfig {
+        SttStreamConfig {
+            base_url: format!("http://127.0.0.1:{}", port),
+            api_key: "KEYVALUE-123".to_string(),
+            model: "m".to_string(),
+            protocol: Some(protocol.to_string()),
+            language: None,
+            language_hints: vec![],
+            multilingual_mode: false,
+            prompt: None,
+            keywords: vec![],
+            custom: None,
+        }
+    }
+
+    #[test]
+    fn stream_url_policy_applies_to_all_protocols() {
+        assert!(validate_stream_url("wss://api.deepgram.com/v1/listen").is_ok());
+        assert!(validate_stream_url("ws://127.0.0.1:1234/v1/listen").is_ok());
+        assert!(validate_stream_url("ws://localhost:1234/v1/listen").is_ok());
+        assert!(validate_stream_url("ws://example.com/v1/listen").is_err());
+        assert!(validate_stream_url("ws://192.168.1.5:1234/v1/listen").is_err());
+        assert!(validate_stream_url("https://user:pw@example.com").is_err());
+    }
+
+    #[test]
+    fn spawn_session_rejects_remote_plaintext_for_every_builtin_protocol() {
+        for protocol in [
+            "deepgram",
+            "elevenlabs",
+            "openai",
+            "assemblyai",
+            "gemini",
+            "sarvam",
+        ] {
+            let mut config = local_config(1, protocol);
+            config.base_url = "http://example.com".to_string();
+            assert!(spawn_session(config).is_err(), "{protocol}");
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_errors_redact_the_api_key() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("ws");
+            let frame = serde_json::json!({
+                "type": "error",
+                "message": "bad credential KEYVALUE-123"
+            });
+            let _ = ws.send(Message::Text(frame.to_string())).await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        });
+        let (session, mut events) = spawn_session(local_config(port, "elevenlabs")).expect("spawn");
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("event in time")
+            .expect("event");
+        assert!(!event.text.contains("KEYVALUE-123"), "{}", event.text);
+        assert!(event.text.contains("[redacted]"), "{}", event.text);
+        drop(session);
+    }
+
+    async fn spawn_mock_ws(frame: Option<serde_json::Value>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("ws");
+            if let Some(frame) = frame {
+                let _ = ws.send(Message::Text(frame.to_string())).await;
+            }
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn detect_streaming_support_confirms_when_provider_answers() {
+        let port = spawn_mock_ws(Some(serde_json::json!({"type": "Metadata"}))).await;
+        let support = detect_streaming_support(&local_config(port, "deepgram")).await;
+        assert!(support.supported, "{}", support.message);
+    }
+
+    #[tokio::test]
+    async fn detect_streaming_support_rejects_provider_error_frame() {
+        let port = spawn_mock_ws(Some(serde_json::json!({
+            "type": "error",
+            "message": "rejected KEYVALUE-123"
+        })))
+        .await;
+        let support = detect_streaming_support(&local_config(port, "deepgram")).await;
+        assert!(!support.supported, "{}", support.message);
+        assert!(support.message.contains("rejected"), "{}", support.message);
+        assert!(
+            !support.message.contains("KEYVALUE-123"),
+            "{}",
+            support.message
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_streaming_support_labels_silent_provider_honestly() {
+        let port = spawn_mock_ws(None).await;
+        let support = detect_streaming_support(&local_config(port, "elevenlabs")).await;
+        assert!(support.supported, "{}", support.message);
+        assert!(
+            support.message.contains("not confirmed"),
+            "{}",
+            support.message
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_streaming_support_rejects_remote_plaintext_before_connecting() {
+        let mut config = local_config(1, "deepgram");
+        config.base_url = "http://example.com".to_string();
+        let support = detect_streaming_support(&config).await;
+        assert!(!support.supported);
+        assert!(
+            support.message.contains("Plaintext") || support.message.contains("loopback"),
+            "{}",
+            support.message
+        );
     }
 }
