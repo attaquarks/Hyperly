@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[ ]` queued (OC1, starts after F02; works alongside F03-F07/AI/STT)
+- Status: `[~]` first slice in progress (OC1, branch `m/24-e2e-harness-rust-migration`: helpers/rust.ts + rust-transcripts.spec.ts; F04 already owns rust-persistence.spec.ts so H01 avoids that filename)
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -292,7 +292,7 @@ Rules:
 - Exit: cargo tests all workspace members, guards, tsc green.
 
 ### F02 — Shared AI/STT registry single source of truth
-- Status: `[~]` in progress (OC1, OpenCode restarted in `oc1` worktree; branch `m/08-shared-registries` from integration)
+- Status: `[~]` reviewed (shared JSON registry + TS adapters + Rust loader + parity guard; guard changes deliberate); pushed `m/08-shared-registries` @ 50956f8 (local 75 core tests, 41 guards, tsc, build per OC1); E2E run 52162864332 in progress
 - Owner: OC1 · Branch: `m/08-shared-registries` · Depends: F01
 - Scope:
   - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
@@ -334,7 +334,7 @@ Rules:
   expectations to new checks without weakening originals), E2E green.
 
 ### F04 — Switch system prompts and conversation persistence to Rust
-- Status: `[~]` in progress (FE2, branch `m/10-switch-persistence-core`, cut from F03 tip `m/09-rust-db-repos`)
+- Status: `[~]` reviewed (Rust wrappers, legacy import command + idempotent repo, TS actions switched, rust-db-parity guard, rust-persistence E2E spec; ai-turn-check reload-order ported to Rust deliberately); pushed `m/10-switch-persistence-core` @ f4518dd; E2E run 52163121672 in progress
 - Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
 - Scope:
   - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
