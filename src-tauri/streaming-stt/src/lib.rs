@@ -66,10 +66,13 @@ pub struct CustomStreamConfig {
     /// JSON audio frame template with `{{AUDIO_BASE64}}` (frame_type=json).
     pub audio_template: String,
     pub init_message: String,
+    /// Wait for this marker in a server frame before sending init_message.
+    pub init_after_marker: String,
     pub start_message: String,
     pub commit_message: String,
     pub wait_for_ready: bool,
     pub ready_marker: String,
+    pub partial_accumulate: bool,
     pub partial_event_field: String,
     pub partial_event_value: String,
     pub partial_text_path: String,
@@ -427,8 +430,20 @@ pub fn spawn_session(
     let init = adapters::init_message(&config);
     let is_deepgram = protocol == "deepgram";
     // OpenAI Realtime requires receiving `session.created` BEFORE the
-    // session.update init can be sent.
-    let init_awaits_created = protocol == "openai";
+    // session.update init can be sent; custom profiles can name their own
+    // marker (e.g. a greeting frame).
+    let init_await_marker: Option<String> = if protocol == "openai" {
+        Some("session.created".to_string())
+    } else if protocol == "custom" {
+        config
+            .custom
+            .as_ref()
+            .map(|custom| custom.init_after_marker.trim().to_string())
+            .filter(|marker| !marker.is_empty())
+    } else {
+        None
+    };
+    let init_awaits_marker = init_await_marker.is_some();
     // Gemini Live sends its `setup` frame immediately after connect but the
     // server only accepts audio once it answers `setupComplete`; audio hops
     // that arrive before then are buffered and flushed in order.
@@ -474,7 +489,7 @@ pub fn spawn_session(
         // Gemini's setup, and any provider without an init gate, goes out
         // immediately; OpenAI holds its session.update until the server's
         // session.created arrives (receive arm below).
-        if !init_awaits_created {
+        if !init_awaits_marker {
             if let Some(init) = init.take() {
                 if sink.send(Message::Text(init)).await.is_err() {
                     let _ = event_tx.send(StreamEventPayload::simple(
@@ -486,6 +501,7 @@ pub fn spawn_session(
             }
         }
         let mut accumulator = adapters::TranscriptAccumulator::default();
+        let mut init_await_marker = init_await_marker;
         let mut audio_ready = !audio_awaits_setup_complete;
         let mut pending_audio: Vec<Message> = Vec::new();
         // Commit coalescing: a commit is only meaningful once new audio has
@@ -570,10 +586,14 @@ pub fn spawn_session(
                                 Message::Close(_) => return,
                                 _ => continue,
                             };
-                            // OpenAI: the first server event is `session.created`
-                            // — only after it may the deferred session.update
-                            // init go out.
-                            if init_awaits_created && text.contains("\"session.created\"") {
+                            // OpenAI / custom: the deferred init goes out only
+                            // after the server's ready marker arrives.
+                            let init_marker_hit = init_await_marker
+                                .as_ref()
+                                .map(|marker| text.contains(marker.as_str()))
+                                .unwrap_or(false);
+                            if init_marker_hit {
+                                init_await_marker = None;
                                 if let Some(init) = init.take() {
                                     if sink.send(Message::Text(init)).await.is_err() {
                                         let _ = event_tx.send(StreamEventPayload::simple(

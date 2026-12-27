@@ -204,10 +204,14 @@ fn custom_url(config: &SttStreamConfig) -> Option<String> {
         url = format!("ws://{}", &url["http://".len()..]);
     }
     for (key, value) in parse_pairs(&profile.query_params, false) {
+        let value = apply_template(&value, config, &[]);
+        if value.trim().is_empty() {
+            continue;
+        }
         append_query(
             &mut url,
             &apply_template(&key, config, &[]),
-            &apply_template(&value, config, &[]),
+            &value,
         );
     }
     if profile.auth_type.trim().eq_ignore_ascii_case("query") {
@@ -633,17 +637,23 @@ fn json_string(value: Option<&serde_json::Value>) -> String {
 fn get_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
     let mut current = value;
     for part in path.split('.').filter(|part| !part.trim().is_empty()) {
-        current = current.get(part.trim())?;
+        let part = part.trim();
+        current = if let Ok(index) = part.parse::<usize>() {
+            current.get(index)?
+        } else {
+            current.get(part)?
+        };
     }
     Some(current)
 }
 
 fn get_path_string(value: &serde_json::Value, path: &str) -> String {
-    get_path(value, path)
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string()
+    match get_path(value, path) {
+        Some(serde_json::Value::String(text)) => text.trim().to_string(),
+        Some(serde_json::Value::Bool(flag)) => flag.to_string(),
+        Some(serde_json::Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn event_matches(parsed: &serde_json::Value, field: &str, expected: &str) -> bool {
@@ -926,6 +936,9 @@ pub fn parse_event(
             {
                 let transcript = get_path_string(&parsed, profile.final_text_path.trim());
                 if !transcript.is_empty() {
+                    if profile.partial_accumulate {
+                        accumulator.text.clear();
+                    }
                     return Some(StreamEventPayload {
                         text: transcript,
                         is_final: true,
@@ -941,7 +954,11 @@ pub fn parse_event(
                     &profile.partial_event_value,
                 )
             {
-                let transcript = get_path_string(&parsed, profile.partial_text_path.trim());
+                let mut transcript = get_path_string(&parsed, profile.partial_text_path.trim());
+                if !transcript.is_empty() && profile.partial_accumulate {
+                    accumulator.text.push_str(&transcript);
+                    transcript = accumulator.text.clone();
+                }
                 if !transcript.is_empty() {
                     return Some(StreamEventPayload {
                         text: transcript,
@@ -1428,6 +1445,126 @@ mod tests {
             Message::Text(text) => assert!(text.contains("AQAA"), "{}", text),
             other => panic!("expected text frame, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn custom_profile_fits_openai_and_deepgram_shapes() {
+        // OpenAI Realtime: init waits for session.created, JSON 24k audio,
+        // delta accumulation for partials, completed event for finals.
+        let mut openai = config_with("custom", "https://api.openai.com", None);
+        openai.model = "gpt-live-transcribe".to_string();
+        openai.custom = Some(CustomStreamConfig {
+            url: "https://api.openai.com/v1/realtime?intent=transcription".to_string(),
+            auth_type: "header".to_string(),
+            auth_header: "Authorization".to_string(),
+            auth_prefix: "Bearer".to_string(),
+            extra_headers: "OpenAI-Beta: realtime=v1".to_string(),
+            audio_encoding: "pcm_s16le".to_string(),
+            sample_rate: 24000,
+            frame_type: "json".to_string(),
+            audio_template: r#"{"type":"input_audio_buffer.append","audio":"{{AUDIO_BASE64}}"}"#.to_string(),
+            init_message: r#"{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"transcription":{"model":"{{MODEL}}"}}}}}"#.to_string(),
+            init_after_marker: "session.created".to_string(),
+            commit_message: r#"{"type":"input_audio_buffer.commit"}"#.to_string(),
+            partial_event_field: "type".to_string(),
+            partial_event_value: "conversation.item.input_audio_transcription.delta".to_string(),
+            partial_text_path: "delta".to_string(),
+            partial_accumulate: true,
+            final_event_field: "type".to_string(),
+            final_event_value: "conversation.item.input_audio_transcription.completed".to_string(),
+            final_text_path: "transcript".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(
+            build_url(&openai).unwrap(),
+            "wss://api.openai.com/v1/realtime?intent=transcription"
+        );
+        assert!(auth_headers(&openai)
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer key"));
+        assert!(auth_headers(&openai)
+            .iter()
+            .any(|(k, v)| k == "OpenAI-Beta" && v == "realtime=v1"));
+        assert!(init_message(&openai).unwrap().contains("gpt-live-transcribe"));
+        assert_eq!(openai.custom.as_ref().unwrap().init_after_marker, "session.created");
+        assert_eq!(
+            commit_message(&openai).unwrap(),
+            r#"{"type":"input_audio_buffer.commit"}"#
+        );
+        match audio_message(&openai, &[1000, -1000]).unwrap() {
+            Message::Text(text) => {
+                assert!(text.contains("input_audio_buffer.append"), "{}", text);
+                assert!(text.contains("\"audio\":\""), "{}", text);
+            }
+            other => panic!("expected JSON text frame, got {:?}", other),
+        }
+        let mut accum = TranscriptAccumulator::default();
+        let p1 = parse_event(
+            &openai,
+            r#"{"type":"conversation.item.input_audio_transcription.delta","delta":"hel"}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(p1.text, "hel");
+        let p2 = parse_event(
+            &openai,
+            r#"{"type":"conversation.item.input_audio_transcription.delta","delta":"lo"}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(p2.text, "hello");
+        let final_event = parse_event(
+            &openai,
+            r#"{"type":"conversation.item.input_audio_transcription.completed","transcript":"hello world"}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(final_event.text, "hello world");
+        assert!(final_event.is_final);
+
+        // Deepgram: nested array path + boolean is_final discriminator.
+        let mut deepgram = config_with("custom", "https://api.deepgram.com", Some("ur"));
+        deepgram.custom = Some(CustomStreamConfig {
+            url: "https://api.deepgram.com/v1/listen".to_string(),
+            auth_type: "header".to_string(),
+            auth_header: "Authorization".to_string(),
+            auth_prefix: "Token".to_string(),
+            query_params: "model={{MODEL}}; language={{LANGUAGE}}; encoding=linear16; sample_rate=16000".to_string(),
+            audio_encoding: "pcm_s16le".to_string(),
+            sample_rate: 16000,
+            frame_type: "binary".to_string(),
+            partial_event_field: "is_final".to_string(),
+            partial_event_value: "false".to_string(),
+            partial_text_path: "channel.alternatives.0.transcript".to_string(),
+            final_event_field: "is_final".to_string(),
+            final_event_value: "true".to_string(),
+            final_text_path: "channel.alternatives.0.transcript".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(
+            build_url(&deepgram).unwrap(),
+            "wss://api.deepgram.com/v1/listen?model=model-1&language=ur&encoding=linear16&sample_rate=16000"
+        );
+        assert!(auth_headers(&deepgram)
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Token key"));
+        let mut dg_accum = TranscriptAccumulator::default();
+        let dg_final = parse_event(
+            &deepgram,
+            r#"{"is_final":true,"channel":{"alternatives":[{"transcript":"israel yani"}]}}"#,
+            &mut dg_accum,
+        )
+        .unwrap();
+        assert_eq!(dg_final.text, "israel yani");
+        assert!(dg_final.is_final);
+        let dg_partial = parse_event(
+            &deepgram,
+            r#"{"is_final":false,"channel":{"alternatives":[{"transcript":"is"}]}}"#,
+            &mut dg_accum,
+        )
+        .unwrap();
+        assert_eq!(dg_partial.text, "is");
+        assert!(!dg_partial.is_final);
     }
 
     #[test]

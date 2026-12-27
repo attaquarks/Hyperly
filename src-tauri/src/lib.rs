@@ -324,6 +324,7 @@ pub fn run() {
             custom_stt::custom_stt_batch,
             custom_stt::custom_stt_batch_test,
             custom_stt::custom_stt_stream_test,
+            custom_stt::stt_test_sample_base64,
             custom_stt::transliterate_hinglish,
             window::set_window_size,
             window::open_dashboard,

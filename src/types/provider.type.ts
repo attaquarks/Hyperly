@@ -13,10 +13,12 @@ export interface CustomSttStreamSettings {
   frameType: "binary" | "json";
   audioTemplate: string;
   initMessage: string;
+  initAfterMarker: string;
   startMessage: string;
   commitMessage: string;
   waitForReady: boolean;
   readyMarker: string;
+  partialAccumulate: boolean;
   partialEventField: string;
   partialEventValue: string;
   partialTextPath: string;

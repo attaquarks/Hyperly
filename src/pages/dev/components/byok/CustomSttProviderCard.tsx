@@ -27,10 +27,12 @@ const DEFAULT_STREAMING: CustomSttStreamSettings = {
   frameType: "binary",
   audioTemplate: '{"audio":"{{AUDIO_BASE64}}"}',
   initMessage: "",
+  initAfterMarker: "",
   startMessage: "",
   commitMessage: "",
   waitForReady: false,
   readyMarker: "setupComplete",
+  partialAccumulate: false,
   partialEventField: "event",
   partialEventValue: "",
   partialTextPath: "",
@@ -439,6 +441,13 @@ const CustomSttForm = ({
                   onChange={(initMessage) => updateStreaming({ initMessage })}
                 />
               </Field>
+              <Field label="Init after marker">
+                <TextInput
+                  placeholder="Wait for this server text before sending init, e.g. session.created"
+                  value={streaming.initAfterMarker}
+                  onChange={(initAfterMarker) => updateStreaming({ initAfterMarker })}
+                />
+              </Field>
               <Field label="Start message">
                 <TextInput
                   placeholder='JSON sent before first audio, e.g. {"event":"speech_start"}'
@@ -474,6 +483,17 @@ const CustomSttForm = ({
                   onChange={(partialTextPath) => updateStreaming({ partialTextPath })}
                 />
               </Field>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground md:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={streaming.partialAccumulate}
+                  onChange={(e) =>
+                    updateStreaming({ partialAccumulate: e.target.checked })
+                  }
+                  className="accent-primary"
+                />
+                Accumulate partial deltas (providers that stream incremental text, e.g. OpenAI Realtime)
+              </label>
               <Field label="Final event field">
                 <TextInput
                   placeholder="Field to compare, e.g. event or type"
@@ -530,7 +550,7 @@ const CustomSttForm = ({
               }
               onClick={() => void testStreaming()}
             >
-              {testingStream ? "Testing…" : "Test streaming with sample"}
+              {testingStream ? "Testing…" : "Test connection"}
             </Button>
             {streamResult && (
               <p
@@ -711,7 +731,7 @@ const CustomSttForm = ({
               disabled={testingBatch || !batch.url.trim() || !batch.model.trim()}
               onClick={() => void testBatch()}
             >
-              {testingBatch ? "Testing…" : "Test batch with sample"}
+              {testingBatch ? "Testing…" : "Test connection"}
             </Button>
             {batchResult && (
               <p

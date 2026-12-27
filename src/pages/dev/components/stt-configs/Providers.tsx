@@ -1,4 +1,6 @@
-import { ApiKeyInput, Header, Selection, TextInput } from "@/components";
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ApiKeyInput, Button, Header, Selection, TextInput } from "@/components";
 import { UseSettingsReturn } from "@/types";
 import {
   STT_VARIABLE_KEYS,
@@ -8,7 +10,12 @@ import {
   modelSupportsMode,
 } from "@/config";
 import { useApp } from "@/contexts";
-import { buildByokProvider } from "@/lib/byok";
+import {
+  buildByokProvider,
+  isStreamingCapableStt,
+  resolveSttStreamConfig,
+} from "@/lib/byok";
+import { fetchSTT } from "@/lib/functions/stt.function";
 import {
   getProviderVariables,
   updateCustomSttProvider,
@@ -145,6 +152,74 @@ export const Providers = ({
   const showApiKey =
     isBuiltIn || isByokCustom || (!isCustomStt && !!legacyApiKeyVariable);
 
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionResult, setConnectionResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const testConnection = async () => {
+    if (!isBuiltIn || !currentProvider) return;
+    setTestingConnection(true);
+    setConnectionResult(null);
+    const started = performance.now();
+    try {
+      if (!isStreamingCapableStt(currentProvider, variables)) {
+        // Batch-only built-in (Groq): run its real multipart request on the
+        // bundled sample.
+        const sampleB64 = await invoke<string>("stt_test_sample_base64");
+        const binary = atob(sampleB64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const result = await fetchSTT({
+          provider: currentProvider,
+          selectedProvider: {
+            provider: selectedSttProvider.provider,
+            variables,
+          },
+          audio: new Blob([bytes], { type: "audio/wav" }),
+        });
+        if (result.status === "ok") {
+          setConnectionResult({
+            ok: true,
+            message: `✓ ${result.text} (${Math.round(performance.now() - started)} ms)`,
+          });
+        } else {
+          setConnectionResult({
+            ok: false,
+            message: `✗ ${
+              "message" in result && result.message
+                ? result.message
+                : result.status
+            }`,
+          });
+        }
+        return;
+      }
+      const config = resolveSttStreamConfig(currentProvider, variables);
+      if (!config) {
+        throw new Error("Add the API key and choose a model first.");
+      }
+      const outcome = await invoke<{ text: string; latencyMs: number }>(
+        "custom_stt_stream_test",
+        { config }
+      );
+      setConnectionResult({
+        ok: true,
+        message: `✓ ${outcome.text} (${outcome.latencyMs} ms)`,
+      });
+    } catch (error) {
+      setConnectionResult({
+        ok: false,
+        message: `✗ ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      });
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
   const customSupportsAuto =
     !!currentProvider?.customStt?.autoDetectLanguage ||
     !!currentProvider?.byok?.autoDetectLanguage;
@@ -271,6 +346,30 @@ export const Providers = ({
           />
         </>
       )}
+
+      {isBuiltIn ? (
+        <div className="space-y-2 pt-2 border-t border-input/40">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              className="text-xs shrink-0"
+              disabled={testingConnection}
+              onClick={() => void testConnection()}
+            >
+              {testingConnection ? "Testing…" : "Test connection"}
+            </Button>
+            {connectionResult && (
+              <p
+                className={`text-xs ${
+                  connectionResult.ok ? "text-green-500" : "text-red-500"
+                }`}
+              >
+                {connectionResult.message}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

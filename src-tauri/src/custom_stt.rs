@@ -142,7 +142,7 @@ async fn run_batch(
     for (key, value) in parse_pairs(&config.query_params, false) {
         let key = apply_placeholders(&key, config, language, None);
         let value = apply_placeholders(&value, config, language, None);
-        if !key.is_empty() {
+        if !key.is_empty() && !value.trim().is_empty() {
             url.query_pairs_mut().append_pair(&key, &value);
         }
     }
@@ -414,6 +414,11 @@ pub async fn custom_stt_stream_test(config: SttStreamConfig) -> Result<StreamTes
         latency_ms: started.elapsed().as_millis() as u64,
         partials,
     })
+}
+
+#[tauri::command]
+pub fn stt_test_sample_base64() -> String {
+    base64::engine::general_purpose::STANDARD.encode(TEST_SAMPLE_WAV)
 }
 
 #[tauri::command]

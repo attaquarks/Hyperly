@@ -8,6 +8,7 @@ import {
   testProviderVision,
   type VisionProbeResult,
 } from "@/lib/vision-probe";
+import { fetchAIResponse } from "@/lib/functions/ai-response.function";
 
 export const Providers = ({
   allAiProviders,
@@ -22,6 +23,11 @@ export const Providers = ({
   const [visionResult, setVisionResult] = useState<VisionProbeResult | null>(
     null
   );
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionResult, setConnectionResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const selectedProvider = allAiProviders?.find(
     (provider) => provider?.id === selectedAIProvider?.provider
   );
@@ -70,6 +76,52 @@ export const Providers = ({
     }
     setVisionResult(outcome);
     setCheckingVision(false);
+  };
+
+  const testAiConnection = async () => {
+    if (!selectedProvider) return;
+    setTestingConnection(true);
+    setConnectionResult(null);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 30_000);
+    const started = performance.now();
+    try {
+      let reply = "";
+      for await (const chunk of fetchAIResponse({
+        provider: selectedProvider,
+        selectedProvider: {
+          provider: selectedAIProvider.provider,
+          variables: selectedAIProvider.variables || {},
+        },
+        systemPrompt:
+          "You are a connection check. Reply with the single word OK.",
+        userMessage: "Reply with the single word OK.",
+        signal: controller.signal,
+        rawSystemPrompt: true,
+      })) {
+        reply += chunk;
+        if (reply.length > 200) break;
+      }
+      if (controller.signal.aborted) {
+        throw new Error("Timed out after 30 s");
+      }
+      const text = reply.trim();
+      if (!text) throw new Error("Provider returned an empty response");
+      setConnectionResult({
+        ok: true,
+        message: `✓ ${text.slice(0, 80)} (${Math.round(
+          performance.now() - started
+        )} ms)`,
+      });
+    } catch (error) {
+      setConnectionResult({
+        ok: false,
+        message: `✗ ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+      setTestingConnection(false);
+    }
   };
 
   const findKeyAndValue = (key: string) => {
@@ -245,6 +297,26 @@ export const Providers = ({
                 }`}
               >
                 {visionResult.message}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs shrink-0"
+              disabled={testingConnection}
+              onClick={() => void testAiConnection()}
+            >
+              {testingConnection ? "Testing…" : "Test connection"}
+            </Button>
+            {connectionResult && (
+              <p
+                className={`text-xs ${
+                  connectionResult.ok ? "text-green-500" : "text-red-500"
+                }`}
+              >
+                {connectionResult.message}
               </p>
             )}
           </div>
