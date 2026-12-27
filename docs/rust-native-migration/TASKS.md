@@ -351,6 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
+- Status: `[~]` in progress (FE2, branch `m/11-switch-transcript-store`, cut from latest integration incl. F04)
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -370,7 +371,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, both E2E jobs.
 
 ### F06 — Rust settings store and legacy state import
-- Status: `[~]` in progress (RUST1, branch `m/12-settings-store`, cut from F03 tip `m/09-rust-db-repos`)
+- Status: `[~]` reviewed (settings store + versioned import + commands; 86 core tests, 41 guards per RUST1); pushed `m/12-settings-store` @ 4f43cbf; E2E run 52164407309 queued/running
 - Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
 - Scope:
   - `app_settings` typed API in `hyperly-core`: known keys + schema validation,
@@ -429,6 +430,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
+- Status: `[~]` in progress (RUST1, branch `m/15-ai-provider-secrets`, cut from F06 tip `m/12-settings-store`)
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation

@@ -29,7 +29,12 @@
   FE2's next task after Q01.
 
 ## In progress
-### Current state 2026-12-28 (evening)
+### Current state 2026-12-28 (night)
+- F02 merged 1de3415; F04 merged 0212a4b. F06 reviewed/pushed (`m/12-settings-store` @ 4f43cbf), E2E run 52164407309 queued/running. H01 first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26), E2E run 52164131018 in progress.
+- FE2 assigned F05 (`m/11-switch-transcript-store`) from integration; RUST1 assigned AI01 (`m/15-ai-provider-secrets`) from F06 tip; OC1 on H01 slice 1 -> next H01 slices (rust-settings/ai-gateway/stt-service/security-hygiene) after F06/F07/AI/STT.
+- Integration tip 5a43963 (docs) includes F01-F04, F08s1, Q01-Q06, G01. Do not run local heavy builds/E2E (CI only).
+
+### Earlier state 2026-12-28 (evening)
 - F02 shared registry MERGED at 1de3415 (E2E run 52162864332 both jobs green).
 - F04 prompts/conversations to Rust MERGED at 0212a4b (E2E run 52163121672 both jobs green, includes rust-persistence.spec.ts).
 - H01 first slice (OC1): e2e/helpers/rust.ts (20 typed wrappers) + e2e/test/rust-transcripts.spec.ts; pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress.
