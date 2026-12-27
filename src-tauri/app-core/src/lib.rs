@@ -5,6 +5,8 @@
 //! Tauri dependency and must not depend on `streaming-stt`.
 //!
 //! Primitives:
+//! - [`ai::prompt`] — pure system-prompt composer (personal context → base
+//!   prompt → response length → language → markdown rules)
 //! - [`error`] — structured `AppError` / `ErrorCode`
 //! - [`config`] — loopback / private / public host classification
 //! - [`net::url_policy`] — scheme, plaintext-HTTP, userinfo and redirect rules
@@ -13,6 +15,7 @@
 //! - [`sse`] — buffered Server-Sent Events parser
 //! - [`template`] — structured provider request templates with content isolation
 
+pub mod ai;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -21,6 +24,10 @@ pub mod net;
 pub mod sse;
 pub mod template;
 
+pub use ai::prompt::{
+    compose_enhanced_system_prompt, PromptComposer, PromptInputs, ResponseStyleSettings,
+    StyleOption,
+};
 pub use config::{classify_host, classify_ip, is_loopback_host, is_private_host, HostClass};
 pub use error::{AppError, ErrorCode};
 pub use json_path::{get_path, get_path_string, parse_path, Segment};
