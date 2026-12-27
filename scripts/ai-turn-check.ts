@@ -78,7 +78,12 @@ const turnSource = read("src/lib/ai-turn.ts");
 const orderSource = read("src/lib/message-order.ts");
 const systemAudioSource = code(read("src/hooks/useSystemAudio.ts"));
 const responseSource = code(read("src/lib/functions/ai-response.function.ts"));
-const historySource = code(read("src/lib/database/chat-history.action.ts"));
+// F04 moved conversation persistence to the Rust repository; the reload-order
+// invariant now lives in app-core/src/db/conversations.rs (and the TS action
+// only calls conversations_get/list).
+const rustConversationSource = code(
+  read("src-tauri/app-core/src/db/conversations.rs")
+);
 
 // ---- D. structural --------------------------------------------------------
 
@@ -143,9 +148,10 @@ check(
     }`
 );
 check(
-  "the projection matches the reload order",
-  /ORDER BY timestamp ASC/.test(historySource),
-  () => "chat-history.action.ts no longer reads messages in timestamp order"
+  "the projection matches the reload order (Rust repository)",
+  /ORDER BY timestamp ASC/.test(rustConversationSource),
+  () =>
+    "app-core/src/db/conversations.rs no longer reads messages in timestamp order"
 );
 
 // ---- module loading --------------------------------------------------------
