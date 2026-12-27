@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
 
 /** Schemes the app is willing to hand to the OS opener. */
 export const ALLOWED_EXTERNAL_PROTOCOLS = [
@@ -14,7 +14,8 @@ const ALLOWED_TEXT = "http, https, mailto and tel";
  * Validate an external URL before opening it. Rejects anything that is not an
  * absolute http/https/mailto/tel URL with a clear error, so model-generated
  * Markdown links cannot reach `javascript:`, `file:`, `data:` or similar.
- * The final Rust `open_external_url` command (SEC01) will own this policy.
+ * The Rust `open_external_url` command re-validates the same policy and adds
+ * the sender-window allowlist.
  */
 export function validateExternalUrl(raw: string): URL {
   const value = typeof raw === "string" ? raw.trim() : "";
@@ -42,8 +43,8 @@ export function validateExternalUrl(raw: string): URL {
   return parsed;
 }
 
-/** Validate the scheme allowlist, then open the URL with the OS opener. */
+/** Validate the scheme allowlist, then open the URL through the Rust command. */
 export async function openExternalUrl(raw: string): Promise<void> {
   const parsed = validateExternalUrl(raw);
-  await openUrl(parsed.href);
+  await invoke<void>("open_external_url", { url: parsed.href });
 }

@@ -6,11 +6,9 @@
   "platforms": ["windows", "linux"],
   "permissions": [
     "core:default",
-    "opener:default",
     "global-shortcut:allow-is-registered",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
-    "shell:allow-open",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",
     "core:window:allow-unminimize",
