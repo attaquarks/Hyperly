@@ -2509,6 +2509,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperly-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.63"
 source = "registry+https://github.com/rust-lang/crates.io-index"
