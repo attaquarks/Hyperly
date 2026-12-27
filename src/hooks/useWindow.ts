@@ -28,15 +28,24 @@ export const useWindowFocus = ({
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    let disposed = false;
 
     const setupFocusListener = async () => {
       try {
         const window = getCurrentWebviewWindow();
 
         // Listen to focus change events
-        unlisten = await window.onFocusChanged(({ payload: focused }) => {
+        const cleanup = await window.onFocusChanged(({ payload: focused }) => {
           handleFocusChange(focused);
         });
+
+        // The effect may have unmounted while onFocusChanged() was resolving.
+        // Without this guard the listener registered after disposal leaks.
+        if (disposed) {
+          cleanup();
+          return;
+        }
+        unlisten = cleanup;
       } catch (error) {
         console.error("Failed to setup focus listener:", error);
       }
@@ -46,8 +55,10 @@ export const useWindowFocus = ({
 
     // Cleanup
     return () => {
+      disposed = true;
       if (unlisten) {
         unlisten();
+        unlisten = null;
       }
     };
   }, [handleFocusChange]);
