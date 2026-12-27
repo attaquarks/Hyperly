@@ -60,6 +60,7 @@ reqwest = { version = "0.12", features = ["json", "stream", "multipart"] }
 # (pure tokio/tungstenite — deliberately Tauri-free so its integration tests
 # run on Windows runners without the WebView2 DLL loading trap).
 streaming-stt = { path = "streaming-stt" }
+hyperly-core = { path = "app-core" }
 futures-util = "0.3"
 anyhow = "1.0"
 tracing = "0.1"

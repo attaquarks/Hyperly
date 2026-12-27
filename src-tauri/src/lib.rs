@@ -5,24 +5,73 @@ mod mic_permission;
 mod shortcuts;
 mod startup;
 mod window;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicU64;
-use tauri::{Emitter, Manager};
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use tauri::{AppHandle, WebviewWindow};
+use tauri::{Emitter, Manager};
 #[cfg(target_os = "macos")]
 #[allow(deprecated)]
 use tauri_nspanel::{cocoa::appkit::NSWindowCollectionBehavior, panel_delegate, WebviewWindowExt};
 // PostHog analytics removed for the personal build.
 use tokio::task::JoinHandle;
-mod speaker;
-mod win_activation;
 mod byok;
 mod custom_stt;
+mod http_guard;
+mod speaker;
 mod stt_stream;
+#[cfg(test)]
+mod test_support;
+mod win_activation;
 use capture::CaptureState;
 use speaker::{ReferenceTap, VadConfig};
 
+/// Streaming channels the frontend may address.
+const STT_STREAM_CHANNELS: [&str; 2] = ["system", "microphone"];
+/// Upper bound on one decoded PCM chunk accepted by `feed_stt_streaming_audio`
+/// (1 MiB of PCM16 mono is ~32 s of 16 kHz audio; the UI sends ~100 ms chunks).
+const MAX_STREAM_AUDIO_CHUNK_BYTES: usize = 1024 * 1024;
+
+fn validate_stt_channel(channel: &str) -> Result<(), String> {
+    if STT_STREAM_CHANNELS.contains(&channel) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Invalid streaming channel '{}'; expected 'system' or 'microphone'",
+            channel
+        ))
+    }
+}
+
+/// Decode a base64 PCM16 chunk into f32 samples, enforcing the chunk size cap
+/// and the even-byte-length requirement.
+fn decode_stream_pcm(audio_b64: &str) -> Result<Vec<f32>, String> {
+    use base64::Engine;
+    let max_encoded = MAX_STREAM_AUDIO_CHUNK_BYTES / 3 * 4 + 8;
+    if audio_b64.len() > max_encoded {
+        return Err(format!(
+            "PCM chunk is too large (limit {} bytes decoded)",
+            MAX_STREAM_AUDIO_CHUNK_BYTES
+        ));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio_b64.as_bytes())
+        .map_err(|e| format!("Bad PCM chunk: {}", e))?;
+    if bytes.len() > MAX_STREAM_AUDIO_CHUNK_BYTES {
+        return Err(format!(
+            "PCM chunk is too large (limit {} bytes)",
+            MAX_STREAM_AUDIO_CHUNK_BYTES
+        ));
+    }
+    if bytes.len() % 2 != 0 {
+        return Err("PCM chunk has an odd byte length".to_string());
+    }
+    let samples: Vec<f32> = bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
+        .collect();
+    Ok(samples)
+}
 
 #[derive(Default)]
 pub struct AudioState {
@@ -75,6 +124,7 @@ async fn configure_stt_streaming(
     config: Option<stt_stream::SttStreamConfig>,
     channel: String,
 ) -> Result<(), String> {
+    validate_stt_channel(&channel)?;
     let state = app.state::<AudioState>();
     let mut sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
     // Tear down THIS channel's previous session only.
@@ -88,9 +138,8 @@ async fn configure_stt_streaming(
     }
     match config {
         Some(config) => {
-            let (engine_session, mut event_rx) =
-                stt_stream::spawn_session(config)
-                    .map_err(|e| format!("Streaming session failed to start: {}", e))?;
+            let (engine_session, mut event_rx) = stt_stream::spawn_session(config)
+                .map_err(|e| format!("Streaming session failed to start: {}", e))?;
             // Forward the engine's transcript events onto the window events,
             // tagged with the channel so the two sessions can never be
             // mistaken for each other.
@@ -165,17 +214,8 @@ fn feed_stt_streaming_audio(
     channel: String,
     audio_b64: String,
 ) -> Result<(), String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(audio_b64.as_bytes())
-        .map_err(|e| format!("Bad PCM chunk: {}", e))?;
-    if bytes.len() % 2 != 0 {
-        return Err("PCM chunk has an odd byte length".to_string());
-    }
-    let samples: Vec<f32> = bytes
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
-        .collect();
+    validate_stt_channel(&channel)?;
+    let samples = decode_stream_pcm(&audio_b64)?;
     let state = app.state::<AudioState>();
     let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
     let Some(session) = sessions.get(&channel) else {
@@ -196,6 +236,7 @@ fn feed_stt_streaming_audio(
 /// frontend VAD boundaries.
 #[tauri::command]
 fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+    validate_stt_channel(&channel)?;
     let state = app.state::<AudioState>();
     let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
     if let Some(session) = sessions.get(&channel) {
@@ -292,9 +333,7 @@ pub fn run() {
                     if let Some(action_id) = action_id {
                         match event.state() {
                             ShortcutState::Pressed => {
-                                if let Some(direction) =
-                                    action_id.strip_prefix("move_window_")
-                                {
+                                if let Some(direction) = action_id.strip_prefix("move_window_") {
                                     shortcuts::start_move_window(app, direction);
                                 } else {
                                     eprintln!("Shortcut triggered: {}", action_id);
@@ -302,9 +341,7 @@ pub fn run() {
                                 }
                             }
                             ShortcutState::Released => {
-                                if let Some(direction) =
-                                    action_id.strip_prefix("move_window_")
-                                {
+                                if let Some(direction) = action_id.strip_prefix("move_window_") {
                                     shortcuts::stop_move_window(app, direction);
                                 }
                             }
@@ -313,15 +350,15 @@ pub fn run() {
                 })
                 .build(),
         );
-        // Test-only WDIO bridge, compiled in exclusively via the `wdio` cargo
-        // feature (desktop E2E builds). See Cargo.toml [features].
-        #[cfg(feature = "wdio")]
-        let builder = builder
-            .plugin(tauri_plugin_wdio_webdriver::init())
-            .plugin(tauri_plugin_wdio::init());
-        // `mut` is exercised on macOS below (NSPanel + permissions plugins).
-        #[allow(unused_mut)]
-        let mut builder = builder
+    // Test-only WDIO bridge, compiled in exclusively via the `wdio` cargo
+    // feature (desktop E2E builds). See Cargo.toml [features].
+    #[cfg(feature = "wdio")]
+    let builder = builder
+        .plugin(tauri_plugin_wdio_webdriver::init())
+        .plugin(tauri_plugin_wdio::init());
+    // `mut` is exercised on macOS below (NSPanel + permissions plugins).
+    #[allow(unused_mut)]
+    let mut builder = builder
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             configure_stt_streaming,
@@ -458,4 +495,60 @@ fn init(app_handle: &AppHandle) {
     );
 
     panel.set_delegate(delegate);
+}
+
+#[cfg(test)]
+mod stt_stream_command_tests {
+    use super::*;
+
+    #[test]
+    fn channel_validation_accepts_only_system_and_microphone() {
+        assert!(validate_stt_channel("system").is_ok());
+        assert!(validate_stt_channel("microphone").is_ok());
+        for bad in [
+            "",
+            "System",
+            "mic",
+            "system ",
+            "microphone
+",
+            "other",
+        ] {
+            assert!(validate_stt_channel(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn decode_stream_pcm_round_trips_samples() {
+        use base64::Engine;
+        let raw: Vec<i16> = vec![0, 16384, -16384, 32767, -32768];
+        let mut bytes = Vec::new();
+        for sample in &raw {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let samples = decode_stream_pcm(&encoded).unwrap();
+        assert_eq!(samples.len(), raw.len());
+        assert!((samples[0] - 0.0).abs() < 1e-6);
+        assert!((samples[1] - 0.5).abs() < 1e-4);
+        assert!((samples[2] + 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn decode_stream_pcm_rejects_odd_length_and_oversized_chunks() {
+        use base64::Engine;
+        let odd = base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3]);
+        assert!(decode_stream_pcm(&odd)
+            .unwrap_err()
+            .contains("odd byte length"));
+
+        let huge = "A".repeat(MAX_STREAM_AUDIO_CHUNK_BYTES / 3 * 4 + 9);
+        assert!(decode_stream_pcm(&huge).unwrap_err().contains("too large"));
+
+        let just_over = vec![0u8; MAX_STREAM_AUDIO_CHUNK_BYTES + 3];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&just_over);
+        assert!(decode_stream_pcm(&encoded)
+            .unwrap_err()
+            .contains("too large"));
+    }
 }
