@@ -33,10 +33,9 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- Integration tip 6465795 (pushed): H01 provider-secrets spec merged 6465795 (CI 52186414321 green). Active branches: RUST1 AI02 m/16 (fixes pending), FE2 STT01 m/19 pushed CI 52187846834, OC1 SEC02 m/23, OC2 F07 m/13 fixes+E2E, OC3 SEC01 window-authz m/26 pushed CI 52187623028; coordinator to review/push AI02 after fixes and F07 after fixes.
-- OC1 m/25 merged; next H01 slices: provider-secrets after AI01, ai-gateway after AI02, stt-service after STT01, F07 cross-window sync after F07; OC1 prepared F07 follow-up plan (screenshot_config via AppProvider; flagged PersonalContext staleness + bootstrapSettings not awaited to OC2, OC2 adding fixes + boot-hydration-check guard).
-- OC2 F07 (`m/13-switch-settings`): 5 commits through 5615c54 + fixes in progress (main.tsx await bootstrap, PersonalContext settings-changed subscription, boot-hydration-check).
-- AI01 MERGED at ebd9997. Active: RUST1 starts AI02 (`m/16-ai-gateway`), FE2 starts STT01 (`m/19-stt-service`), OC1 adds H01 provider-secrets spec on `m/24` (merge integration first), OC2 merging integration into F07 (`m/13-switch-settings`) for final report, OC3 (5th worker, surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\\oc3`) on SEC01 per-window command authorization slice `m/26-window-authz`.
+- Integration tip bc652b0 (pushed): merges 6465795 H01 provider-secrets -> 6fd0690 SEC01 window-authz (CI 52187623028 green) -> 096a368 STT01 (CI 52187846834 green) -> bc652b0 AI02 (CI 52189311294 green). Fresh integration CI 52190930837 dispatched at bc652b0.
+- Active branches: FE2 H01 STT E2E m/29-stt-service-e2e (aa3b0d2, pushed, CI 52190556493 running); OC1 SEC02 m/23-retention-security (6d1167f, pushed, CI 52190358237 running); OC2 F07 m/13-switch-settings (a4d685f fixes committed + f07-settings-sync spec in progress); OC3 H01 ai-gateway spec m/28-ai-gateway-e2e (based 6fd0690, merging bc652b0 now); RUST1 SEC01 AI/STT window authz m/30-sec01-ai-stt-authz (starting from bc652b0).
+- Worker map after user renames: freepi woker 1=RUST1 surf-bc93 (AI02/SEC01), freepi worker 2=FE2 surf-ed4a (STT E2E), oc worker 1=OC1 surf-c7bc (SEC02/H01), oc worker 2=OC2 surf-ce4d (F07->AI03), oc worker 3=OC3 surf-0070 (H01 ai-gateway). Never launch/new sessions; use existing panes only; workers must report at each turn.
 - Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (evening)
