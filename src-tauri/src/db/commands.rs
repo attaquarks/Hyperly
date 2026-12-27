@@ -4,7 +4,9 @@
 //! `sqlite:hyperly.db` (never a second connection), then delegates to the
 //! Tauri-free repositories in `hyperly-core`.
 
-use hyperly_core::db::settings::{self, LegacyImportReport, LegacyStateImport, SettingsSnapshot};
+use hyperly_core::db::settings::{
+    self, LegacyImportReport as SettingsLegacyImportReport, LegacyStateImport, SettingsSnapshot,
+};
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
     LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
@@ -261,7 +263,7 @@ pub async fn settings_clear_dead_letter_audio(app: AppHandle) -> Result<u64, App
 pub async fn state_import_legacy(
     app: AppHandle,
     payload: LegacyStateImport,
-) -> Result<LegacyImportReport, AppError> {
+) -> Result<SettingsLegacyImportReport, AppError> {
     let pool = app_pool(&app).await?;
     let report = settings::import_legacy_state(&pool, &payload).await?;
     if !report.already_imported {
