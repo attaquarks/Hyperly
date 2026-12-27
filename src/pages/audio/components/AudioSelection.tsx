@@ -9,8 +9,6 @@ import {
 import { MicIcon, RefreshCwIcon, HeadphonesIcon } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useApp } from "@/contexts";
-import { STORAGE_KEYS } from "@/config/constants";
-import { safeLocalStorage } from "@/lib/storage";
 import { invoke } from "@tauri-apps/api/core";
 import {
   enumerateMicrophoneInputs,
@@ -35,14 +33,6 @@ export const AudioSelection = () => {
     input: [],
     output: [],
   });
-
-  // Save devices to localStorage
-  const saveToStorage = (newDevices: typeof selectedAudioDevices) => {
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES,
-      JSON.stringify(newDevices)
-    );
-  };
 
   // Load all audio devices (input and output)
   const loadAudioDevices = async () => {
@@ -107,7 +97,6 @@ export const AudioSelection = () => {
         };
 
         setSelectedAudioDevices(newDevices);
-        saveToStorage(newDevices);
       }
     } catch (error) {
       console.error("Error loading audio devices:", error);
@@ -133,7 +122,6 @@ export const AudioSelection = () => {
     };
 
     setSelectedAudioDevices(newDevices);
-    saveToStorage(newDevices);
 
     setShowSuccess((prev) => ({ ...prev, [type]: true }));
     setTimeout(() => {

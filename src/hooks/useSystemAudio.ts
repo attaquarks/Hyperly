@@ -21,10 +21,14 @@ import {
   DEFAULT_QUICK_ACTIONS,
   DEFAULT_SYSTEM_PROMPT,
   LISTEN_MODE_PROMPTS,
-  STORAGE_KEYS,
 } from "@/config";
 import {
-  safeLocalStorage,
+  getSetting,
+  setSetting,
+  SETTINGS_KEYS,
+} from "@/lib/rust/settings";
+import { subscribeSettingsChanged } from "@/lib/rust/settings-sync";
+import {
   generateConversationTitle,
   saveConversation,
   CONVERSATION_SAVE_DEBOUNCE_MS,
@@ -69,7 +73,6 @@ import {
 export type { VadConfig };
 
 /// Persisted preference for Listen's "Mic + system audio" toggle.
-const MIC_WITH_SYSTEM_KEY = "listen_mic_with_system";
 
 /// D1b: crash recovery restores the interrupted session, not all history.
 /// Orphans older than this stay in the store (until the 90-day prune) but no
@@ -164,20 +167,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // pause, "manual" holds everything until the user stops, and "questions"
   // sends question-shaped utterances immediately and holds the rest.
   const [captureBehavior, setCaptureBehaviorState] = useState<CaptureBehavior>(
-    () => {
-      try {
-        const saved = safeLocalStorage.getItem(
-          STORAGE_KEYS.SYSTEM_AUDIO_CAPTURE_BEHAVIOR
-        );
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (["auto", "manual", "questions"].includes(parsed)) return parsed;
-        }
-      } catch {
-        // fall through to the default
-      }
-      return "auto";
-    }
+    () =>
+      getSetting<CaptureBehavior>(SETTINGS_KEYS.CAPTURE_BEHAVIOR, "auto")
   );
   const captureBehaviorRef = useRef<CaptureBehavior>(captureBehavior);
   // Mirrors `capturing` for callbacks that must not act on a stale closure — a
@@ -403,13 +394,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // a deliberate choice. The two sources are captured and labelled separately —
   // system audio as "Speaker", the browser mic as "User" — so this adds a
   // stream, it never merges one. Persisted so the choice survives a restart.
-  const [micWithSystem, setMicWithSystemState] = useState<boolean>(() => {
-    try {
-      return safeLocalStorage.getItem(MIC_WITH_SYSTEM_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [micWithSystem, setMicWithSystemState] = useState<boolean>(() =>
+    getSetting<boolean>(SETTINGS_KEYS.MIC_WITH_SYSTEM, false)
+  );
   // Mirror so registered-once callbacks read the current toggle.
   const micWithSystemRef = useRef<boolean>(micWithSystem);
   useEffect(() => {
@@ -418,11 +405,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const setMicWithSystem = useCallback((next: boolean) => {
     setMicWithSystemState(next);
     micWithSystemRef.current = next;
-    try {
-      safeLocalStorage.setItem(MIC_WITH_SYSTEM_KEY, String(next));
-    } catch {
-      // A storage failure only costs the persisted preference.
-    }
+    void setSetting(SETTINGS_KEYS.MIC_WITH_SYSTEM, next);
     // Live mic streaming follows the toggle: turning the mic on mid-capture
     // opens the mic channel; turning it off closes it. There is no batch
     // fallback for a streaming provider.
@@ -525,29 +508,13 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     // load with that field undefined and bind a slider to NaN.
     setVadConfig(readStoredVadConfig());
 
-    // Load listen mode
-    const savedListenMode = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_AUDIO_LISTEN_MODE
+    const savedListenMode = getSetting<string>(
+      SETTINGS_KEYS.LISTEN_MODE,
+      "auto"
     );
-    if (savedListenMode) {
-      try {
-        const parsed = JSON.parse(savedListenMode);
-        if (
-          [
-            "auto",
-            "general",
-            "interview",
-            "coding",
-            "translate",
-            "meeting",
-          ].includes(parsed)
-        ) {
-          setListenMode(parsed);
-          listenModeRef.current = parsed;
-        }
-      } catch (error) {
-        console.error("Failed to load listen mode:", error);
-      }
+    if (["auto", "general", "interview", "coding", "translate", "meeting"].includes(savedListenMode)) {
+      setListenMode(savedListenMode as ListenMode);
+      listenModeRef.current = savedListenMode as ListenMode;
     }
 
     // Nothing else sets the capture behavior: the dropdown is its only author,
@@ -594,23 +561,49 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     );
   }, [capturing]);
 
-  // Load quick actions from localStorage on mount
+  // Load quick actions from the Rust settings store on mount.
   useEffect(() => {
-    const savedActions = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_AUDIO_QUICK_ACTIONS
+    setQuickActions(
+      getSetting<string[]>(SETTINGS_KEYS.QUICK_ACTIONS, DEFAULT_QUICK_ACTIONS)
     );
-    if (savedActions) {
-      try {
-        const parsed = JSON.parse(savedActions);
-        setQuickActions(parsed);
-      } catch (error) {
-        console.error("Failed to load quick actions:", error);
-        setQuickActions(DEFAULT_QUICK_ACTIONS);
-      }
-    } else {
-      setQuickActions(DEFAULT_QUICK_ACTIONS);
-    }
   }, []);
+
+  // Keep the migrated Listen preferences in step with other windows.
+  useEffect(
+    () =>
+      subscribeSettingsChanged((key) => {
+        if (key === "*" || key === SETTINGS_KEYS.VAD_CONFIG) {
+          setVadConfig(readStoredVadConfig());
+        }
+        if (key === "*" || key === SETTINGS_KEYS.LISTEN_MODE) {
+          const mode = getSetting<ListenMode>(SETTINGS_KEYS.LISTEN_MODE, "auto");
+          setListenMode(mode);
+          listenModeRef.current = mode;
+        }
+        if (key === "*" || key === SETTINGS_KEYS.CAPTURE_BEHAVIOR) {
+          const behavior = getSetting<CaptureBehavior>(
+            SETTINGS_KEYS.CAPTURE_BEHAVIOR,
+            "auto"
+          );
+          setCaptureBehaviorState(behavior);
+          captureBehaviorRef.current = behavior;
+        }
+        if (key === "*" || key === SETTINGS_KEYS.QUICK_ACTIONS) {
+          setQuickActions(
+            getSetting<string[]>(
+              SETTINGS_KEYS.QUICK_ACTIONS,
+              DEFAULT_QUICK_ACTIONS
+            )
+          );
+        }
+        if (key === "*" || key === SETTINGS_KEYS.MIC_WITH_SYSTEM) {
+          const next = getSetting<boolean>(SETTINGS_KEYS.MIC_WITH_SYSTEM, false);
+          setMicWithSystemState(next);
+          micWithSystemRef.current = next;
+        }
+      }),
+    []
+  );
 
   // Handle capture error events. Phase 4 cleanup: the `recording-progress`,
   // `continuous-recording-start` and `continuous-recording-stopped` listeners
@@ -1738,14 +1731,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   // Quick actions management
   const saveQuickActions = useCallback((actions: string[]) => {
-    try {
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SYSTEM_AUDIO_QUICK_ACTIONS,
-        JSON.stringify(actions)
-      );
-    } catch (error) {
-      console.error("Failed to save quick actions:", error);
-    }
+    void setSetting(SETTINGS_KEYS.QUICK_ACTIONS, actions);
   }, []);
 
   const addQuickAction = useCallback(
@@ -2681,18 +2667,15 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const setListenModeValue = useCallback((mode: ListenMode) => {
     setListenMode(mode);
     listenModeRef.current = mode;
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SYSTEM_AUDIO_LISTEN_MODE,
-      JSON.stringify(mode)
-    );
+    void setSetting(SETTINGS_KEYS.LISTEN_MODE, mode);
   }, []);
 
   // Update VAD configuration
   const updateVadConfiguration = useCallback(async (config: VadConfig) => {
     try {
       setVadConfig(config);
-      // Writes localStorage and the Rust engine together — see the module for
-      // why both are needed.
+      // Writes the Rust settings store and the Rust engine together — see the
+      // module for why both are needed.
       await persistVadConfig(config);
     } catch (error) {
       console.error("Failed to update VAD config:", error);
@@ -2708,10 +2691,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     (behavior: CaptureBehavior) => {
       setCaptureBehaviorState(behavior);
       captureBehaviorRef.current = behavior;
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SYSTEM_AUDIO_CAPTURE_BEHAVIOR,
-        JSON.stringify(behavior)
-      );
+      void setSetting(SETTINGS_KEYS.CAPTURE_BEHAVIOR, behavior);
     },
     []
   );
