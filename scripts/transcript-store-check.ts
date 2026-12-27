@@ -554,6 +554,69 @@ if (
   ok("@tauri-apps/plugin-sql removed from JS dependencies");
 }
 
+// ---- D. SEC02: Rust startup retention + explicit Audio clear control --------
+if (
+  /pub async fn prune_dead_letter_overflow\(/.test(rustRepo) &&
+  /pub async fn run_startup_retention\(/.test(rustRepo) &&
+  /prune_orphans\(pool,\s*now_ms,\s*ORPHAN_RETENTION_MS\)/.test(rustRepo) &&
+  /prune_dead_letter_overflow\(pool,\s*MAX_DEAD_LETTERS\)/.test(rustRepo)
+) {
+  ok("Rust transcript repository exposes startup retention (age + dead-letter cap)");
+} else {
+  fail(
+    "D1 startup retention",
+    "transcripts.rs must expose prune_dead_letter_overflow + run_startup_retention using ORPHAN_RETENTION_MS and MAX_DEAD_LETTERS"
+  );
+}
+
+const startupHookWired =
+  /pub async fn run_startup_retention\(/.test(rustCommands) &&
+  /try_state::<DbInstances>\(\)/.test(rustCommands) &&
+  /pub fn spawn_startup_retention\(/.test(rustCommands) &&
+  /db::commands::spawn_startup_retention\(/.test(rustLibSource);
+if (startupHookWired) {
+  ok("app startup spawns best-effort retention (try_state, no panic when pool absent)");
+} else {
+  fail(
+    "D2 startup hook",
+    "db/commands.rs + lib.rs must spawn startup retention without panicking when the pool is unavailable"
+  );
+}
+
+if (
+  /pub async fn settings_clear_dead_letter_audio\(/.test(rustCommands) &&
+  /db::commands::settings_clear_dead_letter_audio\b/.test(rustLibSource) &&
+  /pub async fn clear_dead_letter_audio\(/.test(
+    stripComments(readSource("src-tauri/app-core/src/db/settings.rs"))
+  )
+) {
+  ok("explicit settings_clear_dead_letter_audio command remains wired");
+} else {
+  fail(
+    "D3 explicit clear command",
+    "settings_clear_dead_letter_audio command/registration/repository must remain"
+  );
+}
+
+const deadLetterUi = stripComments(
+  readSource("src/pages/audio/components/DeadLetterAudio.tsx")
+);
+const audioPage = readSource("src/pages/audio/index.tsx");
+if (
+  /from ["']@tauri-apps\/api\/core["']/.test(deadLetterUi) &&
+  /invoke<number>\(["']settings_clear_dead_letter_audio["']\)/.test(deadLetterUi) &&
+  /Count|count/.test(deadLetterUi) &&
+  !/lib\/rust\/settings/.test(deadLetterUi) &&
+  /DeadLetterAudio/.test(audioPage)
+) {
+  ok("Audio Settings UI clears dead-letter audio via self-contained Rust invoke control");
+} else {
+  fail(
+    "D4 audio clear UI",
+    "DeadLetterAudio.tsx must be rendered in Audio settings and invoke settings_clear_dead_letter_audio directly (no F07 settings dependency)"
+  );
+}
+
 // ---- report ----------------------------------------------------------------
 
 console.log("");

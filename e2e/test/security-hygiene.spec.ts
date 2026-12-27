@@ -9,7 +9,7 @@
 import { focusDashboardWindow, focusMainWindow } from "../helpers/app.ts";
 import { openExternalUrl } from "../helpers/rust.ts";
 
-describe("External URL allowlist through Rust (SEC01/H01)", () => {
+describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
   after(async () => {
     try {
       await focusDashboardWindow();
@@ -46,5 +46,25 @@ describe("External URL allowlist through Rust (SEC01/H01)", () => {
       expect(rejected).toBe(true);
       expect(error).not.toBeNull();
     }
+  });
+
+  it("clears stored dead-letter audio from Audio Settings UI with count feedback", async () => {
+    await focusDashboardWindow();
+
+    const audioNav = await $(
+      '//button[contains(normalize-space(.), "Audio")]'
+    );
+    await audioNav.waitForExist({ timeout: 30_000 });
+    await audioNav.click();
+
+    const clearButton = await $("#clear-dead-letter-audio");
+    await clearButton.waitForExist({ timeout: 20_000 });
+    await clearButton.click();
+
+    const status = await $("#dead-letter-audio-status");
+    await status.waitForExist({ timeout: 15_000 });
+    expect(await status.getText()).toMatch(
+      /Cleared \d+ stored audio items?\./
+    );
   });
 });
