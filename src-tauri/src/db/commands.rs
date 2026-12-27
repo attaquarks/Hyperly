@@ -5,12 +5,16 @@
 //! Tauri-free repositories in `hyperly-core`.
 
 use hyperly_core::db::providers::{self, ProviderDetail, ProviderSaveInput, ProviderSummary};
-use hyperly_core::db::settings::{self, LegacyImportReport, LegacyStateImport, SettingsSnapshot};
+use hyperly_core::db::settings::{
+    self, LegacyImportReport as SettingsLegacyImportReport, LegacyStateImport, SettingsSnapshot,
+};
 use hyperly_core::providers::legacy::{self, LegacyAiImport, LegacyAiReport};
 use hyperly_core::secrets::{Clipboard, KeyringSecretStore};
+
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
-    PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent, UpdateSystemPromptInput,
+    LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
+    UpdateSystemPromptInput,
 };
 use hyperly_core::{AppError, ErrorCode};
 use sqlx::SqlitePool;
@@ -139,6 +143,17 @@ pub async fn conversations_delete_all(app: AppHandle) -> Result<(), AppError> {
     db::conversations::delete_all_conversations(&pool).await
 }
 
+/// One-time import of legacy `chat_history` conversations from the WebView.
+/// Idempotent: ids already present are skipped, never overwritten.
+#[tauri::command]
+pub async fn conversations_import_legacy(
+    app: AppHandle,
+    conversations: Vec<Conversation>,
+) -> Result<LegacyImportReport, AppError> {
+    let pool = app_pool(&app).await?;
+    db::conversations::import_legacy_conversations(&pool, conversations, now_ms()).await
+}
+
 // ---------------------------------------------------------------------------
 // Transcript events + dead-letter audio
 // ---------------------------------------------------------------------------
@@ -252,7 +267,7 @@ pub async fn settings_clear_dead_letter_audio(app: AppHandle) -> Result<u64, App
 pub async fn state_import_legacy(
     app: AppHandle,
     payload: LegacyStateImport,
-) -> Result<LegacyImportReport, AppError> {
+) -> Result<SettingsLegacyImportReport, AppError> {
     let pool = app_pool(&app).await?;
     let report = settings::import_legacy_state(&pool, &payload).await?;
     if !report.already_imported {

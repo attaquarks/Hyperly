@@ -17,8 +17,6 @@
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-set-focus",
-    "sql:default",
-    "sql:allow-execute",
     {
       "identifier": "http:default",
       "allow": [

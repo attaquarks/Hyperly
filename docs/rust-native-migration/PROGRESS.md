@@ -29,10 +29,35 @@
   FE2's next task after Q01.
 
 ## In progress
+### Current state 2026-12-28 (night)
+- Integration tip 873c58d (pushed): H01 slice 1 + invoke fix 2d5cc2e; H01 slice 2 rust-settings.spec.ts merged 8dda384 (CI 52178185559 green); F05 merged 873c58d (CI 52178367780 green). Integration CI green at 7fe4384; re-run after merges pending.
+- OC1 switched from H01 (blocked on AI02/STT01/F07) to SEC01 opener slice on new branch `m/25-open-url-rust` from 873c58d: Rust `open_external_url` allowlist + sender-window check, remove plugin-opener JS dep/capability, security-hygiene spec initial slice.
+- F07 (OC2, `m/13-switch-settings` in `Hyperly-wt\oc2`): WIP 3 commits (settings adapter, pure storage seams/sync bridge, app.context) + hooks edits in progress.
+- RUST1 on AI01 (`m/15-ai-provider-secrets`, WIP secrets.rs/providers/tests, no commits yet); next AI02 (`m/16-ai-gateway`). FE2 F05 merged, doing read-only STT01 prep; queued for STT01 (`m/19-stt-service`) once AI01 lands.
+- Do not run local heavy builds/E2E (CI only).
+
+### Earlier state 2026-12-28 (evening)
+- F02 shared registry MERGED at 1de3415 (E2E run 52162864332 both jobs green).
+- F04 prompts/conversations to Rust MERGED at 0212a4b (E2E run 52163121672 both jobs green, includes rust-persistence.spec.ts).
+- H01 first slice (OC1): e2e/helpers/rust.ts (20 typed wrappers) + e2e/test/rust-transcripts.spec.ts; pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress.
+- RUST1 on F06 (`m/12-settings-store`, switched to DeepSeek route after Freepi 502); FE2 idle after F04 (next: F05 once F06/F04 chain ready or help H01/F07); OC1 resumes H01 after this slice.
+- Integration tip 0212a4b; rebuild/CI E2E on integration pending after H01/F06 merges.
+
+### Earlier state 2026-12-28
+- F03 MERGED at 7e1785d after CI E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI). F04 in progress on `m/10-switch-persistence-core` (FE2, from F03 tip); F06 in progress on `m/12-settings-store` (RUST1, from F03 tip).
+- F08 first slice MERGED at ca279a2 after CI E2E run 52158946001 both jobs green (pure `hyperly-core::ai::prompt` composer, 85 core tests; settings wiring pending F06/AI02). F06 in progress on `m/12-settings-store` (RUST1, from F03 tip). Integration E2E dispatched after F03+F08 merges.
+- OC1: previous OpenCode TUI had crashed to a plain PowerShell prompt (idle); coordinator relaunched `opencode --auto` in `oc1` worktree, opened a new session, and sent F02 (`m/08-shared-registries`). It is processing (minimal local builds). After F02 → H01 (`m/24-e2e-harness-rust-migration`).
+- User directive: E2E harness runs on GitHub CI only, never locally; local heavy builds minimized; every state/command/secret/AI/STT/sync migration task must update E2E harness/specs (or coordinate with H01) so the harness actually exercises the new path; coordinator reviews every branch before push/E2E/merge; keep all workers busy.
+- H01 E2E harness evolution added to TASKS (OC1): rust-persistence, rust-settings, ai-gateway, stt-service, security-hygiene specs using mock provider server + typed Rust command helpers; CI glob already runs all specs.
+- Note: git push from worker worktrees intermittently fails with credential prompt; coordinator pushes branches from coord worktree after review.
+
+### Earlier log
 - FE2: Q01 COMPLETE — `m/01-e2e-harness` @ 7718471 reviewed, pushed, desktop-e2e run 52135029843 both jobs green, merged at 44c85a5 (2026-12-27). Local review: diff clean (only e2e helpers/spec/README/package + workflow guards step), tsc exit 0; local `aec-asset-provenance-check` throughput 1.84x vs 2x is a machine timing flake (branch doesn't touch scripts).
 - RUST1: F01 MERGED at f08864c (2026-12-27) after E2E run 52138926729 both jobs green; local cargo test 68/68. RUST1 now on Q03 (`m/03-rust-transport-hardening`).
 - Q02 MERGED at 8324d73 (E2E run 52143724050 green); G01 MERGED at 6793501 (E2E run 52144227877 green); Q04 MERGED at fe5b2dc (E2E run 52144237619 green). Integration local checks after merges: build OK, 38/38 guards PASS, tsc PASS, cargo workspace tests PASS. Integration E2E run 52145722344 dispatched on migration/rust-native.
-- Q06 MERGED at 90608d4 (E2E run 52152934630 both jobs green; 40/40 guards + tsc + build pass locally after merge). Q05 MERGED at f3d457e (run 52151426867 green). Integration E2E dispatched on migration/rust-native after Q05+Q06 merges. Local coord cargo test still hits Windows paging-file OOM (os error 1455) while F02/F03/F08 workers compile; rely on CI E2E cargo tests until workers idle. FE2 on F03 (`m/09-rust-db-repos`), OC1 on F02 (`m/08-shared-registries`), RUST1 on F08 pure composer (`m/14-rust-prompt-composer`).
+- Q06 MERGED at 90608d4 (E2E run 52152934630 both jobs green; 40/40 guards + tsc + build pass locally after merge). Q05 MERGED at f3d457e (run 52151426867 green). Integration E2E run 52154186284 on migration/rust-native (post Q05+Q06) both jobs green.
+- DIRECTION 2026-12-28: real-app E2E harness runs on GitHub CI only (never locally); keep local heavy builds minimal (machine paging-file OOM at os error 1455 under parallel Rust compiles). Every migration task that changes state/commands/secrets/AI/STT/sync must update the E2E harness; new H01 task (OC1, after F02) owns the harness evolution across F04/F05/F06/F07/AI/STT. Coordinator reviews every branch before push/E2E/merge.
+- FE2 on F03 (`m/09-rust-db-repos`) handling low RAM with reduced-debug/limited jobs and rebasing onto integration; RUST1 on F08 pure composer (`m/14-rust-prompt-composer`); OC1 assigned F02 (`m/08-shared-registries`) then H01 (`m/24-e2e-harness-rust-migration`).
 - Q03 MERGED at c49e9e0 (E2E run 52146182741 both jobs green; local cargo tests 71/30/34); integration E2E run 52145722344 (Q01-Q04+F01+G01) both jobs green. Q03 note: non-loopback plaintext BYOK now rejected (opt-in lands AI01/STT01); custom STT JSON templates require quoted placeholders; detect_streaming_support may add up to 4s for silent providers.
 - RUST1 Q05 reported (fae2663/4792216), reviewed locally (cargo 37/30/71; guards 34/35 with only local aec-asset-provenance CPU timing flake; guard changes deliberate: dead-continuous absence, overlay-focus drops removed toggle_dashboard, capture-sync boundary, new app-icon-event-check), pushed `m/05-rust-cleanup`, E2E run 52151426867 in progress. RUST1 started F08 pure `hyperly-core::ai::prompt` composer (`m/14-rust-prompt-composer`, from integration) while F03/F06 are in flight; settings wiring deferred to F06/AI02. OC1 on F02, FE2 on F03.
 ## Verification checklist after each worker report

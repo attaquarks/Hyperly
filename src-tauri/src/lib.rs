@@ -415,6 +415,7 @@ pub fn run() {
             db::commands::conversations_save,
             db::commands::conversations_delete,
             db::commands::conversations_delete_all,
+            db::commands::conversations_import_legacy,
             db::commands::transcript_add_event,
             db::commands::transcript_list_events,
             db::commands::transcript_list_recent_orphans,

@@ -1,6 +1,6 @@
 import curl2Json from "@bany/curl-to-json";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { MODEL_LIST_OVERRIDES } from "@/config";
+import { resolveModelListOverride } from "@/config";
 import type { TYPE_PROVIDER } from "@/types";
 import { deepVariableReplacer, getByPath } from "./common.function";
 
@@ -45,7 +45,7 @@ export const fetchProviderModels = async (
   variables: Record<string, string>,
   options: FetchModelsOptions = {}
 ): Promise<FetchModelsResult> => {
-  const override = provider.id ? MODEL_LIST_OVERRIDES[provider.id] : undefined;
+  const override = resolveModelListOverride(provider.id);
   if (override === null) {
     return { status: "unsupported" };
   }
@@ -105,7 +105,7 @@ export const fetchProviderModels = async (
   }
 
   const url = override
-    ? override.url()
+    ? override.url
     : deriveModelsUrl(curlJson.url || "");
   if (!url) {
     return { status: "unsupported" };

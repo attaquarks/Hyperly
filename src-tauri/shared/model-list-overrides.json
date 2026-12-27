@@ -1,0 +1,21 @@
+{
+  "overrides": {
+    "gemini": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "apiKeyHeader": "x-goog-api-key",
+      "listPath": "models",
+      "idPath": "name",
+      "stripPrefix": "models/",
+      "filter": {
+        "path": "supportedGenerationMethods",
+        "includes": "generateContent"
+      }
+    },
+    "cohere": {
+      "url": "https://api.cohere.ai/v1/models",
+      "listPath": "models",
+      "idPath": "name"
+    },
+    "perplexity": null
+  }
+}

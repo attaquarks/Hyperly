@@ -9,8 +9,14 @@ Rules:
   dependency branch if explicitly told) in the worker's own worktree.
 - TDD: add failing test/guard/E2E assertion first where practical. Never weaken a
   guard; port the invariant and assert the old path is gone.
-- Coordinator runs local checks, pushes the task branch, dispatches the real-app
-  E2E workflow, then merges `--no-ff`.
+- Coordinator reviews the diff, pushes the task branch, dispatches the real-app
+  E2E workflow on **GitHub CI only** (never runs the desktop E2E harness locally),
+  then merges `--no-ff`. Keep local heavy builds to a minimum (low RAM); branch
+  CI is the verification gate.
+- Every task that changes persisted state, Rust commands/DTOs, secrets,
+  AI/STT networking, or cross-window sync MUST update the E2E harness/specs
+  (or land together with H01 coverage) so the real-app harness exercises the new
+  path — unit guards alone are not sufficient.
 - No task touches `main`.
 
 ---
@@ -216,6 +222,53 @@ Rules:
     guards deliberately if source-string pinned).
 - Exit: guards (updated deliberately where contract was superseded), tsc, E2E.
 
+### H01 - E2E harness evolution for the Rust-owned migration
+- Priority: high (keep the real-app harness able to exercise every Rust-owned
+  change; a harness that does not know about a migration path silently tests
+  nothing)
+- Status: `[~]` slice 1 merged at 2d5cc2e (CI 52177181437 green); slice 2 rust-settings.spec.ts merged at 8dda384 (CI 52178185559 green); OC1 temporarily on SEC01 opener slice (m/25-open-url-rust). Next H01 slices: ai-gateway (after AI02), stt-service (after STT01), security-hygiene (after SEC)
+- Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
+- Scope:
+  - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
+    surfaces from PLAN §2: `settings_get_all`/`settings_set`/
+    `state_import_legacy`, `system_prompts_*`, `conversation_*`/`messages_*`,
+    `transcript_*`, `provider_list`/`provider_get`/`provider_save`/
+    `provider_delete`/`provider_copy_secret`, `models_list`, `ai_chat*`,
+    `stt_transcribe_batch`/`stt_test_*` (use names that actually ship; keep
+    helpers small and typed).
+  - Add real-app E2E specs that prove the new Rust paths end to end (run on
+    GitHub CI in both desktop jobs; no external network):
+    - `rust-persistence.spec.ts`: after F04/F05 — system prompts, conversations/
+      messages, and transcript events persist across reload via Rust commands;
+      legacy localStorage import (`state_import_legacy`) is idempotent; clearing
+      legacy keys after import does not lose data; no SQL plugin call from JS.
+    - `rust-settings.spec.ts`: after F06/F07 — `settings_get_all`/`settings_set`
+      round-trip, schema validation, `settings-changed` cross-window sync, and
+      UI reflects Rust-backed settings after reload; legacy settings import.
+    - `ai-gateway.spec.ts`: after AI01-AI03 — configure a provider to point at
+      `mock-provider-server` through Rust commands, assert `models_list`, JSON +
+      SSE chat streaming, connection/vision probe outcomes, and that the API key
+      never appears in localStorage/DOM/recorded requests other than the
+      provider's auth header; secret write-only/replace/masked UI.
+    - `stt-service.spec.ts`: after STT01-STT02 — batch transcription through the
+      Rust STT service using `mock-provider-server` `/v1/audio/transcriptions`
+      (multipart capture assert), streaming config builder/protocol checks, and
+      no `http:default`/SQL JS path left for those flows.
+    - `security-hygiene.spec.ts`: after SEC01/SEC02 — verify capabilities/CSP
+      lockdown and secret retention/clipboard invariants through the real app
+      where observable.
+  - Each spec must be self-contained (unique ids, resets mock server, restores
+    settings/localStorage, leaves dashboard on /chats) so specs do not interfere
+    when WDIO runs them sequentially. Keep the shared mock server + app helpers
+    the single source for all specs.
+  - Ensure `.github/workflows/desktop-e2e.yml` runs the new specs automatically
+    (glob already picks up `e2e/test/**/*.spec.ts`); add any needed env/logging.
+  - If a target task is still landing, land the harness helpers and the spec
+    assertions in the same sync window as that task's branch (coordinate names
+    with the task owner) so no Rust-owned behavior merges without E2E coverage.
+- Exit: all existing + new E2E specs green in both desktop jobs on CI; no
+  external network; guards/tsc/cargo tests green.
+
 ---
 
 ## Phase 1 — Core foundation
@@ -239,7 +292,7 @@ Rules:
 - Exit: cargo tests all workspace members, guards, tsc green.
 
 ### F02 — Shared AI/STT registry single source of truth
-- Status: `[~]` in progress (OC1, branch `m/08-shared-registries`, cut from integration `fe5b2dc`)
+- Status: `[x]` complete — E2E run 52162864332 both jobs green; merged at 1de3415 (2026-12-28)
 - Owner: OC1 · Branch: `m/08-shared-registries` · Depends: F01
 - Scope:
   - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
@@ -258,7 +311,7 @@ Rules:
   tests, tsc, E2E green.
 
 ### F03 — Rust SQLite repositories, migration 5, legacy DB copy safety
-- Status: `[~]` in progress (FE2, branch `m/09-rust-db-repos`, cut from integration `c492bf3`)
+- Status: `[x]` complete — E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI); merged at 7e1785d (2026-12-28)
 - Owner: FE2 · Branch: `m/09-rust-db-repos` · Depends: F01
 - Scope:
   - Direct `sqlx` sqlite dependency matching `tauri-plugin-sql`; helper to
@@ -281,6 +334,7 @@ Rules:
   expectations to new checks without weakening originals), E2E green.
 
 ### F04 — Switch system prompts and conversation persistence to Rust
+- Status: `[x]` complete — E2E run 52163121672 both jobs green (includes rust-persistence.spec.ts); merged at 0212a4b (2026-12-28)
 - Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
 - Scope:
   - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
@@ -297,6 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
+- Status: `[x]` merged at 873c58d after CI E2E run 52178367780 both jobs green (Rust transcript adapter over commands, plugin-sql JS dep + sql capability removed, rust-boundary-check + transcript-store parity; 44 guards)
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -316,6 +371,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, both E2E jobs.
 
 ### F06 — Rust settings store and legacy state import
+- Status: `[x]` merged at 3a0337c after CI E2E run 52164407309 both jobs green (settings store + versioned import + commands; 86 core tests, 41 guards)
 - Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
 - Scope:
   - `app_settings` typed API in `hyperly-core`: known keys + schema validation,
@@ -337,7 +393,8 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### F07 — Switch settings/prompts/context UI and cross-window sync to Rust
-- Owner: FE2 · Branch: `m/13-switch-settings` · Depends: F06
+- Status: `[~]` in progress (OC2, new opencode worker, branch `m/13-switch-settings` @ 7fe4384 cut from integration incl. F06; reassigned from FE2 to keep 4 workers busy)
+- Owner: OC2 (new opencode worker 2) - Branch: `m/13-switch-settings` - Depends: F06 (reassigned from FE2)
 - Scope:
   - `src/lib/rust/settings.ts` + bootstrap hook; replace direct localStorage
     reads/writes for migrated keys in `app.context`, `useSystemPrompts`,
@@ -356,7 +413,7 @@ Rules:
 - Exit: guards incl. updated, tsc, Rust tests, E2E both jobs.
 
 ### F08 — Rust prompt composer
-- Status: `[~]` started (RUST1, branch `m/14-rust-prompt-composer`, pure `hyperly-core::ai::prompt` composer only; settings wiring waits for F06)
+- Status: `[x]` first slice complete — E2E run 52158946001 both jobs green; merged at ca279a2 (2026-12-28). Remaining: wire PromptComposer to the Rust settings store/gateway after F06/AI02
 - Owner: RUST1 · Branch: `m/14-rust-prompt-composer` · Depends: F06
 - Scope:
   - Move `composeEnhancedSystemPrompt` order into `hyperly-core::ai::prompt`:
@@ -374,6 +431,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
+- Status: `[~]` in progress (RUST1, branch `m/15-ai-provider-secrets`, cut from F06 tip `m/12-settings-store`)
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
@@ -453,7 +511,7 @@ Rules:
 ## Phase 3 — STT cutover
 
 ### STT01 — Rust STT service: provider store, batch HTTP, streaming config builder
-- Owner: RUST1 · Branch: `m/19-stt-service` · Depends: F02, AI01, F08
+- Owner: FE2 (after F05 + AI01 land; RUST1 keeps AI01 -> AI02) - Branch: `m/19-stt-service` - Depends: F02, AI01, F08
 - Scope:
   - Extend provider repository for STT custom profiles/BYOK/legacy curl → structured
     batch template; STT secrets keychain + legacy STT import.
@@ -508,6 +566,7 @@ Rules:
 ## Phase 4 — Security lockdown and cleanup
 
 ### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
+- Status: `[~]` opener slice in progress (OC1, branch `m/25-open-url-rust` from 873c58d): Rust `open_external_url` allowlist + sender-window check + remove plugin-opener JS dep/capability; remainder after AI03/STT02
 - Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
   · Depends: F05, AI03, STT02
 - Scope:

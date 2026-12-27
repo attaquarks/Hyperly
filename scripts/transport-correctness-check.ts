@@ -104,6 +104,7 @@ let fetchProviderModels: (
 ) => Promise<any>;
 let AI_PROVIDERS: any[];
 let MODEL_LIST_OVERRIDES: any;
+let resolveModelListOverride: ((providerId: string | undefined) => any) | undefined;
 let validateExternalUrl: ((raw: string) => URL) | undefined;
 let openExternalUrl: ((raw: string) => Promise<void>) | undefined;
 
@@ -117,6 +118,7 @@ try {
   const constants = await import("../src/config/ai-providers.constants.ts");
   AI_PROVIDERS = constants.AI_PROVIDERS;
   MODEL_LIST_OVERRIDES = constants.MODEL_LIST_OVERRIDES;
+  resolveModelListOverride = constants.resolveModelListOverride;
 } catch (error) {
   console.log("  FAIL  could not load the transport modules under test");
   console.log(
@@ -280,16 +282,21 @@ const headerValue = (headers: Record<string, string>, name: string) => {
 
 {
   const geminiOverride = MODEL_LIST_OVERRIDES?.gemini;
+  const evaluated = resolveModelListOverride?.("gemini");
   const overrideUrl =
-    typeof geminiOverride?.url === "function"
-      ? (geminiOverride.url as (key?: string) => string)("override-secret")
-      : "";
+    typeof geminiOverride?.url === "string" ? geminiOverride.url : "";
   check(
-    "the Gemini override descriptor does not interpolate a key into its URL",
-    typeof overrideUrl === "string" &&
-      !overrideUrl.includes("override-secret") &&
+    "the Gemini override descriptor is data and does not interpolate a key into its URL",
+    typeof geminiOverride?.url === "string" &&
+      evaluated?.url === geminiOverride.url &&
+      geminiOverride.url ===
+        "https://generativelanguage.googleapis.com/v1beta/models" &&
+      geminiOverride.apiKeyHeader === "x-goog-api-key" &&
       !/[?&]key=/.test(overrideUrl),
-    () => `url=${JSON.stringify(overrideUrl)}`
+    () =>
+      `descriptor=${JSON.stringify(geminiOverride)} evaluated=${JSON.stringify(
+        evaluated
+      )}`
   );
 }
 

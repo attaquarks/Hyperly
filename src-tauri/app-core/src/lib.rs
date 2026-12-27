@@ -5,6 +5,8 @@
 //! Tauri dependency and must not depend on `streaming-stt`.
 //!
 //! Primitives:
+//! - [`ai::prompt`] — pure system-prompt composer (personal context → base
+//!   prompt → response length → language → markdown rules)
 //! - [`error`] — structured `AppError` / `ErrorCode`
 //! - [`config`] — loopback / private / public host classification
 //! - [`net::url_policy`] — scheme, plaintext-HTTP, userinfo and redirect rules
@@ -13,22 +15,33 @@
 //! - [`sse`] — buffered Server-Sent Events parser
 //! - [`template`] — structured provider request templates with content isolation
 
+pub mod ai;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod json_path;
 pub mod net;
 pub mod providers;
+pub mod registry;
 pub mod secrets;
 pub mod sse;
 pub mod template;
 
+pub use ai::prompt::{
+    compose_enhanced_system_prompt, PromptComposer, PromptInputs, ResponseStyleSettings,
+    StyleOption,
+};
 pub use config::{classify_host, classify_ip, is_loopback_host, is_private_host, HostClass};
 pub use error::{AppError, ErrorCode};
 pub use json_path::{get_path, get_path_string, parse_path, Segment};
 pub use net::redact::{body_snippet, mask_secret, redact_secrets, redact_url, Redactor, REDACTED};
 pub use net::url_policy::{
     check_redirect, is_allowed_scheme, is_same_origin, validate_url, UrlPolicy,
+};
+pub use registry::{
+    AiProvider, ModelListFilter, ModelListOverride, ModelListResolution, Registry,
+    ResolvedModelList, SttAdvancedParam, SttCapability, SttCapabilityStatus, SttModelCapabilities,
+    SttModelDefinition, SttProvider, SttProviderDefinition, SttRegistry,
 };
 pub use sse::{SseEvent, SseParser};
 pub use template::{

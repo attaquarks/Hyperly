@@ -40,7 +40,9 @@ export const invoke = async <T = unknown>(
   args?: Record<string, unknown>
 ): Promise<T> => {
   const browser = getBrowser();
-  return (await browser.execute(
+  // WebdriverIO treats a command result object with a truthy `error` or
+  // `stackTrace` field as a WebDriver protocol error, so wrap the Tauri value.
+  const wrapped = (await browser.execute(
     (
       cmd: string,
       payload: Record<string, unknown> | undefined
@@ -54,10 +56,13 @@ export const invoke = async <T = unknown>(
             ) => Promise<unknown>;
           };
         }
-      ).__TAURI_INTERNALS__.invoke(cmd, payload),
+      ).__TAURI_INTERNALS__.invoke(cmd, payload).then((value) => ({
+        e2eValue: value === undefined ? null : value,
+      })),
     command,
     args
-  )) as T;
+  )) as { e2eValue: T };
+  return wrapped.e2eValue;
 };
 
 /** Version reported by the running Rust app (`get_app_version`). */
