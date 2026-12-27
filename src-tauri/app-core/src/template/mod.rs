@@ -132,6 +132,37 @@ pub fn render_template(
     })
 }
 
+/// Substitute provider variables into a plain string (no content slots are
+/// allowed; `{{TEXT}}` etc. are rejected as `InvalidTemplate`).
+pub fn render_string_with_vars(input: &str, vars: &ProviderVariables) -> Result<String, AppError> {
+    substitute(input, vars, None, None)
+}
+
+/// Render a JSON value tree by substituting provider variables in every string
+/// leaf. Used by callers with a JSON body template (e.g. custom STT) that have
+/// no content slots. Replacement values are inserted literally and are not
+/// rescanned.
+pub fn render_value_with_vars(value: &Value, vars: &ProviderVariables) -> Result<Value, AppError> {
+    match value {
+        Value::String(text) => Ok(Value::String(substitute(text, vars, None, None)?)),
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(render_value_with_vars(item, vars)?);
+            }
+            Ok(Value::Array(out))
+        }
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, field) in map {
+                out.insert(key.clone(), render_value_with_vars(field, vars)?);
+            }
+            Ok(Value::Object(out))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
 /// Render one body/subtree value.
 fn render_value(
     value: Value,
@@ -337,7 +368,9 @@ fn lookup_variable<'a>(vars: &'a ProviderVariables, name: &str) -> Option<&'a st
         .map(|(_, value)| value.as_str())
 }
 
-fn validate_header(name: &str, value: &str) -> Result<(), AppError> {
+/// Validate an HTTP header name/value pair (token characters, no CR/LF or
+/// control characters in the value).
+pub fn validate_header(name: &str, value: &str) -> Result<(), AppError> {
     if name.is_empty() {
         return Err(AppError::new(
             ErrorCode::InvalidHeader,

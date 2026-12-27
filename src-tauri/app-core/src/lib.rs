@@ -29,6 +29,6 @@ pub use net::url_policy::{
 };
 pub use sse::{SseEvent, SseParser};
 pub use template::{
-    render_template, ChatMessage, ProviderTemplate, ProviderVariables, RenderedRequest,
-    TemplateContent,
+    render_string_with_vars, render_template, render_value_with_vars, validate_header, ChatMessage,
+    ProviderTemplate, ProviderVariables, RenderedRequest, TemplateContent,
 };
