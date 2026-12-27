@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` first slice in progress (OC1, branch `m/24-e2e-harness-rust-migration`: helpers/rust.ts + rust-transcripts.spec.ts; F04 already owns rust-persistence.spec.ts so H01 avoids that filename)
+- Status: `[~]` first slice reviewed (e2e/helpers/rust.ts 20 typed wrappers + e2e/test/rust-transcripts.spec.ts); pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress; next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -292,7 +292,7 @@ Rules:
 - Exit: cargo tests all workspace members, guards, tsc green.
 
 ### F02 — Shared AI/STT registry single source of truth
-- Status: `[~]` reviewed (shared JSON registry + TS adapters + Rust loader + parity guard; guard changes deliberate); pushed `m/08-shared-registries` @ 50956f8 (local 75 core tests, 41 guards, tsc, build per OC1); E2E run 52162864332 in progress
+- Status: `[x]` complete — E2E run 52162864332 both jobs green; merged at 1de3415 (2026-12-28)
 - Owner: OC1 · Branch: `m/08-shared-registries` · Depends: F01
 - Scope:
   - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
@@ -334,7 +334,7 @@ Rules:
   expectations to new checks without weakening originals), E2E green.
 
 ### F04 — Switch system prompts and conversation persistence to Rust
-- Status: `[~]` reviewed (Rust wrappers, legacy import command + idempotent repo, TS actions switched, rust-db-parity guard, rust-persistence E2E spec; ai-turn-check reload-order ported to Rust deliberately); pushed `m/10-switch-persistence-core` @ f4518dd; E2E run 52163121672 in progress
+- Status: `[x]` complete — E2E run 52163121672 both jobs green (includes rust-persistence.spec.ts); merged at 0212a4b (2026-12-28)
 - Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
 - Scope:
   - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
