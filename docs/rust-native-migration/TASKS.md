@@ -197,7 +197,7 @@ Rules:
 - Exit: guards, cargo tests, E2E green.
 
 ### Q06 — TypeScript stale docs/dead code cleanup
-- Status: `[~]` E2E run 52148007304: dev-mode PASS, embedded FAIL (reloadApp setTimeout 0 race -> WebDriver script timeout); FE2 fixing delay (500ms) on m/06-fe-cleanup
+- Status: `[~]` reloadApp delay fix pushed (@ c2b4938: 500ms before reload); E2E rerun 52152934630 in progress
 - Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
 - Scope:
   - Verify no stale overlay-glass docs/types remain after G01 (OS acrylic /
