@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod capture;
+mod command_auth;
 mod db;
 mod external_url;
 mod mic_permission;

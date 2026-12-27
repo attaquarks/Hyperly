@@ -16,6 +16,7 @@
 //! - [`template`] — structured provider request templates with content isolation
 
 pub mod ai;
+pub mod command_auth;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -30,6 +31,10 @@ pub mod template;
 pub use ai::prompt::{
     compose_enhanced_system_prompt, PromptComposer, PromptInputs, ResponseStyleSettings,
     StyleOption,
+};
+pub use command_auth::{
+    allowed_windows_for_command, is_command_allowed_for_window, APP_WINDOW_LABELS,
+    HISTORY_WING_LABEL, OPEN_EXTERNAL_URL_COMMAND,
 };
 pub use config::{classify_host, classify_ip, is_loopback_host, is_private_host, HostClass};
 pub use error::{AppError, ErrorCode};

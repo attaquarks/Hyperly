@@ -169,7 +169,8 @@ check(
   "Rust open_external_url validates URL and sender window before opening",
   /#\[tauri::command\]/.test(command) &&
     /pub fn open_external_url/.test(command) &&
-    /is_allowed_external_url_window/.test(command) &&
+    /require_command_window/.test(command) &&
+    /OPEN_EXTERNAL_URL_COMMAND/.test(command) &&
     /validate_external_url/.test(command) &&
     /\.open_url\s*\(/.test(command),
   () => "src-tauri/src/external_url.rs must re-validate URL + window and use opener"
