@@ -18,6 +18,7 @@ Rules:
 ## Phase 0 — Safety net and quick fixes
 
 ### Q01 — E2E mock-provider harness and guard step in desktop E2E
+- Status: `[~]` in progress (FE2, branch `m/01-e2e-harness`)
 - Owner: FE2 · Branch: `m/01-e2e-harness` · Depends: none
 - Scope:
   - `e2e/helpers/mock-provider-server.ts`: Node `http` server on `127.0.0.1:0`
@@ -160,6 +161,7 @@ Rules:
 ## Phase 1 — Core foundation
 
 ### F01 — `hyperly-core` crate and pure primitives
+- Status: `[~]` in progress (RUST1, branch `m/07-core-primitives`)
 - Owner: RUST1 · Branch: `m/07-core-primitives` · Depends: none
 - Scope:
   - Add workspace member `src-tauri/app-core` (`hyperly-core`, Tauri-free).
