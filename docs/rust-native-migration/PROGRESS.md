@@ -31,7 +31,7 @@
 ## In progress
 ### Current state 2026-12-28 (latest)
 - F03 MERGED at 7e1785d after CI E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI). F04 in progress on `m/10-switch-persistence-core` (FE2, from F03 tip); F06 in progress on `m/12-settings-store` (RUST1, from F03 tip).
-- F08 first slice reviewed (7915714 pure `hyperly-core::ai::prompt` composer, 85 core tests); pushed `m/14-rust-prompt-composer`; CI E2E run 52158946001 in progress. F06 assigned to RUST1 on `m/12-settings-store` cut from F03 tip (app_settings API/commands, legacy import, settings-changed, mic consent, Rust tests).
+- F08 first slice MERGED at ca279a2 after CI E2E run 52158946001 both jobs green (pure `hyperly-core::ai::prompt` composer, 85 core tests; settings wiring pending F06/AI02). F06 in progress on `m/12-settings-store` (RUST1, from F03 tip). Integration E2E dispatched after F03+F08 merges.
 - OC1: previous OpenCode TUI had crashed to a plain PowerShell prompt (idle); coordinator relaunched `opencode --auto` in `oc1` worktree, opened a new session, and sent F02 (`m/08-shared-registries`). It is processing (minimal local builds). After F02 → H01 (`m/24-e2e-harness-rust-migration`).
 - User directive: E2E harness runs on GitHub CI only, never locally; local heavy builds minimized; every state/command/secret/AI/STT/sync migration task must update E2E harness/specs (or coordinate with H01) so the harness actually exercises the new path; coordinator reviews every branch before push/E2E/merge; keep all workers busy.
 - H01 E2E harness evolution added to TASKS (OC1): rust-persistence, rust-settings, ai-gateway, stt-service, security-hygiene specs using mock provider server + typed Rust command helpers; CI glob already runs all specs.

@@ -411,7 +411,7 @@ Rules:
 - Exit: guards incl. updated, tsc, Rust tests, E2E both jobs.
 
 ### F08 — Rust prompt composer
-- Status: `[~]` reviewed; pushed `m/14-rust-prompt-composer` @ 7915714 (85 hyperly-core tests pass); E2E run 52158946001 in progress on CI; settings wiring waits for F06
+- Status: `[x]` first slice complete — E2E run 52158946001 both jobs green; merged at ca279a2 (2026-12-28). Remaining: wire PromptComposer to the Rust settings store/gateway after F06/AI02
 - Owner: RUST1 · Branch: `m/14-rust-prompt-composer` · Depends: F06
 - Scope:
   - Move `composeEnhancedSystemPrompt` order into `hyperly-core::ai::prompt`:
