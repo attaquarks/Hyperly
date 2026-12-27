@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` slice 1 merged at 2d5cc2e (CI 52177181437 green); slice 2 rust-settings.spec.ts merged at 8dda384 (CI 52178185559 green); OC1 temporarily on SEC01 opener slice (m/25-open-url-rust). Next H01 slices: ai-gateway (after AI02), stt-service (after STT01), security-hygiene (after SEC)
+- Status: `[~]` slice 1 merged at 2d5cc2e (CI 52177181437 green); slice 2 rust-settings.spec.ts merged at 8dda384 (CI 52178185559 green); security-hygiene initial spec merged at 90776b8 (CI 52181305640 green). Next H01 slices: provider-secrets (after AI01 merge), ai-gateway (after AI02), stt-service (after STT01), security-hygiene final (after SEC)
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -431,7 +431,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
-- Status: `[~]` in progress (RUST1, branch `m/15-ai-provider-secrets`, cut from F06 tip `m/12-settings-store`)
+- Status: `[~]` AI01 complete on branch `m/15-ai-provider-secrets` (RUST1; commits 4796a67 + de18029; hyperly-core 103 tests, 41 guards); merging integration to resolve commands.rs before coordinator push/CI
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
@@ -566,7 +566,7 @@ Rules:
 ## Phase 4 — Security lockdown and cleanup
 
 ### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
-- Status: `[~]` opener slice in progress (OC1, branch `m/25-open-url-rust` from 873c58d): Rust `open_external_url` allowlist + sender-window check + remove plugin-opener JS dep/capability; remainder after AI03/STT02
+- Status: `[~]` opener slice merged at 90776b8 after CI E2E run 52181305640 both jobs green (Rust `open_external_url` allowlist + sender-window check, plugin-opener JS dep + opener/shell-open capability removed, security-hygiene spec initial slice, open-url-security-check guard); remainder after AI03/STT02
 - Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
   · Depends: F05, AI03, STT02
 - Scope:

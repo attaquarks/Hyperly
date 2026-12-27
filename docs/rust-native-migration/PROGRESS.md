@@ -30,10 +30,10 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- Integration tip 873c58d (pushed): H01 slice 1 + invoke fix 2d5cc2e; H01 slice 2 rust-settings.spec.ts merged 8dda384 (CI 52178185559 green); F05 merged 873c58d (CI 52178367780 green). Integration CI green at 7fe4384; re-run after merges pending.
-- OC1 switched from H01 (blocked on AI02/STT01/F07) to SEC01 opener slice on new branch `m/25-open-url-rust` from 873c58d: Rust `open_external_url` allowlist + sender-window check, remove plugin-opener JS dep/capability, security-hygiene spec initial slice.
-- F07 (OC2, `m/13-switch-settings` in `Hyperly-wt\oc2`): WIP 3 commits (settings adapter, pure storage seams/sync bridge, app.context) + hooks edits in progress.
-- RUST1 on AI01 (`m/15-ai-provider-secrets`, WIP secrets.rs/providers/tests, no commits yet); next AI02 (`m/16-ai-gateway`). FE2 F05 merged, doing read-only STT01 prep; queued for STT01 (`m/19-stt-service`) once AI01 lands.
+- Integration tip 90776b8 (pushed): F05 merged 873c58d (CI 52178367780 green); H01 slice 2 merged 8dda384 (CI 52178185559 green); SEC01 opener slice m/25 merged 90776b8 (CI 52181305640 green). Integration CI run 52179493806 failed only on a flaky `reloadApp` timeout in F04 rust-persistence (app-build job, both branch runs green); re-run 52181770598 at 56706f6 in progress, fresh run on 90776b8 to dispatch.
+- OC1 m/25 merged; next H01 slices: provider-secrets after AI01, ai-gateway after AI02, stt-service after STT01, F07 cross-window sync after F07; OC1 prepared F07 follow-up plan (screenshot_config via AppProvider; flagged PersonalContext staleness + bootstrapSettings not awaited to OC2, OC2 adding fixes + boot-hydration-check guard).
+- OC2 F07 (`m/13-switch-settings`): 5 commits through 5615c54 + fixes in progress (main.tsx await bootstrap, PersonalContext settings-changed subscription, boot-hydration-check).
+- RUST1 AI01 complete on `m/15-ai-provider-secrets` (4796a67, de18029; 103 hyperly-core tests, 41 guards); told to merge integration (resolve commands.rs LegacyImportReport alias) then coordinator pushes/CI; next AI02 (`m/16-ai-gateway`). FE2 queued for STT01 (`m/19-stt-service`) after AI01 merges.
 - Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (evening)
