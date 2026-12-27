@@ -1,0 +1,241 @@
+use super::*;
+use crate::db::providers::get_provider;
+use crate::db::test_support::{cleanup, test_pool};
+use crate::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+
+fn import(providers: &str, variables: &str, selected: &str) -> LegacyAiImport {
+    LegacyAiImport {
+        custom_ai_providers: Some(providers.to_string()),
+        ai_provider_variables: Some(variables.to_string()),
+        selected_ai_provider: Some(selected.to_string()),
+    }
+}
+
+#[test]
+fn every_builtin_ai_template_parses_into_a_structured_template() {
+    let raw = include_str!("../../../tests/fixtures/ai_providers.json");
+    let fixtures: Vec<serde_json::Value> = serde_json::from_str(raw).expect("fixture json");
+    assert_eq!(fixtures.len(), 10, "expected all built-in AI providers");
+    for fixture in fixtures {
+        let id = fixture["id"].as_str().unwrap();
+        let curl = fixture["curl"].as_str().unwrap();
+        let template = parse_curl(curl).unwrap_or_else(|e| panic!("{id}: {}", e.message));
+        assert!(
+            template.url.starts_with("https://") || template.url.starts_with("http://localhost"),
+            "{id}: {}",
+            template.url
+        );
+        assert_eq!(template.method, "POST", "{id}");
+        assert!(
+            template
+                .headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("authorization")
+                    || name.eq_ignore_ascii_case("x-api-key")),
+            "{id}: no auth header in {:?}",
+            template.headers.keys().collect::<Vec<_>>()
+        );
+        let body = template.body.expect("body");
+        assert!(body.get("messages").is_some(), "{id}: no messages in body");
+        assert!(template.response_content_path.is_none());
+        assert!(fixture["responseContentPath"]
+            .as_str()
+            .is_some_and(|path| !path.is_empty()));
+    }
+}
+
+#[test]
+fn parse_curl_handles_headers_quotes_and_line_continuations() {
+    let curl = r#"curl -X POST "https://api.example.com/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  -H 'x-api-key: test-key-1234' \
+  -d '{"model": "m", "messages": [{"role": "user", "content": "hi"}]}'"#;
+    let template = parse_curl(curl).unwrap();
+    assert_eq!(template.url, "https://api.example.com/v1/chat/completions");
+    assert_eq!(template.headers.get("x-api-key").unwrap(), "test-key-1234");
+    assert_eq!(template.body.unwrap()["model"], "m");
+
+    assert!(parse_curl("curl https://api.example.com -d '{not json'").is_err());
+    assert!(parse_curl("curl \"https://example.com").is_err());
+    assert!(parse_curl("curl -H \"NoColon\" https://api.example.com").is_err());
+}
+
+const BYOK_CURL_TEMPLATE: &str = r#"curl -X POST https://api.example.com/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer LITERAL_KEY" \
+  -d '{"model":"gpt-x","messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{TEXT}}"}]}'"#;
+
+#[tokio::test]
+async fn legacy_import_byok_extracts_literal_key_and_cleans_variables() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let key = "byok-secret-abcd1234";
+    let curl = BYOK_CURL_TEMPLATE.replace("LITERAL_KEY", key);
+    let providers = serde_json::json!([{
+        "id": "byok1",
+        "name": "My BYOK",
+        "curl": curl,
+        "responseContentPath": "choices[0].message.content",
+        "streaming": true,
+        "byok": {"baseUrl": "https://api.example.com/v1", "apiKey": key, "model": "gpt-x"}
+    }])
+    .to_string();
+    let variables = serde_json::json!({
+        "byok1": {"API_KEY": key, "MODEL": "gpt-x"}
+    })
+    .to_string();
+
+    let report = import_legacy_ai(&pool, &store, &import(&providers, &variables, "byok1"))
+        .await
+        .unwrap();
+    assert!(!report.already_imported);
+    assert!(report.imported.contains(&"byok1".to_string()));
+    assert!(
+        report.needs_reentry.is_empty(),
+        "{:?}",
+        report.needs_reentry
+    );
+
+    let detail = get_provider(&pool, &store, "byok1")
+        .await
+        .unwrap()
+        .expect("provider stored");
+    assert!(detail.summary.has_secret);
+    assert_eq!(detail.summary.secret_mask.as_deref(), Some("****1234"));
+    assert_eq!(
+        detail
+            .template
+            .as_ref()
+            .unwrap()
+            .response_content_path
+            .as_deref(),
+        Some("choices[0].message.content")
+    );
+    assert_eq!(detail.variables.get("MODEL").unwrap(), "gpt-x");
+    assert!(!detail.variables.contains_key("API_KEY"));
+
+    let detail_wire = serde_json::to_string(&detail).unwrap();
+    assert!(!detail_wire.contains(key), "detail leaked the key");
+    let template_wire = serde_json::to_string(&detail.template).unwrap();
+    assert!(
+        !template_wire.contains(key),
+        "stored template leaked the key"
+    );
+    assert!(template_wire.contains("{{API_KEY}}"));
+
+    match read_provider_secret(&store, "byok1").unwrap() {
+        SecretState::Bound { secret, origin } => {
+            assert_eq!(secret, key);
+            assert!(!origin.is_empty(), "secret must be origin-bound");
+        }
+        other => panic!("unexpected secret state: {other:?}"),
+    }
+
+    // The legacy variables setting no longer contains the secret value.
+    let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+    let vars_setting = snapshot.values[settings::keys::AI_PROVIDER_VARIABLES].to_string();
+    assert!(
+        !vars_setting.contains(key),
+        "settings leaked the key: {vars_setting}"
+    );
+    assert_eq!(
+        snapshot.values[settings::keys::SELECTED_AI_PROVIDER],
+        "byok1"
+    );
+
+    // Second run is a no-op.
+    let again = import_legacy_ai(&pool, &store, &import(&providers, &variables, "other"))
+        .await
+        .unwrap();
+    assert!(again.already_imported);
+    assert!(again.imported.is_empty());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_handles_literal_and_placeholder_custom_curls_and_skips_corrupt() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let literal_key = "literal-key-abcd1234";
+    let literal_curl = format!(
+        r#"curl https://api.custom.example/v1/chat/completions -H "Authorization: Bearer {literal_key}" -d '{{"model":"m","messages":[]}}'"#
+    );
+    let placeholder_curl = r#"curl https://api.other.example/v1/chat/completions -H "Authorization: Bearer {{API_KEY}}" -d '{"model":"m","messages":[]}'"#;
+    let providers = serde_json::json!([
+        {"id": "c1", "curl": literal_curl, "responseContentPath": "choices[0].message.content", "streaming": false},
+        {"id": "c2", "curl": placeholder_curl, "streaming": false},
+        {"id": "c3", "curl": "curl -d '{broken json'", "streaming": false}
+    ])
+    .to_string();
+    let variables = serde_json::json!({
+        "c1": {"MODEL": "m"},
+        "c2": {"API_KEY": "placeholder-key-abcd1234", "MODEL": "m"}
+    })
+    .to_string();
+
+    let report = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert_eq!(report.skipped, vec!["c3".to_string()]);
+    assert!(report.imported.contains(&"c1".to_string()));
+    assert!(report.imported.contains(&"c2".to_string()));
+    assert!(
+        report.needs_reentry.is_empty(),
+        "{:?}",
+        report.needs_reentry
+    );
+
+    let c1 = get_provider(&pool, &store, "c1").await.unwrap().unwrap();
+    assert!(c1.summary.has_secret);
+    let c1_template = serde_json::to_string(&c1.template).unwrap();
+    assert!(!c1_template.contains(literal_key), "c1 template leaked key");
+    assert!(c1_template.contains("Bearer {{API_KEY}}"));
+
+    let c2 = get_provider(&pool, &store, "c2").await.unwrap().unwrap();
+    assert!(c2.summary.has_secret);
+    let c2_template = serde_json::to_string(&c2.template).unwrap();
+    assert!(c2_template.contains("Bearer {{API_KEY}}"));
+    assert_eq!(c2.variables.get("MODEL").map(String::as_str), Some("m"));
+    assert!(!c2.variables.contains_key("API_KEY"));
+
+    assert!(get_provider(&pool, &store, "c3").await.unwrap().is_none());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_flags_needs_reentry_when_the_secret_is_missing_or_ambiguous() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let missing_key_curl = r#"curl https://api.missing.example/v1/chat/completions -H "Authorization: Bearer {{API_KEY}}" -d '{"model":"m"}'"#;
+    let ambiguous_curl = r#"curl https://api.two.example/v1 -H "Authorization: Bearer first-secret-abcd" -H "x-api-key: second-secret-wxyz" -d '{"model":"m"}'"#;
+    let providers = serde_json::json!([
+        {"id": "p-missing", "curl": missing_key_curl},
+        {"id": "p-ambiguous", "curl": ambiguous_curl}
+    ])
+    .to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&providers, "{}", ""))
+        .await
+        .unwrap();
+    assert!(report.imported.contains(&"p-missing".to_string()));
+    assert!(report.imported.contains(&"p-ambiguous".to_string()));
+    assert!(report.needs_reentry.contains(&"p-missing".to_string()));
+    assert!(report.needs_reentry.contains(&"p-ambiguous".to_string()));
+
+    let missing = get_provider(&pool, &store, "p-missing")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!missing.summary.has_secret);
+    assert!(missing.summary.needs_reentry);
+    let ambiguous = get_provider(&pool, &store, "p-ambiguous")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!ambiguous.summary.has_secret);
+    assert!(ambiguous.summary.needs_reentry);
+    // Even ambiguous literal secrets must not remain in the stored template.
+    let ambiguous_template = serde_json::to_string(&ambiguous.template).unwrap();
+    assert!(!ambiguous_template.contains("first-secret-abcd"));
+    assert!(!ambiguous_template.contains("second-secret-wxyz"));
+    cleanup(pool, path).await;
+}

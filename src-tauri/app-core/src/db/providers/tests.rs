@@ -1,0 +1,204 @@
+use super::*;
+use crate::db::test_support::{cleanup, test_pool};
+use crate::secrets::{MemoryClipboard, MemorySecretStore};
+use crate::template::ProviderTemplate;
+
+use serde_json::json;
+
+const KEY: &str = "unit-test-key-1234";
+
+fn template(url: &str) -> ProviderTemplate {
+    ProviderTemplate {
+        method: "POST".into(),
+        url: url.into(),
+        headers: BTreeMap::new(),
+        body: Some(json!({
+            "model": "{{MODEL}}",
+            "messages": [{"role": "user", "content": "{{TEXT}}"}]
+        })),
+        response_content_path: Some("choices[0].message.content".into()),
+        streaming: true,
+    }
+}
+
+fn input(id: &str, url: &str, api_key: Option<&str>) -> ProviderSaveInput {
+    ProviderSaveInput {
+        id: id.into(),
+        kind: "ai".into(),
+        name: "Test AI".into(),
+        template: Some(template(url)),
+        variables: BTreeMap::from([("MODEL".to_string(), "gpt-test".to_string())]),
+        supports_images: Some(true),
+        streaming: true,
+        api_key: api_key.map(str::to_string),
+    }
+}
+
+#[tokio::test]
+async fn save_list_get_roundtrip_never_exposes_the_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+
+    let summary = save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+    assert!(summary.has_secret);
+    assert_eq!(summary.secret_mask.as_deref(), Some("****1234"));
+    assert!(!summary.needs_reentry);
+    assert_eq!(summary.kind, "ai");
+
+    let listed = list_providers(&pool, &store).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "p1");
+    assert!(!serde_json::to_string(&listed).unwrap().contains(KEY));
+
+    let detail = get_provider(&pool, &store, "p1").await.unwrap().unwrap();
+    assert_eq!(detail.summary.name, "Test AI");
+    assert_eq!(
+        detail.template.as_ref().unwrap().url,
+        "https://api.example.com/v1"
+    );
+    assert_eq!(detail.variables.get("MODEL").unwrap(), "gpt-test");
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(
+        !wire.contains(KEY),
+        "detail must never expose the raw secret"
+    );
+
+    assert!(get_provider(&pool, &store, "missing")
+        .await
+        .unwrap()
+        .is_none());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn origin_change_invalidates_the_secret_without_a_new_key() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+
+    let summary = save_provider(
+        &pool,
+        &store,
+        input("p1", "https://evil.example.com/v1", None),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !summary.has_secret,
+        "old key must not follow an origin change"
+    );
+    assert!(summary.secret_mask.is_none());
+    assert!(summary.needs_reentry);
+    assert!(!store.contains(&secrets::provider_secret_key("p1")));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn origin_change_with_a_new_key_rebinds_the_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+    let new_key = "second-key-9999";
+    let summary = save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api2.example.com/v1", Some(new_key)),
+    )
+    .await
+    .unwrap();
+    assert!(summary.has_secret);
+    assert!(!summary.needs_reentry);
+    assert_eq!(summary.secret_mask.as_deref(), Some("****9999"));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn same_origin_save_without_a_key_keeps_the_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    save_provider(&pool, &store, input("p1", "https://api.example.com/v1", Some(KEY)))
+        .await
+        .unwrap();
+    let mut again = input("p1", "https://api.example.com/v1", None);
+    again.name = "Renamed AI".into();
+    let summary = save_provider(&pool, &store, again).await.unwrap();
+    assert!(summary.has_secret);
+    assert!(!summary.needs_reentry);
+    assert!(!store.is_empty());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn delete_removes_row_secret_variables_vision_and_selected() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let clipboard = MemoryClipboard::new();
+    save_provider(&pool, &store, input("p1", "https://api.example.com/v1", Some(KEY)))
+        .await
+        .unwrap();
+    save_provider(&pool, &store, input("p2", "https://api.example.com/v1", Some(KEY)))
+        .await
+        .unwrap();
+    assert!(copy_provider_secret(&store, &clipboard, "p1").await.unwrap());
+    assert_eq!(clipboard.last_text().as_deref(), Some(KEY));
+    assert!(!copy_provider_secret(&store, &clipboard, "missing").await.unwrap());
+
+    crate::db::settings::set_setting(
+        &pool,
+        crate::db::settings::keys::AI_PROVIDER_VARIABLES,
+        &json!({"p1": {"MODEL": "a"}, "p2": {"MODEL": "b"}}),
+    )
+    .await
+    .unwrap();
+    crate::db::settings::set_setting(
+        &pool,
+        crate::db::settings::keys::VISION_OVERRIDES,
+        &json!({"p1::m": true, "p2::m": false}),
+    )
+    .await
+    .unwrap();
+    crate::db::settings::set_setting(
+        &pool,
+        crate::db::settings::keys::SELECTED_AI_PROVIDER,
+        &json!("p1"),
+    )
+    .await
+    .unwrap();
+    delete_provider(&pool, &store, "p1").await.unwrap();
+    assert!(get_provider(&pool, &store, "p1").await.unwrap().is_none());
+    assert!(get_provider(&pool, &store, "p2").await.unwrap().is_some());
+    let vars = crate::db::settings::get_setting(&pool, crate::db::settings::keys::AI_PROVIDER_VARIABLES)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(vars.get("p1").is_none() && vars.get("p2").is_some());
+    let vision = crate::db::settings::get_setting(&pool, crate::db::settings::keys::VISION_OVERRIDES)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(vision.get("p1::m").is_none() && vision.get("p2::m").is_some());
+    let selected = crate::db::settings::get_setting(&pool, crate::db::settings::keys::SELECTED_AI_PROVIDER)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected, json!(""));
+    cleanup(pool, path).await;
+}
