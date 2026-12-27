@@ -13,8 +13,8 @@ use hyperly_core::secrets::{Clipboard, KeyringSecretStore};
 
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
-    LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
-    UpdateSystemPromptInput,
+    LegacyImportReport, PruneOrphansResult, StartupRetentionResult, SystemPrompt, SystemPromptInput,
+    TranscriptEvent, UpdateSystemPromptInput,
 };
 use hyperly_core::{AppError, ErrorCode};
 use sqlx::SqlitePool;
@@ -42,6 +42,47 @@ async fn app_pool(app: &AppHandle) -> Result<SqlitePool, AppError> {
             format!("database {DB_URL} is not initialised"),
         )),
     }
+}
+
+/// Best-effort startup retention (SEC02): prune expired orphan transcript
+/// events/dead-letter audio (90-day rule) and enforce the newest-MAX_DEAD_LETTERS
+/// dead-letter cap. Never panics when the SQL plugin pool is unavailable.
+pub async fn run_startup_retention(app: &AppHandle) -> Option<StartupRetentionResult> {
+    let instances = app.try_state::<DbInstances>()?;
+    let pool = {
+        let guard = instances.0.read().await;
+        match guard.get(DB_URL) {
+            Some(DbPool::Sqlite(pool)) => pool.clone(),
+            _ => return None,
+        }
+    };
+    match db::transcripts::run_startup_retention(&pool, now_ms()).await {
+        Ok(result) => {
+            if result.events_pruned > 0
+                || result.orphan_dead_letters_pruned > 0
+                || result.overflow_dead_letters_pruned > 0
+            {
+                eprintln!(
+                    "[retention] pruned {} expired orphan event(s), {} expired orphan dead-letter row(s), {} overflow dead-letter row(s)",
+                    result.events_pruned,
+                    result.orphan_dead_letters_pruned,
+                    result.overflow_dead_letters_pruned
+                );
+            }
+            Some(result)
+        }
+        Err(error) => {
+            eprintln!("[retention] startup retention skipped: {}", error.message);
+            None
+        }
+    }
+}
+
+/// Spawn the startup retention pass without blocking app setup.
+pub fn spawn_startup_retention(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let _ = run_startup_retention(&app).await;
+    });
 }
 
 // ---------------------------------------------------------------------------
