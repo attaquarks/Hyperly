@@ -173,7 +173,7 @@ Rules:
 - Exit: all guards including new ones, tsc, cargo tests, E2E green.
 
 ### Q05 - Rust dead code, panic removal, log/capture/icon event fixes
-- Status: `[~]` reviewed locally (cargo 37/30/71 pass; guards 34/35 with only env aec timing flake; guard changes deliberate); pushed `m/05-rust-cleanup` @ 4792216; E2E run 52151426867 in progress
+- Status: `[x]` complete — E2E run 52151426867 both jobs green; merged at f3d457e (2026-12-27)
 - Owner: RUST1 · Branch: `m/05-rust-cleanup` · Depends: Q03
 - Scope:
   - Remove registered unused commands `manual_stop_continuous`,
@@ -197,7 +197,7 @@ Rules:
 - Exit: guards, cargo tests, E2E green.
 
 ### Q06 — TypeScript stale docs/dead code cleanup
-- Status: `[~]` reviewed locally (39/39 guards, tsc, build pass; no existing guard modified); pushed `m/06-fe-cleanup` @ 506af00; E2E run 52148007304 in progress
+- Status: `[~]` E2E run 52148007304: dev-mode PASS, embedded FAIL (reloadApp setTimeout 0 race -> WebDriver script timeout); FE2 fixing delay (500ms) on m/06-fe-cleanup
 - Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
 - Scope:
   - Verify no stale overlay-glass docs/types remain after G01 (OS acrylic /
