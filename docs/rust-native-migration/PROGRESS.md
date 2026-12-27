@@ -29,7 +29,15 @@
   FE2's next task after Q01.
 
 ## In progress
-### Current state 2026-12-28 (evening)
+### Current state 2026-12-28 (night)
+- Integration tip 2d5cc2e (pushed): F06 merge 3a0337c + duplicate LegacyImportReport fix 7fe4384 + H01 slice 1 + invoke fix 2d5cc2e. CI E2E: integration run 52176637383 green at 7fe4384; m/24 run 52177181437 green at 3561084.
+- H01 slice 2 (`rust-settings.spec.ts`, OC1 @ 976985f) pushed; CI run 52178185559 in progress. Next H01 slices: ai-gateway (after AI02), stt-service (after STT01), security-hygiene (after SEC).
+- F05 (FE2, `m/11-switch-transcript-store` @ 3cae867): reviewed incl. follow-ups (dropped duplicate E2E spec - H01 covers transcript commands; capability JSON compact). FE2 pinged to merge integration (H01 invoke fix), then coordinator pushes + dispatches CI.
+- F07 reassigned to new opencode worker OC2 (surface `surf-ce4dc1ac-ab81-43a7-90d5-ac1ff4dfaf1d`, worktree `Hyperly-wt\oc2`, branch `m/13-switch-settings` from 7fe4384).
+- RUST1 on AI01 (`m/15-ai-provider-secrets`, WIP secrets.rs/providers/tests); next AI02 (`m/16-ai-gateway`). FE2 queued for STT01 (`m/19-stt-service`) once AI01 lands.
+- Do not run local heavy builds/E2E (CI only).
+
+### Earlier state 2026-12-28 (evening)
 - F02 shared registry MERGED at 1de3415 (E2E run 52162864332 both jobs green).
 - F04 prompts/conversations to Rust MERGED at 0212a4b (E2E run 52163121672 both jobs green, includes rust-persistence.spec.ts).
 - H01 first slice (OC1): e2e/helpers/rust.ts (20 typed wrappers) + e2e/test/rust-transcripts.spec.ts; pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress.
