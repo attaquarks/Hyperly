@@ -7,11 +7,15 @@ import type { TYPE_PROVIDER } from "@/types";
 import {
   getCustomAiProviders,
   removeCustomAiProvider,
+  removeVisionOverridesForProvider,
 } from "@/lib/storage/ai-providers";
 import {
   getCustomSttProviders,
   removeCustomSttProvider,
 } from "@/lib/storage/stt-providers";
+import { removeProviderVariables } from "@/lib/storage/provider-variables";
+import { sttFallbackProviderId } from "@/lib/provider-state";
+import { SPEECH_TO_TEXT_PROVIDERS } from "@/config";
 
 /**
  * The user's saved custom (BYOK) providers, each with a red trash icon —
@@ -45,26 +49,47 @@ export const CustomProviderList = ({
       : selectedAIProvider?.provider;
 
   const remove = async (id: string) => {
-    try {
-      // If a live streaming session runs on this provider, stop it before the
-      // provider disappears from under it.
-      await invoke("configure_stt_streaming", { config: null });
-    } catch {
-      // Session teardown is best-effort.
+    // Only STT providers own a streaming session. Stop BOTH independent
+    // channels (Rust keys sessions by channel: "system" | "microphone") before
+    // the provider disappears from under them. AI deletes must never touch the
+    // STT sessions.
+    if (kind === "stt") {
+      for (const channel of ["system", "microphone"] as const) {
+        try {
+          await invoke("configure_stt_streaming", { config: null, channel });
+        } catch {
+          // Session teardown is best-effort.
+        }
+      }
     }
+
     const ok =
       kind === "stt"
         ? removeCustomSttProvider(id)
         : removeCustomAiProvider(id);
     if (!ok) return;
+
     if (selectedId === id) {
-      // Reset the selection so nothing references a deleted provider.
+      // Reset the selection so nothing references a deleted provider. STT
+      // falls back to the first built-in (the queue needs a live provider);
+      // AI clears to an explicit empty selection.
       if (kind === "stt") {
-        onSetSelectedSttProvider({ provider: "", variables: {} });
+        onSetSelectedSttProvider({
+          provider: sttFallbackProviderId(SPEECH_TO_TEXT_PROVIDERS),
+          variables: {},
+        });
       } else {
         onSetSelectedAIProvider({ provider: "", variables: {} });
       }
     }
+
+    // Clean every orphaned bit of state keyed by the deleted provider. This
+    // runs AFTER the selection setter: the setter may snapshot the previous
+    // selection's variables into the variable map, which would otherwise
+    // re-create the entry we are about to remove.
+    removeProviderVariables(kind, id);
+    removeVisionOverridesForProvider(id);
+
     loadData();
   };
 

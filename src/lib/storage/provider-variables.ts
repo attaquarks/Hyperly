@@ -49,3 +49,18 @@ export const setProviderVariables = (
   map[providerId] = { ...variables };
   safeLocalStorage.setItem(storageKey(kind), JSON.stringify(map));
 };
+
+/**
+ * Drop a deleted provider's saved variables so its (often secret) values never
+ * linger as an orphan in localStorage.
+ */
+export const removeProviderVariables = (
+  kind: ProviderKind,
+  providerId: string
+): void => {
+  if (!providerId) return;
+  const map = readMap(kind);
+  if (!(providerId in map)) return;
+  delete map[providerId];
+  safeLocalStorage.setItem(storageKey(kind), JSON.stringify(map));
+};

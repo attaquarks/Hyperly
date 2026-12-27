@@ -4,10 +4,17 @@ import {
   SPEECH_TO_TEXT_PROVIDERS,
   STORAGE_KEYS,
 } from "@/config";
-import { getPlatform, safeLocalStorage, updateCustomAiProvider } from "@/lib";
+import {
+  getPlatform,
+  safeLocalStorage,
+  updateCustomAiProvider,
+  resolveSavedAiSelection,
+  resolveSavedSttSelection,
+} from "@/lib";
 import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
 import {
   getProviderVariables,
+  removeProviderVariables,
   setProviderVariables,
 } from "@/lib/storage/provider-variables";
 import { buildByokProvider } from "@/lib/byok";
@@ -37,6 +44,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -220,7 +228,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
     setCustomSttProviders(sttList);
 
-    // Load selected AI provider
+    // Load selected AI provider. Resolve against the freshly loaded list — a
+    // saved id that no longer exists (deleted custom provider, or a stale
+    // selection from a previous run) is cleared, never resurrected.
     const savedSelectedAi = safeLocalStorage.getItem(
       STORAGE_KEYS.SELECTED_AI_PROVIDER
     );
@@ -228,17 +238,32 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       try {
         const parsed = JSON.parse(savedSelectedAi);
         if (parsed && typeof parsed === "object") {
-          setSelectedAIProvider({
+          const savedSelection = {
             provider: parsed.provider ?? "",
             variables: parsed.variables ?? {},
-          });
+          };
+          const resolved = resolveSavedAiSelection(savedSelection, [
+            ...AI_PROVIDERS,
+            ...aiList,
+          ]);
+          setSelectedAIProvider(resolved.selection);
+          if (resolved.changed) {
+            safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_AI_PROVIDER);
+            if (savedSelection.provider) {
+              removeProviderVariables("ai", savedSelection.provider);
+            }
+          }
         }
       } catch {
         console.warn("Failed to parse selected AI provider");
       }
     }
 
-    // Load selected STT provider
+    // Load selected STT provider. D9: a selection saved before
+    // Speechmatics/Rev.ai were removed (or for a deleted custom provider)
+    // falls back to the first built-in so the queue never throws "Speech
+    // provider config not found". Resolve against the freshly loaded sttList,
+    // NOT the stale customSttProviders state from this render's closure.
     const savedSelectedStt = safeLocalStorage.getItem(
       STORAGE_KEYS.SELECTED_STT_PROVIDER
     );
@@ -246,19 +271,30 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       try {
         const parsed = JSON.parse(savedSelectedStt);
         if (parsed && typeof parsed === "object") {
-          setSelectedSttProvider(
-            // D9: resolve a selection saved before Speechmatics/Rev.ai
-            // were removed to a provider that still exists, so the queue
-            // never throws "Speech provider config not found". Custom
-            // providers load above, so a saved custom id still resolves.
-            resolveSttSelection(
-              {
-                provider: parsed.provider ?? "",
-                variables: parsed.variables ?? {},
-              },
-              [...SPEECH_TO_TEXT_PROVIDERS, ...customSttProviders]
-            )
+          const savedSelection = {
+            provider: parsed.provider ?? "",
+            variables: parsed.variables ?? {},
+          };
+          const knownStt = [...SPEECH_TO_TEXT_PROVIDERS, ...sttList];
+          const resolved = resolveSavedSttSelection(
+            savedSelection,
+            knownStt,
+            SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
           );
+          setSelectedSttProvider(resolved.selection);
+          if (resolved.changed) {
+            if (savedSelection.provider) {
+              removeProviderVariables("stt", savedSelection.provider);
+            }
+            if (resolved.selection.provider) {
+              safeLocalStorage.setItem(
+                STORAGE_KEYS.SELECTED_STT_PROVIDER,
+                JSON.stringify(resolved.selection)
+              );
+            } else {
+              safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_STT_PROVIDER);
+            }
+          }
         }
       } catch {
         console.warn("Failed to parse selected STT provider");
@@ -378,6 +414,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     };
   }, []);
 
+  // Latest loadData for the storage listener (registered once). Without this
+  // ref the listener permanently closed over the first render's state.
+  const loadDataRef = useRef(loadData);
+  loadDataRef.current = loadData;
+
   // Listen to storage events for real-time sync (e.g., multi-tab)
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
@@ -397,7 +438,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         e.key === STORAGE_KEYS.CUSTOMIZABLE ||
         e.key === STORAGE_KEYS.SELECTED_AUDIO_DEVICES
       ) {
-        loadData();
+        loadDataRef.current();
       }
     };
     window.addEventListener("storage", handleStorageChange);
@@ -462,33 +503,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     ...customSttProviders,
   ];
 
-  /**
-   * Resolve a persisted STT selection against the providers that actually
-   * exist. D9 removed the Speechmatics/Rev.ai job APIs, so a stored
-   * selection of one of those no longer names anything - and the queue
-   * throws "Speech provider config not found" (then dead-letters every
-   * block) for an unknown id. Falling back to the first built-in provider
-   * keeps transcription working instead of crashing or silently transcribing
-   * with no provider. The stored variables (e.g. a saved api key) are kept.
-   */
-  const resolveSttSelection = (
-    saved: { provider: string; variables: Record<string, string> },
-    known: TYPE_PROVIDER[]
-  ): { provider: string; variables: Record<string, string> } => {
-    if (saved.provider && known.some((pr) => pr.id === saved.provider)) {
-      return saved;
-    }
-    const fallbackId =
-      SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? known[0]?.id ?? saved.provider;
-    if (saved.provider && saved.provider !== fallbackId) {
-      console.warn(
-        `Stored STT provider "${saved.provider}" no longer exists; ` +
-          `falling back to "${fallbackId}".`
-      );
-    }
-    return { provider: fallbackId, variables: saved.variables ?? {} };
-  };
-
   const onSetSelectedAIProvider = ({
     provider,
     variables,
@@ -508,7 +522,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       provider !== selectedAIProvider.provider && Object.keys(variables).length === 0
         ? getProviderVariables("ai", provider)
         : variables;
-    if (provider) setProviderVariables("ai", provider, nextVariables);
+    if (provider) {
+      setProviderVariables("ai", provider, nextVariables);
+    } else {
+      // Deleting the selected provider must not leave its id behind in
+      // storage (otherwise the next loadData resurrects the dead selection).
+      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_AI_PROVIDER);
+    }
 
     // Update supportsImages immediately when provider changes
     const selectedProvider = allAiProviders.find((p) => p.id === provider);
@@ -546,7 +566,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       provider !== selectedSttProvider.provider && Object.keys(variables).length === 0
         ? getProviderVariables("stt", provider)
         : variables;
-    if (provider) setProviderVariables("stt", provider, nextVariables);
+    if (provider) {
+      setProviderVariables("stt", provider, nextVariables);
+    } else {
+      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_STT_PROVIDER);
+    }
 
     setSelectedSttProvider({ provider, variables: nextVariables });
   };

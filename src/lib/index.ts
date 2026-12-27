@@ -3,6 +3,7 @@ export * from "./version";
 export * from "./functions";
 export * from "./curl-validator";
 export * from "./provider-template";
+export * from "./provider-state";
 export * from "./platform-instructions";
 export * from "./database";
 export * from "./chat-constants";
