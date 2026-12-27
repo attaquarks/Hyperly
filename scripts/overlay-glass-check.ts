@@ -174,11 +174,26 @@ for (const selector of [".hyperly-overlay-header", ".hyperly-overlay-content"]) 
 
 const glassContent = ruleFor(css, ".glass-ambient .hyperly-overlay-content");
 expect(
-  /backdrop-filter:\s*blur\(/.test(glassContent) &&
-    /-webkit-backdrop-filter:\s*blur\(/.test(glassContent),
+  /backdrop-filter:\s*blur\(/.test(glassContent),
   "global.css .glass-ambient .hyperly-overlay-content",
-  "glass-on content needs a scoped backdrop-filter sampling the ambient layer"
+  "glass-on content needs a standard backdrop-filter sampling the ambient layer"
 );
+// Lightning CSS (Tailwind v4/Vite) drops the standard declaration when a
+// prefixed duplicate follows it, leaving only `-webkit-backdrop-filter`, which
+// WebView2/Chromium ignores. Write the standard property only.
+expect(
+  !/-webkit-backdrop-filter\s*:/.test(css),
+  "global.css",
+  "no -webkit-backdrop-filter declarations may remain (Lightning CSS would drop the standard backdrop-filter)"
+);
+for (const selector of [".glass-card", ".glass-popover"]) {
+  const block = ruleFor(css, selector);
+  expect(
+    /backdrop-filter:\s*blur\(/.test(block),
+    `global.css ${selector}`,
+    "standard backdrop-filter declaration is required (no prefixed duplicate)"
+  );
+}
 
 // ---------------------------------------------------------------------------
 // 4. Wiring: OverlayChrome renders the layer only when ambientGlass is on,
