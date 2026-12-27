@@ -143,7 +143,10 @@ export const AI_PROVIDERS = [
 export const MODEL_LIST_OVERRIDES: Record<
   string,
   {
-    url: (apiKey: string) => string;
+    url: () => string;
+    /** Header that carries the API key for overrides authenticated by header
+     *  (never interpolate a key into the URL query). */
+    apiKeyHeader?: string;
     listPath: string;
     idPath: string;
     stripPrefix?: string;
@@ -151,8 +154,8 @@ export const MODEL_LIST_OVERRIDES: Record<
   } | null
 > = {
   gemini: {
-    url: (apiKey) =>
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
+    url: () => "https://generativelanguage.googleapis.com/v1beta/models",
+    apiKeyHeader: "x-goog-api-key",
     listPath: "models",
     idPath: "name",
     stripPrefix: "models/",

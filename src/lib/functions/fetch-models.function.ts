@@ -29,9 +29,21 @@ const deriveModelsUrl = (chatUrl: string): string | null => {
  * with a different shape carry an entry in MODEL_LIST_OVERRIDES, and a `null`
  * override means the provider has no list endpoint (`unsupported`).
  */
+export type FetchModelsOptions = {
+  /** Abort the request after this many ms (default 15 s). */
+  timeoutMs?: number;
+  /** Caller cancellation signal (e.g. component unmount). */
+  signal?: AbortSignal;
+  /** Injectable fetch for guards (defaults to Tauri fetch for http(s)). */
+  fetchImpl?: typeof globalThis.fetch;
+};
+
+const DEFAULT_MODELS_TIMEOUT_MS = 15_000;
+
 export const fetchProviderModels = async (
   provider: TYPE_PROVIDER,
-  variables: Record<string, string>
+  variables: Record<string, string>,
+  options: FetchModelsOptions = {}
 ): Promise<FetchModelsResult> => {
   const override = provider.id ? MODEL_LIST_OVERRIDES[provider.id] : undefined;
   if (override === null) {
@@ -56,6 +68,10 @@ export const fetchProviderModels = async (
       value,
     ])
   );
+  const apiKeyEntry = Object.entries(variables || {}).find(
+    ([key]) => key.toLowerCase() === "api_key"
+  );
+  const apiKey = (apiKeyEntry?.[1] ?? "").trim();
 
   // Reuse the provider curl's own headers so its auth scheme (Bearer,
   // x-api-key, …) carries over. Headers whose variables were never filled
@@ -70,9 +86,26 @@ export const fetchProviderModels = async (
       delete headers[key];
     }
   }
+  if (override?.apiKeyHeader) {
+    // The override defines the auth header itself (e.g. Gemini's native
+    // model list): drop the chat template's auth header so the key is sent
+    // once, in the documented header, never in the URL query.
+    for (const key of Object.keys(headers)) {
+      if (
+        ["authorization", "x-api-key", "api-key", "x-goog-api-key"].includes(
+          key.toLowerCase()
+        )
+      ) {
+        delete headers[key];
+      }
+    }
+    if (apiKey) {
+      headers[override.apiKeyHeader] = apiKey;
+    }
+  }
 
   const url = override
-    ? override.url(variables?.api_key ?? "")
+    ? override.url()
     : deriveModelsUrl(curlJson.url || "");
   if (!url) {
     return { status: "unsupported" };
@@ -81,12 +114,31 @@ export const fetchProviderModels = async (
   const listPath = override?.listPath ?? "data";
   const idPath = override?.idPath ?? "id";
 
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MODELS_TIMEOUT_MS;
+  const controller = new AbortController();
+  let didTimeout = false;
+  const timeoutId = setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
+  const callerSignal = options.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
   try {
     // Same fetch split as fetchAIResponse: the Tauri client for http(s) URLs, so
     // the request is issued from Rust and is not subject to the WebView's CORS
     // enforcement (R4).
-    const fetchFunction = url.includes("http") ? tauriFetch : fetch;
-    const response = await fetchFunction(url, { method: "GET", headers });
+    const fetchFunction =
+      options.fetchImpl ?? (url.includes("http") ? tauriFetch : fetch);
+    const response = await fetchFunction(url, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
     if (!response.ok) {
       return {
         status: "error",
@@ -127,9 +179,24 @@ export const fetchProviderModels = async (
     }
     return { status: "ok", models };
   } catch (error) {
+    if (didTimeout) {
+      return {
+        status: "error",
+        message: `Model list request timed out after ${timeoutMs} ms.`,
+      };
+    }
+    if (callerSignal?.aborted) {
+      return {
+        status: "error",
+        message: "Model list request was cancelled.",
+      };
+    }
     return {
       status: "error",
       message: error instanceof Error ? error.message : "Unknown network error",
     };
+  } finally {
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
   }
 };

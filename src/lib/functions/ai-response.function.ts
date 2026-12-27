@@ -105,35 +105,55 @@ export async function* fetchAIResponse(params: {
     let bodyObj: any = curlJson.data
       ? JSON.parse(JSON.stringify(curlJson.data))
       : {};
+
+    // Provider variables + the system prompt are substituted into the request
+    // TEMPLATE first. Conversation content (history, user text, images) is
+    // inserted AFTER substitution and is data: it is never scanned for
+    // {{...}} placeholders. Content placeholders stay reserved for insertion.
+    const contentPlaceholders = new Set(["TEXT", "IMAGE", "AUDIO"]);
+    const allVariables: Record<string, string> = {
+      ...Object.fromEntries(
+        Object.entries(selectedProvider.variables)
+          .filter(([key]) => !contentPlaceholders.has(key.toUpperCase()))
+          .map(([key, value]) => [key.toUpperCase(), value])
+      ),
+      SYSTEM_PROMPT: enhancedSystemPrompt || "",
+    };
+
+    // Disambiguate BEFORE variable substitution: a system prompt that itself
+    // contains `{{TEXT}}`/`{{IMAGE}}` must not turn the system message into the
+    // user-content template slot.
     const messagesKey = Object.keys(bodyObj).find((key) =>
       ["messages", "contents", "conversation", "history"].includes(key)
     );
+    const originalMessages =
+      messagesKey && Array.isArray(bodyObj[messagesKey])
+        ? bodyObj[messagesKey]
+        : null;
+    const userMessageTemplateIndex = originalMessages
+      ? originalMessages.findIndex((m: any) =>
+          JSON.stringify(m).includes("{{TEXT}}")
+        )
+      : -1;
+
+    bodyObj = deepVariableReplacer(bodyObj, allVariables);
+    const url = deepVariableReplacer(curlJson.url || "", allVariables);
+    const headers: Record<string, string> = deepVariableReplacer(
+      curlJson.header || {},
+      allVariables
+    );
+    headers["Content-Type"] = "application/json";
 
     if (messagesKey && Array.isArray(bodyObj[messagesKey])) {
       const finalMessages = buildDynamicMessages(
         bodyObj[messagesKey],
         history,
         userMessage,
-        imagesBase64
+        imagesBase64,
+        userMessageTemplateIndex
       );
       bodyObj[messagesKey] = finalMessages;
     }
-
-    const allVariables = {
-      ...Object.fromEntries(
-        Object.entries(selectedProvider.variables).map(([key, value]) => [
-          key.toUpperCase(),
-          value,
-        ])
-      ),
-      SYSTEM_PROMPT: enhancedSystemPrompt || "",
-    };
-
-    bodyObj = deepVariableReplacer(bodyObj, allVariables);
-    let url = deepVariableReplacer(curlJson.url || "", allVariables);
-
-    const headers = deepVariableReplacer(curlJson.header || {}, allVariables);
-    headers["Content-Type"] = "application/json";
 
     if (provider?.streaming) {
       if (typeof bodyObj === "object" && bodyObj !== null) {
@@ -218,7 +238,77 @@ export async function* fetchAIResponse(params: {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
+    const contentPath = provider?.responseContentPath || "";
     let buffer = "";
+    let pendingData: string[] = [];
+
+    const tryParseData = (
+      payload: string
+    ): { valid: boolean; deltas: string[] } => {
+      const trimmed = payload.trim();
+      if (!trimmed) return { valid: false, deltas: [] };
+      if (trimmed === "[DONE]") return { valid: true, deltas: [] };
+      try {
+        const parsed = JSON.parse(trimmed);
+        const delta = getStreamingContent(parsed, contentPath);
+        return { valid: true, deltas: delta ? [delta] : [] };
+      } catch {
+        return { valid: false, deltas: [] };
+      }
+    };
+
+    const dispatchPending = (): string[] => {
+      if (pendingData.length === 0) return [];
+      const joined = pendingData.join("\n");
+      pendingData = [];
+      const whole = tryParseData(joined);
+      if (whole.valid) return whole.deltas;
+      // Some providers send one complete JSON object per data: line without
+      // blank-line separators; keep those tokens instead of dropping them.
+      const deltas: string[] = [];
+      for (const line of joined.split("\n")) {
+        const part = tryParseData(line);
+        if (part.valid) deltas.push(...part.deltas);
+      }
+      return deltas;
+    };
+
+    const consumeLine = (rawLine: string): string[] => {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (line === "") return dispatchPending();
+      if (line.startsWith("data:")) {
+        let data = line.slice(5);
+        if (data.startsWith(" ")) data = data.slice(1);
+        pendingData.push(data);
+        // Emit as soon as the accumulated data is valid JSON: single-line
+        // events stream token-by-token without waiting for a blank line, and
+        // multiline data fields accumulate until they form valid JSON.
+        const attempt = tryParseData(pendingData.join("\n"));
+        if (attempt.valid) {
+          pendingData = [];
+          return attempt.deltas;
+        }
+      }
+      return [];
+    };
+
+    const consumeBuffer = (flush: boolean): string[] => {
+      const deltas: string[] = [];
+      let newlineIndex: number;
+      while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
+        const rawLine = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        deltas.push(...consumeLine(rawLine));
+      }
+      if (flush) {
+        if (buffer.length > 0) {
+          deltas.push(...consumeLine(buffer));
+          buffer = "";
+        }
+        deltas.push(...dispatchPending());
+      }
+      return deltas;
+    };
 
     while (true) {
       // Check if aborted
@@ -245,7 +335,13 @@ export async function* fetchAIResponse(params: {
         );
       }
       const { done, value } = readResult;
-      if (done) break;
+      if (done) {
+        // Flush incomplete UTF-8, the final buffered line and any pending
+        // multiline/event data that lacked a trailing newline/blank line.
+        buffer += decoder.decode();
+        for (const delta of consumeBuffer(true)) yield delta;
+        break;
+      }
 
       // Check if aborted before processing
       if (signal?.aborted) {
@@ -254,27 +350,7 @@ export async function* fetchAIResponse(params: {
       }
 
       buffer += decoder.decode(value, { stream: true });
-
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) {
-        if (line.startsWith("data:")) {
-          const trimmed = line.substring(5).trim();
-          if (!trimmed || trimmed === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(trimmed);
-            const delta = getStreamingContent(
-              parsed,
-              provider?.responseContentPath || ""
-            );
-            if (delta) {
-              yield delta;
-            }
-          } catch (e) {
-            // Ignore parsing errors for partial JSON chunks
-          }
-        }
-      }
+      for (const delta of consumeBuffer(false)) yield delta;
     }
   } catch (error) {
     throw new Error(
