@@ -421,6 +421,13 @@ pub fn run() {
             db::commands::transcript_list_dead_letters,
             db::commands::transcript_prune_orphans,
             db::commands::transcript_count_events,
+            db::commands::settings_get_all,
+            db::commands::settings_set,
+            db::commands::settings_reset,
+            db::commands::settings_clear_dead_letter_audio,
+            db::commands::state_import_legacy,
+            db::commands::sync_mic_consent,
+            db::commands::open_conversation_in_overlay,
         ])
         .setup(|app| {
             // Remove registrations left by releases that supported autostart.

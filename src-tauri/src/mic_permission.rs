@@ -42,11 +42,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// so a fresh install cannot capture before the prompt has been answered.
 static MIC_CONSENT: AtomicBool = AtomicBool::new(false);
 
+/// Apply a consent decision to the in-process gate without side effects
+/// (used by the settings store boot sync and the `mic_consent` setting).
+pub fn apply_mic_consent(granted: bool) {
+    MIC_CONSENT.store(granted, Ordering::SeqCst);
+}
+
 /// Records the in-app consent answer. Exposed to the frontend as the
 /// `set_mic_consent` Tauri command (see `generate_handler!` in lib.rs).
 #[tauri::command]
 pub fn set_mic_consent(granted: bool) {
-    MIC_CONSENT.store(granted, Ordering::SeqCst);
+    apply_mic_consent(granted);
     eprintln!(
         "[mic] consent {}",
         if granted { "granted" } else { "revoked" }
