@@ -431,7 +431,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
-- Status: `[~]` AI01 complete on branch `m/15-ai-provider-secrets` (RUST1; commits 4796a67 + de18029; hyperly-core 103 tests, 41 guards); merging integration to resolve commands.rs before coordinator push/CI
+- Status: `[~]` AI01 branch `m/15-ai-provider-secrets` @ bf4a84c (merged integration; 121 core tests, 44 guards); pushed, CI E2E run 52182800703 in progress
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
