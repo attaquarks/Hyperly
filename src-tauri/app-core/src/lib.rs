@@ -14,6 +14,7 @@
 //! - [`template`] — structured provider request templates with content isolation
 
 pub mod config;
+pub mod db;
 pub mod error;
 pub mod json_path;
 pub mod net;
