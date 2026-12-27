@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "wdio run ./wdio.conf.ts",
-    "test:smoke": "wdio run ./wdio.conf.ts --spec ./test/smoke.spec.ts"
+    "test:smoke": "wdio run ./wdio.conf.ts --spec ./test/smoke.spec.ts",
+    "test:harness": "wdio run ./wdio.conf.ts --spec ./test/harness.spec.ts"
   },
   "devDependencies": {
     "@wdio/cli": "^9.32.0",
