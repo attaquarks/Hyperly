@@ -3,7 +3,7 @@
 ## Fixed endpoints / commands
 - Coordinator pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d`
 - RUST1 pane surface: `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\rust1`)
-- FE2 pane surface: `surf-4e3f8325-548e-4d0c-ac22-43c4b97951be` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\fe2`)
+- FE2 pane surface: `surf-ed4a7b1d-17e0-496e-89f8-1940af77a83d` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\fe2`; previous surface `surf-4e3f8325-548e-4d0c-ac22-43c4b97951be` closed)
 - OC1 pane surface: `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` (opencode worker, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\oc1`; `npm ci` in progress there)
 - Coordinator worktree: `C:\Users\Atta\Documents\Projects\Hyperly-wt\coord` (branch `migration/rust-native`)
 - Integration remote: `origin/migration/rust-native`
