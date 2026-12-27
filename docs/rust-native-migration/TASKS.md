@@ -1,0 +1,488 @@
+# Task Board — Rust-Native Migration
+
+Legend: `[ ]` planned, `[~]` in progress, `[x]` merged into `migration/rust-native`,
+`[!]` blocked. Workers only work on their assigned active task; coordinator
+updates this file after verification/merge.
+
+Rules:
+- Every task branch is cut from current `migration/rust-native` (or latest
+  dependency branch if explicitly told) in the worker's own worktree.
+- TDD: add failing test/guard/E2E assertion first where practical. Never weaken a
+  guard; port the invariant and assert the old path is gone.
+- Coordinator runs local checks, pushes the task branch, dispatches the real-app
+  E2E workflow, then merges `--no-ff`.
+- No task touches `main`.
+
+---
+
+## Phase 0 — Safety net and quick fixes
+
+### Q01 — E2E mock-provider harness and guard step in desktop E2E
+- Owner: FE2 · Branch: `m/01-e2e-harness` · Depends: none
+- Scope:
+  - `e2e/helpers/mock-provider-server.ts`: Node `http` server on `127.0.0.1:0`
+    with configurable routes and request recording:
+    - `GET /v1/models` -> OpenAI-like `{data:[{id}]}`
+    - `POST /v1/chat/completions` -> JSON response or SSE stream (configurable
+      delay/chunks/error/status)
+    - `POST /v1/audio/transcriptions` -> multipart capture; JSON or plain text
+    - `GET /__requests` or exported recorded requests for assertions
+  - `e2e/helpers/app.ts`: shared helpers for window focus, `invoke`, localStorage
+    read/write/clear/reload, unique test provider ids, artifact screenshots.
+  - `e2e/test/harness.spec.ts`: starts server, exercises routes from Node, and
+    verifies the running app still answers (`get_app_version`). No app network
+    call required yet.
+  - `.github/workflows/desktop-e2e.yml`: add a `npm run guards` step before the
+    frontend build so branch-dispatched E2E proves guards too. Keep both jobs.
+- Tests: new spec runs in real app; existing smoke/providers remain green;
+  `npm run guards`, `npx tsc --noEmit`, cargo tests.
+- Exit: E2E workflow dispatched on branch passes both jobs and logs show guards
+  step executed.
+
+### Q02 — Provider/state frontend bug fixes
+- Owner: FE2 · Branch: `m/02-provider-state-fixes` · Depends: Q01
+- Scope:
+  - Fix `CustomProviderList.remove`: stop STT streaming sessions with explicit
+    `channel: "system"` and `"microphone"` (never call for AI deletes); remove
+    selected provider id, provider variable map entry, and vision overrides for
+    the deleted provider.
+  - Fix `app.context.loadData` stale `customSttProviders` when validating saved
+    STT selection (use freshly loaded `sttList`; fix stale `loadData` closure in
+    storage listener or remove listener once Rust sync exists).
+  - Stop writing/preserving selected provider ids when provider is deleted;
+    if saved selection no longer exists, clear it cleanly.
+  - Fix `useSettings` variables refresh dependency (selected provider definition
+    or loadData revision, not just id).
+  - Fix `useWindow` focus listener async disposal guard.
+  - Remove duplicate shortcut sync in `useApp` (keep single owner in
+    `app.context`).
+  - Keep `overlay_surface_state` untouched (E2E uses it).
+- Tests: add `scripts/provider-state-check.ts` driving pure helpers with mocked
+  localStorage/fetch or source assertions for deletion cleanup/selection
+  resolution; add E2E in `providers.spec.ts` or new `provider-state.spec.ts`:
+  save custom STT provider, select it, reload, selection survives; delete
+  selected provider -> fallback + stored variables removed from localStorage.
+- Exit: guards incl. new guard, tsc, cargo tests, both E2E jobs green.
+
+### Q03 — Rust probe/URL/redaction/streaming-input hardening
+- Owner: RUST1 · Branch: `m/03-rust-transport-hardening` · Depends: F01
+- Scope:
+  - Move/reuse URL policy + redaction + JSON path from `hyperly-core` (F01) in
+    `byok.rs`, `custom_stt.rs`, and `streaming-stt` where practical.
+  - `byok.rs`: derive probe API root from the successful discovery URL (strip
+    `/models`) so `/v1` and bare bases both work for AI and STT; lowercase `kind`;
+    reject unsupported schemes; loopback HTTP allowed, non-loopback HTTP rejected
+    or flagged (matching chosen policy); same-origin redirect policy; redact key
+    in all error paths; add local mock tests for URL derivation/redirect/error.
+  - `custom_stt.rs`: path parser supports `a.b[0].c` and `a.0.c`; redact JSON
+    parse/no-text errors; validate URL userinfo rejected; validate header names
+    (no CRLF/control chars); parse/validate JSON template safely (substitute
+    strings as JSON values, reject invalid template); cap response sizes.
+  - `streaming-stt`: apply `wss`/`ws` loopback policy to ALL protocols (not just
+    custom); parse host instead of `contains("openai.com")` protocol sniff;
+    redact `api_key` in connect/init/provider errors; do not echo key-bearing URL
+    in status events; improve `detect_streaming_support` false-positive (require
+    a valid init handshake or label message honestly if only transport works).
+  - `lib.rs` commands: validate channel is `"system"`/`"microphone"`; cap
+    `feed_stt_streaming_audio` decoded byte size (e.g. matching 25 MB audio cap or
+    tighter chunk cap); typed errors stay `Result<_, String>` until F01 AppError
+    adoption where clean.
+  - Rust unit tests for all above; add/update guard `stt-typed-result` unaffected.
+- Exit: cargo tests, guards, E2E green.
+
+### Q04 — TypeScript transport correctness and immediate secret-expansion fix
+- Owner: FE2 · Branch: `m/04-ts-transport-correctness` · Depends: Q02
+- Scope:
+  - Split template variable substitution from conversation content: ensure user
+    text, history, and system prompt containing `{{API_KEY}}`/`{{MODEL}}` are
+    never expanded; provider-variable replacement uses literal replacement (no
+    `$` replacement semantics); preserve current provider templates.
+  - Fix SSE parser in `fetchAIResponse` to process final buffered line/multiline
+    data without trailing newline.
+  - `fetch-models.ts`: Gemini/override API keys must not be interpolated into
+    URL query; use `x-goog-api-key` header (or equivalent documented header),
+    case-insensitive api key lookup; add AbortSignal timeout.
+  - `vision-probe`/connection test stay functional.
+  - Add `src/lib/open-external.ts` scheme allowlist helper and use it in
+    `Markdown` and `Sidebar` `openUrl` calls; reject non-http/https/mailto/tel
+    with clear error. (Final Rust command lands in SEC01.)
+  - Add/extend guards: `placeholder-isolation-check.ts` (secret placeholders in
+    user/history survive untouched; `$` values inserted literally);
+    `transport-correctness-check.ts` (SSE trailing buffer, multiline data,
+    model-list key not in URL, timeout abort); update `stt-typed-result-check`
+    only if signatures change.
+- Exit: all guards including new ones, tsc, cargo tests, E2E green.
+
+### Q05 — Rust dead code, panic removal, log/capture/icon event fixes
+- Owner: RUST1 · Branch: `m/05-rust-cleanup` · Depends: Q03
+- Scope:
+  - Remove registered unused commands `manual_stop_continuous`,
+    `get_vad_config`, `get_audio_sample_rate`, `get_input_devices`,
+    `toggle_dashboard` (and their dead internal event/args) — keep
+    `overlay_surface_state`, `get_registered_shortcuts`, etc.
+  - Fix `dead-continuous-mode-check.ts` deliberately: replace "manual-stop
+    exists" assertion with "manual-stop command/event are absent"; keep all
+    capture start/stop and partial cadence checks.
+  - `capture.rs`: replace `.lock().unwrap()` and `emit().unwrap()` with mapped
+    `Result` errors; drop unused `reason` payload drift on TS side (Q06).
+  - `shortcuts.rs`/`startup.rs`/audio backend: replace reachable panic paths
+    with `Result`/fallback where practical; tests/guards still pass.
+  - `window.rs::log_frontend`: cap message length, strip control chars, validate
+    level allowlist; test.
+  - Emit `handle-app-icon-on-hide/show` at the actual hide/show transitions (or
+    if product wants icon always shown on show, match existing listener intent);
+    add Rust/TS check.
+  - Fix legacy DB copy safety as part of F03 if not already (coordinate; if F03
+    not yet done, leave L14 to F03 and note).
+- Exit: guards, cargo tests, E2E green.
+
+### Q06 — TypeScript stale docs/dead code cleanup
+- Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
+- Scope:
+  - Fix overlay-glass comments/types: remove OS acrylic / `set_overlay_glass` /
+    `overlay-glass-status` claims; document CSS-only `glass` preference in
+    `customizable.storage.ts`, `types/context.type.ts`, `global.css` comment.
+  - Remove `{ reason }` arg from `close_overlay_window` invoke.
+  - Update `microphone.ts` docs to reflect WebView enumeration (no
+    `get_input_devices` command).
+  - Remove/retire dead `registerInputRef`/`globalInputRef` if no callers; remove
+    unreachable code in `validateAndProcessCurlProviders`; remove no-op
+    `.replace(/_/g, "_")`; unused `setByPath` if still unused.
+  - Remove legacy unused `SYSTEM_AUDIO_CONTEXT` / `useSystemPrompt` /
+    `contextContent` state and `SettingsPanel.tsx` if truly unused (verify no
+    imports) while keeping VAD settings UI elsewhere.
+  - Move bare `hyperly.aec.enabled` to a named storage key constant (update
+    guards deliberately if source-string pinned).
+- Exit: guards (updated deliberately where contract was superseded), tsc, E2E.
+
+---
+
+## Phase 1 — Core foundation
+
+### F01 — `hyperly-core` crate and pure primitives
+- Owner: RUST1 · Branch: `m/07-core-primitives` · Depends: none
+- Scope:
+  - Add workspace member `src-tauri/app-core` (`hyperly-core`, Tauri-free).
+  - Modules + tests: `error` (`AppError`/`ErrorCode`), `url_policy`
+    (http/https/ws/wss, loopback vs private-opt-in HTTP, userinfo reject,
+    same-origin redirect decision), `redact` (keys/URLs/body snippets),
+    `json_path` (JS getByPath parity incl. brackets/numeric segments),
+    `sse` (buffered, final line, multiline data, `[DONE]`, comments),
+    `template` (structured `ProviderTemplate`, literal variable substitution,
+    content isolation for user/history/system/image, missing-var errors),
+    `config` helper for loopback/private host classification (IPv4/IPv6/CIDR).
+  - Add `cargo test -p hyperly-core` to CI workflows (`ci.yml` and
+    `desktop-e2e.yml`), update `Cargo.lock`.
+- Tests: unit tests cover edge cases and parity fixtures; no behavior change yet.
+- Exit: cargo tests all workspace members, guards, tsc green.
+
+### F02 — Shared AI/STT registry single source of truth
+- Owner: RUST1 · Branch: `m/08-shared-registries` · Depends: F01
+- Scope:
+  - Move built-in AI provider metadata/templates (`ai-providers.constants.ts`)
+    and STT provider/model/language capability data (`stt.models.ts`,
+    `stt.languages.ts`, `stt.constants.ts`) plus model-list override descriptors
+    into `src-tauri/shared/*.json` (or one JSON) consumed by Rust serde and TS
+    imports/adapters.
+  - Convert `MODEL_LIST_OVERRIDES` function URLs to data descriptors; TS and
+    Rust both evaluate them.
+  - Keep TS public APIs (`AI_PROVIDERS`, `getSttProviderDefinition`,
+    `getDefaultSttModel`, etc.) stable so existing guards still drive the real
+    data. Add parity guard `registry-parity-check.ts` verifying Rust and TS see
+    identical provider/model/protocol ids.
+  - Rust registry loader with unit tests; serde camelCase.
+- Exit: all existing `stt-config-check`, `vision-support-check`, guards, cargo
+  tests, tsc, E2E green.
+
+### F03 — Rust SQLite repositories, migration 5, legacy DB copy safety
+- Owner: RUST1 · Branch: `m/09-rust-db-repos` · Depends: F01
+- Scope:
+  - Direct `sqlx` sqlite dependency matching `tauri-plugin-sql`; helper to
+    borrow `Pool<Sqlite>` from `tauri_plugin_sql::DbInstances` for
+    `sqlite:hyperly.db` (no second connection).
+  - Migration 5: `app_settings(key TEXT PRIMARY KEY, value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL)` and `providers(...)` with Up + Down.
+    Never edit migrations 1–4. Existing migration ledger must stay compatible.
+  - Repositories in `hyperly-core::db`: system prompts CRUD; conversations +
+    messages list/get/create/update/save/delete/deleteAll using real
+    transactions; transcript events/dead-letter/add/list/prune/count/cap.
+    Preserve migration-4 timestamp trigger behavior and existing IDs.
+  - Tauri command modules for these repos (typed camelCase DTOs; thin).
+  - Fix `migrate_legacy_database`: consistent SQLite copy/backup, do not mark
+    done if any required file fails, atomic marker write; test with temp fixture
+    including WAL/SHM.
+  - Rust tests against temp DB applying migrations 1–5; test real-copy guard
+    compatibility add migration 5 SQL check.
+- Exit: `cargo test -p hyperly-core` + app tests, guards (add migration 5
+  expectations to new checks without weakening originals), E2E green.
+
+### F04 — Switch system prompts and conversation persistence to Rust
+- Owner: FE2 · Branch: `m/10-switch-persistence-core` · Depends: F03
+- Scope:
+  - `src/lib/rust/db.ts` typed invoke wrappers. Replace TS SQL in
+    `chat-history.action.ts` and `system-prompt.action.ts` with Rust commands.
+    Keep returned shapes compatible or update callers cleanly.
+  - Move legacy `chat_history` localStorage migration to Rust import command
+    (reads payload from TS boot, idempotent; deletes after success).
+  - Preserve undo/retry semantics on save; `PendingSave` remains UI-side.
+  - Update `useSystemPrompts`/`useHistory`/hooks to new wrapper without changing
+    UI behavior.
+  - Guards: keep `persistence-integrity-check.ts` passing; add a Rust-owned
+    check/guard or extend it to assert Rust repository parity and legacy
+    migration; add E2E for prompt CRUD + conversation persist across restart.
+- Exit: guards, tsc, Rust tests, E2E only green.
+
+### F05 — Switch transcript store and remove SQL capability/plugin from JS
+- Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
+- Scope:
+  - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
+    commands (keep pure store maybe only for tests or delete after port; guard
+    parity lives in Rust tests). Update `useSystemAudio`, `useVoiceInput` calls
+    so event write still completes before handing text to AI.
+  - Remove `@tauri-apps/plugin-sql` import and JS dependency; remove
+    `sql:default` + `sql:allow-execute` from both capability files. Keep
+    `tauri-plugin-sql` crate registered in Rust for preload/migrations.
+  - Add `scripts/rust-boundary-check.ts` (can start narrow): asserts no
+    `@tauri-apps/plugin-sql` imports and no SQL capability in capabilities.
+  - Update `transcript-store-check.ts` contract: keep SQLite durability tests
+    (they test schema/store semantics) and add Rust parity parity check; assert
+    TS SQL path gone.
+  - E2E: crash-recovery/orphan restore or transcript persistence smoke using
+    invoke/list after saving; at minimum transcript event write/read round trip.
+- Exit: guards, tsc, Rust tests, both E2E jobs.
+
+### F06 — Rust settings store and legacy state import
+- Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
+- Scope:
+  - `app_settings` typed API in `hyperly-core`: known keys + schema validation,
+    defaults, get/set/reset, snapshot, `settings_get_all`, `settings_set`,
+    `settings_clear_dead_letter_audio`, `state_import_legacy` idempotent
+    versioned import.
+  - Settings keys migrated: system prompt + selected prompt id, personal context
+    + enabled, response settings, screenshot config, selected audio devices, VAD
+    config, listen mode, capture behavior, quick actions, listen mic-with-system,
+    shortcuts, vision overrides, `provider variables` (non-secret), selected
+    provider ids. Keep theme/transparency/overlay size/cursor local for now;
+    document `aec_enabled` decision (move or leave; if leave, expose in bootstrap).
+  - Emit `settings-changed { key }`; add Rust `open_conversation_in_overlay`
+    targeted event to replace localStorage hack.
+  - Persist mic consent decision in Rust settings (key `mic_consent`) and
+    `sync_mic_consent` on boot; keep localStorage copy only during transition.
+  - Tests: schema validation, defaults, concurrent set, import idempotency,
+    corrupted localStorage payload handling.
+- Exit: Rust tests, guards, E2E green.
+
+### F07 — Switch settings/prompts/context UI and cross-window sync to Rust
+- Owner: FE2 · Branch: `m/13-switch-settings` · Depends: F06
+- Scope:
+  - `src/lib/rust/settings.ts` + bootstrap hook; replace direct localStorage
+    reads/writes for migrated keys in `app.context`, `useSystemPrompts`,
+    `useSettings`, `useSystemAudio`, `vad-config`, `shortcuts.storage`,
+    personal-context/response-settings/screenshot storage, audio devices.
+  - Boot legacy import reads old localStorage keys, calls Rust
+    `state_import_legacy`, deletes keys only after success, sets marker. Tests
+    cover every legacy key shape.
+  - Cross-window sync via `settings-changed` events (no storage-event hack for
+    migrated keys); dashboard opens selected conversation via Rust event.
+  - Keep theme/transparency/overlay size/cursor in localStorage.
+  - Update `context-freshness-check`, `mic-consent-check`, `mic-resolver-check`
+    to new storage seams; add E2E: edit prompt/context, overlay next AI request
+    reflects it after reload; mic consent persists across relaunch; settings
+    survive restart.
+- Exit: guards incl. updated, tsc, Rust tests, E2E both jobs.
+
+### F08 — Rust prompt composer
+- Owner: RUST1 · Branch: `m/14-rust-prompt-composer` · Depends: F06
+- Scope:
+  - Move `composeEnhancedSystemPrompt` order into `hyperly-core::ai::prompt`:
+    personal context (if enabled) -> base prompt (caller-supplied including
+    Listen preset/knowledge) -> response length -> language -> markdown rules.
+  - Rust reads settings at request time (freshness preserved). Expose
+    `build_prompt(base, raw)` for gateway; unit tests for every length/language
+    option and order.
+  - Update `context-freshness-check`/`prompt-injection-check` at AI cutover
+    (AI04); for now add Rust tests and keep TS composer for existing path.
+- Exit: Rust tests, guards, E2E green.
+
+---
+
+## Phase 2 — AI provider and gateway cutover
+
+### AI01 — AI provider store, keychain, origin binding, legacy AI import
+- Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
+- Scope:
+  - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
+    (Windows Credential Manager / macOS Keychain / Linux Secret Service via
+    pinned `keyring` version; memory store for tests); fail-closed error if
+    unavailable, never fallback to plaintext. Design key `hyperly:<profile>` +
+    origin binding hash.
+  - Provider repository: custom provider rows, kind ai/stt, structured
+    templates, non-secret variables, hasSecret/secretMask/needsReentry; origin
+    change invalidates secret unless new key supplied.
+  - Commands: `provider_list/get/save/delete/copy_secret`; AI draft/saved save
+    logic; no reveal command.
+  - Legacy AI import: parse old `CUSTOM_AI_PROVIDERS` + `AI_PROVIDER_VARIABLES`
+    + selected AI + BYOK; extract keys to keychain; classify curl templates via
+    TS-normalized structured templates or Rust importer; idempotent; test all
+    built-in AI templates, BYOK AI, literal/placeholder custom curl.
+  - Tests: origin change clears secret; delete removes secret/row/vars/vision
+    override/selected; copy uses injected clipboard trait in tests; legacy
+    import no secret remains in exported state.
+- Exit: Rust tests incl. keychain adapter unit/mock; guards, E2E green.
+
+### AI02 — Rust AI gateway (chat stream, models, connection/vision probes)
+- Owner: RUST1 · Branch: `m/16-ai-gateway` · Depends: AI01, F01, F02, F08
+- Scope:
+  - `chat_start` with `tauri::ipc::Channel<ChatEvent>`; `chat_cancel` registry;
+    compose system prompt from settings (F08); render structured template with
+    content isolation; HTTP client factory with TLS verification, connect/idle
+    timeouts, same-origin redirect policy, response-size caps, secret redaction.
+  - SSE parser from core; non-streaming JSON path; error events typed; abort
+    cancels body read. Preserve current behavior: `rawSystemPrompt`, images,
+    missing variable errors, history ordering.
+  - `models_list` (saved/draft) with shared registry descriptors; Gemini key in
+    header not URL; timeout.
+  - `provider_test_draft/saved` connection & streaming detection (reuse core
+    policy); `provider_test_vision_draft/saved` using fixed red PNG and
+    `rawSystemPrompt: true`.
+  - Local loopback mock HTTP tests in Rust: streaming/chunks, trailing buffer,
+    cancel, 401/500, timeout, redirect cross-origin rejection, key not in error,
+    model list, vision red/unsupported.
+- Exit: Rust tests, guards, E2E green.
+
+### AI03 — Switch AI UI/context/hooks to Rust gateway + secrets
+- Owner: FE2 · Branch: `m/17-switch-ai-gateway` · Depends: AI02, F07
+- Scope:
+  - `src/lib/rust/ai.ts` wrappers for `chat_start`/`chat_cancel`/models/probes;
+    preserve `fetchAIResponse` async-iterable interface initially over Channel;
+    `fetchProviderModels`, `testProviderVision`, connection tests use Rust.
+  - Provider UI: BYOK and custom curl forms build structured templates (TS
+    importer at config time), call `provider_save`; masked key input, replace
+    key, copy via Rust, no reveal; selected AI provider/variables from Rust
+    snapshot; remove AI keys from localStorage after import.
+  - Remove/retire AI calls through `plugin-http`; keep STT until STT02.
+  - E2E: mock server provider flow (discover models, Test connection, send Ask
+    streaming + cancel, non-streaming, error), vision probe, key masked after
+    restart, localStorage contains no key, cross-window prompt update reaches
+    model request body.
+- Exit: guards (some updated in AI04), tsc, Rust tests, both E2E jobs green;
+  no AI localStorage secrets remain.
+
+### AI04 — Remove legacy TS AI networking and port guards
+- Owner: FE2 · Branch: `m/18-ai-legacy-removal` · Depends: AI03
+- Scope:
+  - Delete/replace legacy AI curl runtime pieces (`curl2Json` use in
+    `ai-response`, `fetch-models` etc.); keep only config-time importer if
+    needed by forms.
+  - Update `byom-scope-check` (AI part; STT still until STT03),
+    `stt-typed-result-check` (AI assertions now verify Rust gateway + TS
+    adapter typed errors), `context-freshness-check` (now Rust composer),
+    `vision-support-check`, `prompt-injection-check`; add `ai-gateway-check.ts`
+    asserting no secret placeholders expand in user content via Rust tests and
+    TS adapter.
+  - Update README architecture notes if needed.
+- Exit: guards, tsc, Rust, E2E green.
+
+---
+
+## Phase 3 — STT cutover
+
+### STT01 — Rust STT service: provider store, batch HTTP, streaming config builder
+- Owner: RUST1 · Branch: `m/19-stt-service` · Depends: F02, AI01, F08
+- Scope:
+  - Extend provider repository for STT custom profiles/BYOK/legacy curl → structured
+    batch template; STT secrets keychain + legacy STT import.
+  - `stt_transcribe_batch` typed `SttResult`: built-in Groq, custom profile
+    (existing `CustomBatchConfig`), legacy curl templates (form multipart field
+    selection, JSON base64, binary); size cap; timeout; cancellation registry;
+    Hinglish transliteration preserved; redaction everywhere.
+  - `configure_stt_streaming` builds `SttStreamConfig` in Rust from shared
+    registry + provider + non-secret variables (or draft for tests); channel
+    enum; pass custom wire config safely; reuse existing streaming-stt engine
+    with Q03 hardening.
+  - `stt_test_batch_draft/saved`, `stt_test_stream_draft/saved`; keep
+    `stt_test_sample_base64` and `transliterate_hinglish` compatibility commands.
+  - Rust mock tests for multipart/JSON/binary, path arrays, errors, cancel;
+    streaming config parity tests for six built-ins + custom.
+- Exit: Rust tests, guards, E2E green.
+
+### STT02 — Switch STT UI/audio hooks to Rust + remove HTTP plugin/capability
+- Owner: FE2 · Branch: `m/20-switch-stt` · Depends: STT01, AI03
+- Scope:
+  - `src/lib/rust/stt.ts`; `fetchSTT` adapter invokes Rust batch command and
+    returns existing `SttResult` union; custom batch test uses Rust;
+    `useVoiceInput`/`useSystemAudio` queue behavior unchanged (durable, retries).
+  - STT provider UI/forms/context switch to Rust provider summaries and
+    variables; masked keys/copy/replace; migrate legacy STT secrets; remove
+    STT localStorage secret maps/selected provider; `configure_stt_streaming`
+    calls pass provider id/channel (no TS-built secret config); capability
+    checks use Rust/shared registry metadata.
+  - Remove `@tauri-apps/plugin-http` from TS imports/package and remove
+    `http:default` from both capability files; update CSP? (SEC01 does final CSP
+    but no HTTP left in TS; can tighten now or SEC01).
+  - Update `byom-scope-check`, `stt-config-check`, `stt-typed-result-check`
+    (typed result boundary), add E2E batch mock via command + provider restart;
+    verify no STT key in localStorage.
+- Exit: guards, tsc, Rust, both E2E jobs green; no TS network plugin.
+
+### STT03 — Remove legacy STT TS runtime and finalize STT guards
+- Owner: FE2 · Branch: `m/21-stt-legacy-removal` · Depends: STT02
+- Scope:
+  - Remove `stt-request.ts` runtime curl building / legacy `stt.function.ts`
+    fetch path; keep registry adapters/tests as needed.
+  - Finalize guard ports: `stt-config-check` drives shared registry +
+    Rust `stt` module tests; `stt-typed-result-check` proves no error becomes
+    content through Rust command/adapter; `byom-scope-check` fully asserts
+    Rust-only egress + loopback BYOM policy.
+  - E2E: custom STT batch test via mock server; streaming capability metadata
+    UI path still renders.
+- Exit: guards, tsc, Rust, both E2E green.
+
+---
+
+## Phase 4 — Security lockdown and cleanup
+
+### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
+- Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
+  · Depends: F05, AI03, STT02
+- Scope:
+  - Confirm both capability files no longer grant `http:default`, `sql:*`,
+    `shell:allow-open`, `opener:default`, and no JS plugin imports remain.
+  - Replace remaining `openUrl` TS calls with Rust `open_external_url` command
+    (scheme allowlist + sender-window check); remove `@tauri-apps/plugin-opener`
+    JS dep; keep Cargo plugins only where Rust uses them (shell for OS settings,
+    opener optional).
+  - Add per-window command authorization helper in Tauri command layer; tests
+    for pure policy; apply to provider/chat/db/settings/open-url commands.
+  - CSP production: `connect-src 'self' ipc: http://ipc.localhost` (no https/
+    localhost/ws); keep devCsp for Vite HMR; evaluate `img-src https:` remote
+    Markdown images and mitigate/document.
+  - Extend `rust-boundary-check.ts`: no TS imports of plugin-http/sql/opener;
+    no forbidden capability grants; CSP connect-src restricted; no raw SQL
+    strings in TS for app DB; no secret localStorage keys.
+  - Remove unused JS deps from `package.json`; update lockfile.
+- Exit: guards, tsc, Rust, both E2E jobs; manual capability audit recorded.
+
+### SEC02 — Data retention and clipboard/secret hygiene controls
+- Owner: RUST1 · Branch: `m/23-retention-security` · Depends: F05, AI01, STT01
+- Scope:
+  - Rust startup retention task + explicit `settings_clear_dead_letter_audio`
+    command; UI control in Settings/Audio for clearing dead-letter audio.
+  - Verify dead-letter audio cap/retention in Rust; tests.
+  - Clipboard copy command uses injected trait; e2e/unit checks deletion on
+    provider removal and copy without reveal.
+  - Review log redaction across all commands; add tests with fake secrets in
+    error bodies/URLs.
+- Exit: Rust tests, guards, E2E.
+
+### V01 — Final verification and milestone PR
+- Owner: Coordinator · Branch: `migration/rust-native` · Depends: all above
+- Scope:
+  - Full `npm run guards`, `npx tsc --noEmit`, `cargo test` all workspace
+    members, `npm audit --omit=dev`, build frontend, build Tauri debug, E2E both
+    jobs on GitHub integration branch; check artifacts.
+  - Update README / SECURITY / architecture docs; update `graphify update .` if
+    graph file is tracked/appropriate.
+  - Open milestone PR `migration/rust-native` -> `main` for user approval. Do
+    not merge without user confirmation.
+- Exit: all checks green and milestone PR prepared.
