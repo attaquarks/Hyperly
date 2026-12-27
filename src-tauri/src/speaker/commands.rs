@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::ShellExt;
 use tracing::{error, warn};
 
@@ -154,7 +154,7 @@ pub async fn start_system_audio_capture(
         if vad_config.enabled {
             run_vad_capture(app_clone.clone(), stream, sr, vad_config, stop_flag).await;
         } else {
-            run_continuous_capture(app_clone.clone(), stream, sr, vad_config).await;
+            run_continuous_capture(app_clone.clone(), stream, sr, vad_config, stop_flag).await;
         }
 
         let state = app_clone.state::<crate::AudioState>();
@@ -767,6 +767,7 @@ async fn run_continuous_capture(
     stream: impl StreamExt<Item = f32> + Unpin,
     sr: u32,
     config: VadConfig,
+    stop_flag: Arc<AtomicBool>,
 ) {
     let mut stream = stream;
     let max_samples = (sr as u64 * config.max_recording_duration_secs) as usize;
@@ -776,20 +777,10 @@ async fn run_continuous_capture(
     let start_time = Instant::now();
     let max_duration = Duration::from_secs(config.max_recording_duration_secs);
 
-    // Atomic flag for manual stop
-    let stop_flag = Arc::new(AtomicBool::new(false));
-    let stop_flag_for_listener = stop_flag.clone();
-
-    // Listen for manual stop event
-    let stop_listener = app.listen("manual-stop-continuous", move |_| {
-        stop_flag_for_listener.store(true, Ordering::Release);
-    });
-
     // Phase 4 cleanup: `continuous-recording-start`, `recording-progress` and
-    // `continuous-recording-stopped` are no longer emitted. Their only
-    // listeners went away with the vestigial continuous-mode frontend path, so
-    // nothing in the app could observe them. `manual-stop-continuous` (below)
-    // and `speech-partial` are still live.
+    // `continuous-recording-stopped` are no longer emitted, and the unused
+    // `manual-stop-continuous` event/listener is gone too. The cooperative
+    // stop flag is the shared AudioState `stop_requested` signal.
     // Accumulate audio - check stop flag on EVERY sample for immediate response
     loop {
         // Check stop flag FIRST on every iteration for immediate stopping
@@ -852,9 +843,6 @@ async fn run_continuous_capture(
             }
         }
     }
-
-    // Clean up event listener (CRITICAL)
-    app.unlisten(stop_listener);
 
     // Process and emit audio
     if !audio_buffer.is_empty() {
@@ -1077,40 +1065,6 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Manual stop for continuous recording.
-///
-/// The only listener for `manual-stop-continuous` lives inside
-/// `run_continuous_capture`, so emitting it while no capture is running used to
-/// silently "succeed" and leave the UI stuck in its processing state. Confirm
-/// the capture first: it must be running AND in continuous (non-VAD) mode.
-#[tauri::command]
-pub async fn manual_stop_continuous(app: AppHandle) -> Result<(), String> {
-    let state = app.state::<crate::AudioState>();
-
-    let is_capturing = *state
-        .is_capturing
-        .lock()
-        .map_err(|e| format!("Failed to read capturing state: {}", e))?;
-    if !is_capturing {
-        return Err("No capture is running".to_string());
-    }
-
-    let vad_enabled = state
-        .vad_config
-        .lock()
-        .map_err(|e| format!("Failed to read VAD config: {}", e))?
-        .enabled;
-    if vad_enabled {
-        return Err("Capture is in VAD mode, not continuous".to_string());
-    }
-
-    let _ = app.emit("manual-stop-continuous", ());
-
-    tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
-
-    Ok(())
-}
-
 #[tauri::command]
 pub fn check_system_audio_access(_app: AppHandle) -> Result<bool, String> {
     match SpeakerInput::new() {
@@ -1165,18 +1119,6 @@ pub async fn request_system_audio_access(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-// VAD Configuration Management
-#[tauri::command]
-pub async fn get_vad_config(app: AppHandle) -> Result<VadConfig, String> {
-    let state = app.state::<crate::AudioState>();
-    let config = state
-        .vad_config
-        .lock()
-        .map_err(|e| format!("Failed to get VAD config: {}", e))?
-        .clone();
-    Ok(config)
-}
-
 #[tauri::command]
 pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), String> {
     // Validate config
@@ -1213,27 +1155,6 @@ pub async fn get_capture_status(app: AppHandle) -> Result<bool, String> {
         .lock()
         .map_err(|e| format!("Failed to get capture status: {}", e))?;
     Ok(task_running || flag_set)
-}
-
-#[tauri::command]
-pub fn get_audio_sample_rate(_app: AppHandle) -> Result<u32, String> {
-    let input = SpeakerInput::new().map_err(|e| {
-        error!("Failed to create speaker input: {}", e);
-        format!("Failed to access system audio: {}", e)
-    })?;
-
-    let stream = input.stream();
-    let sr = stream.sample_rate();
-
-    Ok(sr)
-}
-
-#[tauri::command]
-pub fn get_input_devices() -> Result<Vec<AudioDevice>, String> {
-    crate::speaker::list_input_devices().map_err(|e| {
-        error!("Failed to get input devices: {}", e);
-        format!("Failed to get input devices: {}", e)
-    })
 }
 
 #[tauri::command]

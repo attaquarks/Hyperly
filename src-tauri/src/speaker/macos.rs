@@ -13,47 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use tracing::error;
 
-pub fn get_input_devices() -> Result<Vec<AudioDevice>> {
-    let mut devices = Vec::new();
-
-    let default_input_uid = ca::System::default_input_device()
-        .ok()
-        .and_then(|d| d.uid().ok())
-        .map(|u| u.to_string());
-
-    let all_devices = ca::System::devices()?;
-
-    for device in all_devices.iter() {
-        let input_buffers = device
-            .input_stream_cfg()
-            .map(|cfg| cfg.number_buffers())
-            .unwrap_or(0);
-
-        if input_buffers > 0 {
-            let name = device
-                .name()
-                .map(|n| n.to_string())
-                .unwrap_or_else(|_| "Unknown Device".to_string());
-            let uid = device
-                .uid()
-                .map(|u| u.to_string())
-                .unwrap_or_else(|_| format!("macos_input_unknown"));
-            let is_default = default_input_uid
-                .as_ref()
-                .map(|def| def == &uid)
-                .unwrap_or(false);
-
-            devices.push(AudioDevice {
-                id: uid,
-                name,
-                is_default,
-            });
-        }
-    }
-
-    Ok(devices)
-}
-
 pub fn get_output_devices() -> Result<Vec<AudioDevice>> {
     let mut devices = Vec::new();
 
@@ -175,7 +134,7 @@ impl SpeakerInput {
                 match find_output_device_by_uid(uid) {
                     Some(device) => device,
                     None => {
-                        ca::System::default_output_device().expect("No default output device found")
+                        ca::System::default_output_device()?
                     }
                 }
             }
@@ -194,7 +153,7 @@ impl SpeakerInput {
 
         let sub_tap = cf::DictionaryOf::with_keys_values(
             &[ca::sub_device_keys::uid()],
-            &[tap.uid().unwrap().as_type_ref()],
+            &[tap.uid()?.as_type_ref()],
         );
 
         let agg_desc = cf::DictionaryOf::with_keys_values(
@@ -236,7 +195,9 @@ impl SpeakerInput {
             _output_time: &cat::AudioTimeStamp,
             ctx: Option<&mut Ctx>,
         ) -> os::Status {
-            let ctx = ctx.unwrap();
+            let Some(ctx) = ctx else {
+                return os::Status::NO_ERR;
+            };
 
             ctx.current_sample_rate.store(
                 device
@@ -337,7 +298,7 @@ fn process_audio_data(ctx: &mut Ctx, data: &[f32]) {
 
     // Wake up consumer if we have new data
     let should_wake = {
-        let mut waker_state = ctx.waker_state.lock().unwrap();
+        let mut waker_state = ctx.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if !waker_state.has_data {
             waker_state.has_data = true;
             waker_state.waker.take()
@@ -370,7 +331,7 @@ impl Stream for SpeakerStream {
         }
 
         {
-            let mut state = self.waker_state.lock().unwrap();
+            let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             state.has_data = false;
             state.waker = Some(cx.waker().clone());
         }

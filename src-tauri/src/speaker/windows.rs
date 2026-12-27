@@ -10,36 +10,6 @@ use std::time::Duration;
 use tracing::error;
 use wasapi::{get_default_device, DeviceCollection, Direction, SampleType, StreamMode, WaveFormat};
 
-pub fn get_input_devices() -> Result<Vec<AudioDevice>> {
-    let mut devices = Vec::new();
-
-    let default_device = get_default_device(&Direction::Capture).ok();
-    let default_id = default_device.as_ref().and_then(|d| d.get_id().ok());
-
-    let collection = DeviceCollection::new(&Direction::Capture)?;
-    let count = collection.get_nbr_devices()?;
-
-    for i in 0..count {
-        if let Ok(device) = collection.get_device_at_index(i) {
-            let name = device
-                .get_friendlyname()
-                .unwrap_or_else(|_| format!("Microphone {}", i));
-            let id = device
-                .get_id()
-                .unwrap_or_else(|_| format!("windows_input_{}", i));
-            let is_default = default_id.as_ref().map(|def| def == &id).unwrap_or(false);
-
-            devices.push(AudioDevice {
-                id,
-                name,
-                is_default,
-            });
-        }
-    }
-
-    Ok(devices)
-}
-
 pub fn get_output_devices() -> Result<Vec<AudioDevice>> {
     let mut devices = Vec::new();
 
@@ -198,7 +168,7 @@ impl SpeakerStream {
                         d
                     }
                     None => {
-                        get_default_device(&Direction::Render).expect("No default render device")
+                        get_default_device(&Direction::Render)?
                     }
                 },
                 None => get_default_device(&Direction::Render)?,
@@ -239,7 +209,7 @@ impl SpeakerStream {
 
                 loop {
                     {
-                        let state = waker_state.lock().unwrap();
+                        let state = waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if state.shutdown {
                             break;
                         }
@@ -275,7 +245,7 @@ impl SpeakerStream {
                     if !samples.is_empty() {
                         // Consistent buffer overflow handling
                         let dropped = {
-                            let mut queue = sample_queue.lock().unwrap();
+                            let mut queue = sample_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                             let max_buffer_size = 131072; // 128KB buffer (matching macOS)
 
                             queue.extend(samples.iter());
@@ -298,7 +268,7 @@ impl SpeakerStream {
 
                         // Wake up consumer
                         {
-                            let mut state = waker_state.lock().unwrap();
+                            let mut state = waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                             if !state.has_data {
                                 state.has_data = true;
                                 if let Some(waker) = state.waker.take() {
@@ -324,7 +294,7 @@ impl SpeakerStream {
 impl Drop for SpeakerStream {
     fn drop(&mut self) {
         {
-            let mut state = self.waker_state.lock().unwrap();
+            let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             state.shutdown = true;
         }
 
@@ -346,21 +316,21 @@ impl Stream for SpeakerStream {
         cx: &mut std::task::Context<'_>,
     ) -> Poll<Option<Self::Item>> {
         {
-            let state = self.waker_state.lock().unwrap();
+            let state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.shutdown {
                 return Poll::Ready(None);
             }
         }
 
         {
-            let mut queue = self.sample_queue.lock().unwrap();
+            let mut queue = self.sample_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(sample) = queue.pop_front() {
                 return Poll::Ready(Some(sample));
             }
         }
 
         {
-            let mut state = self.waker_state.lock().unwrap();
+            let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.shutdown {
                 return Poll::Ready(None);
             }
@@ -370,7 +340,7 @@ impl Stream for SpeakerStream {
         }
 
         {
-            let mut queue = self.sample_queue.lock().unwrap();
+            let mut queue = self.sample_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match queue.pop_front() {
                 Some(sample) => Poll::Ready(Some(sample)),
                 None => Poll::Pending,

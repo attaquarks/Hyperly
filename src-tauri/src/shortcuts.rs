@@ -245,19 +245,28 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     // panel call — `window.hide()` already covers it.)
     #[cfg(target_os = "macos")]
     {
-        let panel = app.get_webview_panel("main").unwrap();
-        panel.show();
+        if let Some(panel) = app.get_webview_panel("main") {
+            panel.show();
+        } else {
+            eprintln!("Failed to re-show main window as a panel: panel missing");
+        }
     }
 
     {
         let state = app.state::<WindowVisibility>();
-        let mut is_hidden = state.is_hidden.lock().unwrap();
+        let mut is_hidden = state
+            .is_hidden
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *is_hidden = false;
     }
 
     if let Err(e) = window.emit("toggle-window-visibility", false) {
         eprintln!("Failed to emit toggle-window-visibility event: {}", e);
     }
+
+    // Show transition: the frontend always restores the app/taskbar icon on show.
+    let _ = app.emit("handle-app-icon-on-show", ());
 }
 
 /// Toggle the overlay's visibility through the exact same path as the global
@@ -287,7 +296,10 @@ fn handle_toggle_window<R: Runtime>(app: &AppHandle<R>) {
     // mutex, and std Mutex is not reentrant.
     let should_be_hidden = {
         let state = app.state::<WindowVisibility>();
-        let mut is_hidden = state.is_hidden.lock().unwrap();
+        let mut is_hidden = state
+            .is_hidden
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *is_hidden = !*is_hidden;
         *is_hidden
     };
@@ -316,6 +328,9 @@ fn handle_toggle_window<R: Runtime>(app: &AppHandle<R>) {
         // would defeat the hide. Restore-on-show uses the Rust-side open flag.
         window::hide_history_wing_with_main(app);
         window::hide_library_wing_with_main(app);
+        // Hide transition: the frontend hides the app/taskbar icon when the
+        // user configured hide mode.
+        let _ = app.emit("handle-app-icon-on-hide", ());
         return;
     }
 

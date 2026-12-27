@@ -22,105 +22,6 @@ use pulse::stream::Direction;
 
 const DEFAULT_SAMPLE_RATE: u32 = 44_100;
 
-pub fn get_input_devices() -> Result<Vec<AudioDevice>> {
-    let devices = Rc::new(RefCell::new(Vec::new()));
-    let done = Rc::new(RefCell::new(false));
-
-    let mut mainloop =
-        Mainloop::new().ok_or_else(|| anyhow!("Failed to create PulseAudio mainloop"))?;
-    let mut context = Context::new(&mainloop, "hyperly-device-enum")
-        .ok_or_else(|| anyhow!("Failed to create PulseAudio context"))?;
-
-    context
-        .connect(None, pulse::context::FlagSet::NOFLAGS, None)
-        .map_err(|_| anyhow!("Failed to connect to PulseAudio"))?;
-
-    loop {
-        match mainloop.iterate(true) {
-            pulse::mainloop::standard::IterateResult::Success(_) => {}
-            _ => return Err(anyhow!("Failed to iterate mainloop")),
-        }
-
-        match context.get_state() {
-            pulse::context::State::Ready => break,
-            pulse::context::State::Failed | pulse::context::State::Terminated => {
-                return Err(anyhow!("PulseAudio context failed"));
-            }
-            _ => {}
-        }
-    }
-
-    let default_source: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let default_source_clone = default_source.clone();
-    let done_clone = done.clone();
-
-    let introspector = context.introspect();
-
-    let op = introspector.get_server_info(move |info| {
-        if let Some(name) = &info.default_source_name {
-            *default_source_clone.borrow_mut() = Some(name.to_string());
-        }
-        *done_clone.borrow_mut() = true;
-    });
-
-    while !*done.borrow() {
-        match mainloop.iterate(true) {
-            pulse::mainloop::standard::IterateResult::Success(_) => {}
-            _ => break,
-        }
-    }
-    drop(op);
-
-    *done.borrow_mut() = false;
-    let devices_clone = devices.clone();
-    let done_clone = done.clone();
-    let default_source_name = default_source.borrow().clone();
-
-    let op = introspector.get_source_info_list(move |result| match result {
-        pulse::callbacks::ListResult::Item(info) => {
-            if let Some(name) = &info.name {
-                if !name.contains(".monitor") {
-                    let device_name = info
-                        .description
-                        .as_ref()
-                        .map(|d| d.to_string())
-                        .unwrap_or_else(|| name.to_string());
-                    let device_id = name.to_string();
-                    let is_default = default_source_name
-                        .as_ref()
-                        .map(|def| def == &device_id)
-                        .unwrap_or(false);
-
-                    devices_clone.borrow_mut().push(AudioDevice {
-                        id: device_id,
-                        name: device_name,
-                        is_default,
-                    });
-                }
-            }
-        }
-        pulse::callbacks::ListResult::End => {
-            *done_clone.borrow_mut() = true;
-        }
-        pulse::callbacks::ListResult::Error => {
-            *done_clone.borrow_mut() = true;
-        }
-    });
-
-    while !*done.borrow() {
-        match mainloop.iterate(true) {
-            pulse::mainloop::standard::IterateResult::Success(_) => {}
-            _ => break,
-        }
-    }
-    drop(op);
-
-    context.disconnect();
-    mainloop.quit(pulse::def::Retval(0));
-
-    Ok(Rc::try_unwrap(devices).unwrap().into_inner())
-}
-
 pub fn get_output_devices() -> Result<Vec<AudioDevice>> {
     let devices = Rc::new(RefCell::new(Vec::new()));
     let done = Rc::new(RefCell::new(false));
@@ -274,7 +175,7 @@ impl SpeakerInput {
 
         if !init_success {
             {
-                let mut state = waker_state.lock().unwrap();
+                let mut state = waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 state.shutdown = true;
                 if let Some(waker) = state.waker.take() {
                     drop(state);
@@ -365,7 +266,7 @@ impl SpeakerStream {
                 let mut buffer = vec![0u8; 4096];
 
                 loop {
-                    if waker_state.lock().unwrap().shutdown {
+                    if waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).shutdown {
                         break;
                     }
 
@@ -382,7 +283,7 @@ impl SpeakerStream {
                             if !samples.is_empty() {
                                 // Consistent buffer overflow handling
                                 let dropped = {
-                                    let mut queue = sample_queue.lock().unwrap();
+                                    let mut queue = sample_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                                     let max_buffer_size = 131072; // 128KB buffer (matching macOS/Windows)
 
                                     queue.extend(samples.iter());
@@ -403,7 +304,7 @@ impl SpeakerStream {
 
                                 // Wake up consumer
                                 {
-                                    let mut state = waker_state.lock().unwrap();
+                                    let mut state = waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                                     if !state.has_data {
                                         state.has_data = true;
                                         if let Some(waker) = state.waker.take() {
@@ -437,7 +338,7 @@ fn get_default_monitor_source() -> Option<String> {
 impl Drop for SpeakerStream {
     fn drop(&mut self) {
         {
-            let mut state = self.waker_state.lock().unwrap();
+            let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             state.shutdown = true;
             if let Some(waker) = state.waker.take() {
                 waker.wake();
@@ -456,12 +357,12 @@ impl Stream for SpeakerStream {
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> Poll<Option<Self::Item>> {
-        let mut queue = self.sample_queue.lock().unwrap();
+        let mut queue = self.sample_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(sample) = queue.pop_front() {
             return Poll::Ready(Some(sample));
         }
 
-        let mut state = self.waker_state.lock().unwrap();
+        let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.shutdown {
             return Poll::Ready(None);
         }
