@@ -189,11 +189,8 @@ async fn resolve_batch_request(
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            hyperly_core::net::url_policy::validate_url(
-                endpoint,
-                hyperly_core::net::url_policy::UrlPolicy::strict(),
-            )
-            .map_err(|error| AppError::new(ErrorCode::InvalidInput, error.message))?;
+            hyperly_core::stt::validate_loopback_endpoint_override(endpoint)
+                .map_err(|error| AppError::new(ErrorCode::InvalidInput, error.message))?;
             config.url = endpoint.to_string();
         }
         return Ok((config, audio, file_name));

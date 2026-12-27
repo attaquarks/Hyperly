@@ -146,3 +146,84 @@ pub fn stream_draft_from_variables(variables: &BTreeMap<String, String>) -> Opti
     let raw = variables.get(STT_STREAM_VAR_KEY)?;
     serde_json::from_str::<SttStreamDraft>(raw).ok()
 }
+
+/// Validate a built-in batch endpoint override (E2E/test seam).
+///
+/// SECURITY: a built-in provider resolves its stored keychain secret before
+/// calling the endpoint, so this override MUST NOT let a WebView caller send
+/// that secret to an arbitrary host. Only plaintext-on-loopback / HTTPS-loopback
+/// mocks are allowed: scheme http|https, no userinfo, and the host must be
+/// loopback (localhost / 127.0.0.0/8 / ::1). Non-loopback https/http is rejected.
+pub fn validate_loopback_endpoint_override(raw: &str) -> Result<url::Url, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid_input("Endpoint override URL is empty"));
+    }
+    let url = url::Url::parse(trimmed)
+        .map_err(|error| invalid_input(format!("Endpoint override URL is invalid: {error}")))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid_input(
+            "Endpoint override URL must not include userinfo",
+        ));
+    }
+    match url.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(invalid_input(format!(
+                "Endpoint override URL scheme '{other}' must be http or https"
+            )));
+        }
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| invalid_input("Endpoint override URL has no host"))?;
+    if !crate::config::is_loopback_host(host) {
+        return Err(invalid_input(
+            "Endpoint override is only allowed for loopback hosts (localhost, 127.0.0.1, ::1)",
+        ));
+    }
+    Ok(url)
+}
+
+#[cfg(test)]
+mod endpoint_override_tests {
+    use super::validate_loopback_endpoint_override;
+
+    #[test]
+    fn endpoint_override_allows_only_loopback_http_or_https() {
+        assert!(validate_loopback_endpoint_override(
+            "http://127.0.0.1:4567/v1/audio/transcriptions"
+        )
+        .is_ok());
+        assert!(validate_loopback_endpoint_override(
+            "https://localhost:8443/v1/audio/transcriptions"
+        )
+        .is_ok());
+        assert!(validate_loopback_endpoint_override(
+            "http://[::1]:4567/v1/audio/transcriptions"
+        )
+        .is_ok());
+
+        // Arbitrary https hosts must be rejected (key exfiltration guard).
+        assert!(validate_loopback_endpoint_override(
+            "https://example.com/v1/audio/transcriptions"
+        )
+        .is_err());
+        assert!(validate_loopback_endpoint_override(
+            "http://api.example.com/v1/audio/transcriptions"
+        )
+        .is_err());
+        // Userinfo is rejected even on loopback.
+        assert!(validate_loopback_endpoint_override(
+            "https://user:pass@127.0.0.1/v1/audio/transcriptions"
+        )
+        .is_err());
+        assert!(validate_loopback_endpoint_override(
+            "https://user@localhost:8443/v1/audio/transcriptions"
+        )
+        .is_err());
+        // Non-http(s) schemes and malformed URLs are rejected.
+        assert!(validate_loopback_endpoint_override("ftp://127.0.0.1/audio").is_err());
+        assert!(validate_loopback_endpoint_override("not a url").is_err());
+    }
+}
