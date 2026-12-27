@@ -30,7 +30,7 @@
 
 ## In progress
 ### Current state 2026-12-28 (latest)
-- F03 reviewed (bc98e6e repositories, 3b593c2 migration 5 + legacy copy hardening + commands, 625cab9 migration-5 guard); pushed `m/09-rust-db-repos` @ 625cab9; CI E2E run 52158936202 in progress (needed to compile app crate; local RAM blocked it). F04 assigned to FE2 on `m/10-switch-persistence-core` cut from F03 tip (adds TS wrappers, replaces SQL, legacy import, and MUST add rust-persistence E2E spec).
+- F03 MERGED at 7e1785d after CI E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI). F04 in progress on `m/10-switch-persistence-core` (FE2, from F03 tip); F06 in progress on `m/12-settings-store` (RUST1, from F03 tip).
 - F08 first slice reviewed (7915714 pure `hyperly-core::ai::prompt` composer, 85 core tests); pushed `m/14-rust-prompt-composer`; CI E2E run 52158946001 in progress. F06 assigned to RUST1 on `m/12-settings-store` cut from F03 tip (app_settings API/commands, legacy import, settings-changed, mic consent, Rust tests).
 - OC1: previous OpenCode TUI had crashed to a plain PowerShell prompt (idle); coordinator relaunched `opencode --auto` in `oc1` worktree, opened a new session, and sent F02 (`m/08-shared-registries`). It is processing (minimal local builds). After F02 → H01 (`m/24-e2e-harness-rust-migration`).
 - User directive: E2E harness runs on GitHub CI only, never locally; local heavy builds minimized; every state/command/secret/AI/STT/sync migration task must update E2E harness/specs (or coordinate with H01) so the harness actually exercises the new path; coordinator reviews every branch before push/E2E/merge; keep all workers busy.

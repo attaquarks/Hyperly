@@ -311,7 +311,7 @@ Rules:
   tests, tsc, E2E green.
 
 ### F03 — Rust SQLite repositories, migration 5, legacy DB copy safety
-- Status: `[~]` reviewed; pushed `m/09-rust-db-repos` @ 625cab9 (commits bc98e6e/3b593c2/625cab9; local core 76 tests + 41 guards pass; app-crate compile blocked locally by RAM); E2E run 52158936202 in progress on CI
+- Status: `[x]` complete — E2E run 52158936202 both jobs green (app crate compiled + Rust tests on CI); merged at 7e1785d (2026-12-28)
 - Owner: FE2 · Branch: `m/09-rust-db-repos` · Depends: F01
 - Scope:
   - Direct `sqlx` sqlite dependency matching `tauri-plugin-sql`; helper to
