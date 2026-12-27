@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { MicPcmPump } from "@/lib/mic-stream";
 import type { SttStreamSessionConfig } from "@/lib/byok";
-import { toHinglishTranslit } from "@/lib/hinglish";
 
 /**
  * Shared microphone streaming transport for the Ask room.
@@ -89,7 +88,7 @@ export const useMicSttStream = ({
         if (disposed) return;
         if ((event.payload.channel ?? "system") !== "microphone") return;
         if (!activeRef.current) return;
-        const text = toHinglishTranslit(event.payload.text).trim();
+        const text = event.payload.text.trim();
         if (text) callbacksRef.current.onInterim?.(text);
       });
       if (disposed) {
@@ -105,7 +104,7 @@ export const useMicSttStream = ({
         if (disposed) return;
         if ((event.payload.channel ?? "system") !== "microphone") return;
         if (!activeRef.current) return;
-        const text = toHinglishTranslit(event.payload.text).trim();
+        const text = event.payload.text.trim();
         if (text) callbacksRef.current.onFinal?.(text);
       });
       if (disposed) {

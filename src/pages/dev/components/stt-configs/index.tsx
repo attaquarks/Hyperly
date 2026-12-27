@@ -2,7 +2,7 @@ import { Card, Header } from "@/components";
 import { UseSettingsReturn, TYPE_PROVIDER } from "@/types";
 import { useState } from "react";
 import { Providers } from "./Providers";
-import { ByokProviderCard } from "../byok/ByokProviderCard";
+import { CustomSttProviderCard } from "../byok/CustomSttProviderCard";
 import { CustomProviderList } from "../byok/CustomProviderList";
 
 export const STTProviders = (settings: UseSettingsReturn) => {
@@ -21,8 +21,7 @@ export const STTProviders = (settings: UseSettingsReturn) => {
         kind="stt"
         onEdit={(provider) => setEditing(provider)}
       />
-      <ByokProviderCard
-        kind="stt"
+      <CustomSttProviderCard
         editing={editing}
         onFinishEdit={() => setEditing(null)}
       />

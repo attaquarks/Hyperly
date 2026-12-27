@@ -29,6 +29,53 @@ const setVarCaseInsensitive = (
   return next;
 };
 
+const LanguageModeFields = ({
+  variables,
+  supportsAuto,
+  mode,
+  language,
+  onChange,
+}: {
+  variables: Record<string, string>;
+  supportsAuto: boolean;
+  mode: string;
+  language: string;
+  onChange: (next: Record<string, string>) => void;
+}) => (
+  <div className="space-y-2">
+    <Header title="Language mode" description="" />
+    <Selection
+      selected={mode}
+      options={[
+        ...(supportsAuto
+          ? [{ label: "Auto-detect language", value: "auto" }]
+          : []),
+        { label: "Specific language", value: "single" },
+      ]}
+      placeholder="Choose a language mode"
+      onChange={(value) =>
+        onChange({
+          ...variables,
+          [STT_VARIABLE_KEYS.languageMode]: value,
+          [STT_VARIABLE_KEYS.language]: value === "auto" ? "" : language,
+        })
+      }
+    />
+    {mode === "single" ? (
+      <TextInput
+        placeholder="Language code, e.g. en, ur, ur-IN"
+        value={language}
+        onChange={(value) =>
+          onChange({
+            ...variables,
+            [STT_VARIABLE_KEYS.language]: value,
+          })
+        }
+      />
+    ) : null}
+  </div>
+);
+
 export const Providers = ({
   allSttProviders,
   selectedSttProvider,
@@ -41,7 +88,9 @@ export const Providers = ({
   );
   const providerDef = getSttProviderDefinition(selectedSttProvider?.provider);
   const isBuiltIn = !!providerDef && !currentProvider?.isCustom;
-  const isByokCustom = !!currentProvider?.byok && !!currentProvider?.isCustom;
+  const isCustomStt = !!currentProvider?.customStt;
+  const isByokCustom =
+    !isCustomStt && !!currentProvider?.byok && !!currentProvider?.isCustom;
   const variables = selectedSttProvider?.variables ?? {};
 
   const updateVariables = (next: Record<string, string>) => {
@@ -93,9 +142,12 @@ export const Providers = ({
     }
   };
 
-  const showApiKey = isBuiltIn || isByokCustom || !!legacyApiKeyVariable;
+  const showApiKey =
+    isBuiltIn || isByokCustom || (!isCustomStt && !!legacyApiKeyVariable);
 
-  const customSupportsAuto = !!currentProvider?.byok?.autoDetectLanguage;
+  const customSupportsAuto =
+    !!currentProvider?.customStt?.autoDetectLanguage ||
+    !!currentProvider?.byok?.autoDetectLanguage;
   const storedCustomMode = getSttVariable(variables, STT_VARIABLE_KEYS.languageMode);
   const customMode = customSupportsAuto
     ? storedCustomMode || "auto"
@@ -172,39 +224,23 @@ export const Providers = ({
               onChange={(value) => updateCustomByok({ model: value })}
             />
           </div>
-          <div className="space-y-2">
-            <Header title="Language mode" description="" />
-            <Selection
-              selected={customMode}
-              options={[
-                ...(customSupportsAuto
-                  ? [{ label: "Auto-detect language", value: "auto" }]
-                  : []),
-                { label: "Specific language", value: "single" },
-              ]}
-              placeholder="Choose a language mode"
-              onChange={(value) =>
-                updateVariables({
-                  ...variables,
-                  [STT_VARIABLE_KEYS.languageMode]: value,
-                  [STT_VARIABLE_KEYS.language]:
-                    value === "auto" ? "" : customLanguage,
-                })
-              }
-            />
-            {customMode === "single" ? (
-              <TextInput
-                placeholder="Language code, e.g. en, ur"
-                value={customLanguage}
-                onChange={(value) =>
-                  updateVariables({
-                    ...variables,
-                    [STT_VARIABLE_KEYS.language]: value,
-                  })
-                }
-              />
-            ) : null}
-          </div>
+          <LanguageModeFields
+            variables={variables}
+            supportsAuto={customSupportsAuto}
+            mode={customMode}
+            language={customLanguage}
+            onChange={updateVariables}
+          />
+        </>
+      ) : isCustomStt ? (
+        <>
+          <LanguageModeFields
+            variables={variables}
+            supportsAuto={customSupportsAuto}
+            mode={customMode}
+            language={customLanguage}
+            onChange={updateVariables}
+          />
         </>
       ) : (
         <>
@@ -226,39 +262,13 @@ export const Providers = ({
                 </div>
               ))}
           </div>
-          <div className="space-y-2">
-            <Header title="Language mode" description="" />
-            <Selection
-              selected={customMode}
-              options={[
-                ...(customSupportsAuto
-                  ? [{ label: "Auto-detect language", value: "auto" }]
-                  : []),
-                { label: "Specific language", value: "single" },
-              ]}
-              placeholder="Choose a language mode"
-              onChange={(value) =>
-                updateVariables({
-                  ...variables,
-                  [STT_VARIABLE_KEYS.languageMode]: value,
-                  [STT_VARIABLE_KEYS.language]:
-                    value === "auto" ? "" : customLanguage,
-                })
-              }
-            />
-            {customMode === "single" ? (
-              <TextInput
-                placeholder="Language code, e.g. en, ur"
-                value={customLanguage}
-                onChange={(value) =>
-                  updateVariables({
-                    ...variables,
-                    [STT_VARIABLE_KEYS.language]: value,
-                  })
-                }
-              />
-            ) : null}
-          </div>
+          <LanguageModeFields
+            variables={variables}
+            supportsAuto={customSupportsAuto}
+            mode={customMode}
+            language={customLanguage}
+            onChange={updateVariables}
+          />
         </>
       )}
     </div>

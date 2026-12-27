@@ -743,6 +743,84 @@ const streamVars = (
     () => `curl=${batchProvider.curl}`
   );
 }
+{
+  const streamingProfile = {
+    enabled: true,
+    url: "http://localhost:9000/ws",
+    apiKey: "k",
+    model: "my-model",
+    authType: "header",
+    authHeader: "X-Api-Key",
+    authPrefix: "Token",
+    queryParams: "language={{LANGUAGE}}",
+    extraHeaders: "X-Model: {{MODEL}}",
+    audioEncoding: "pcm_s16le",
+    sampleRate: 16000,
+    frameType: "binary",
+    audioTemplate: "",
+    initMessage: "",
+    startMessage: '{"event":"start"}',
+    commitMessage: '{"event":"stop"}',
+    waitForReady: false,
+    readyMarker: "setupComplete",
+    partialEventField: "event",
+    partialEventValue: "partial",
+    partialTextPath: "text",
+    finalEventField: "event",
+    finalEventValue: "final",
+    finalTextPath: "data.text",
+    errorTextPath: "",
+  };
+  const batchProfile = {
+    enabled: true,
+    url: "http://localhost:9000/batch",
+    apiKey: "k",
+    model: "my-model",
+    authType: "header",
+    authHeader: "Authorization",
+    authPrefix: "Bearer",
+    queryParams: "",
+    extraHeaders: "",
+    bodyType: "multipart",
+    audioField: "file",
+    extraFields: "model={{MODEL}}; language={{LANGUAGE}}",
+    jsonTemplate: "",
+    responseType: "json",
+    responseTextPath: "text",
+  };
+  const provider: any = {
+    id: "custom-stt-profile",
+    name: "Custom profile",
+    isCustom: true,
+    curl: "",
+    responseContentPath: "text",
+    streaming: true,
+    customStt: {
+      autoDetectLanguage: true,
+      streaming: streamingProfile,
+      batch: batchProfile,
+    },
+  };
+  const cfg = byok.resolveSttStreamConfig(provider, {
+    stt_language_mode: "single",
+    stt_language: "ur-IN",
+  });
+  check(
+    "custom STT declarative profile: streaming wire config + language + batch coexist",
+    !!cfg &&
+      cfg.protocol === "custom" &&
+      cfg.base_url === "http://localhost:9000/ws" &&
+      cfg.model === "my-model" &&
+      cfg.language === "ur-IN" &&
+      cfg.custom?.finalEventValue === "final" &&
+      cfg.custom?.finalTextPath === "data.text" &&
+      cfg.custom?.startMessage === '{"event":"start"}' &&
+      provider.customStt.batch.enabled === true &&
+      provider.customStt.batch.url === "http://localhost:9000/batch" &&
+      byok.isStreamingCapableStt(provider, {}) === true,
+    () => `cfg=${JSON.stringify(cfg)}`
+  );
+}
 
 console.log("=".repeat(72));
 console.log("E. Urdu text survives echo/dedup/policy; English unchanged");

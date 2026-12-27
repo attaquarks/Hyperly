@@ -1,4 +1,7 @@
-import type { TYPE_PROVIDER } from "@/types";
+import type {
+  CustomSttStreamSettings,
+  TYPE_PROVIDER,
+} from "@/types";
 import {
   getDefaultSttModel,
   getSttModelDefinition,
@@ -130,7 +133,8 @@ export type SttStreamProtocol =
   | "openai"
   | "assemblyai"
   | "gemini"
-  | "sarvam";
+  | "sarvam"
+  | "custom";
 
 export interface SttStreamSessionConfig {
   base_url: string;
@@ -140,6 +144,7 @@ export interface SttStreamSessionConfig {
   language?: string;
   prompt?: string;
   keywords?: string[];
+  custom?: Omit<CustomSttStreamSettings, "enabled" | "apiKey" | "model">;
 }
 
 /**
@@ -153,6 +158,27 @@ export const resolveSttStreamConfig = (
   variables: Record<string, string> | undefined
 ): SttStreamSessionConfig | null => {
   if (!provider) return null;
+
+  const customStreaming = provider.customStt?.streaming;
+  if (customStreaming?.enabled) {
+    const languageMode = getSttVariable(variables, "stt_language_mode");
+    const language =
+      languageMode === "single" ? getSttVariable(variables, "stt_language") : "";
+    const {
+      enabled: _enabled,
+      apiKey,
+      model,
+      ...wire
+    } = customStreaming;
+    return {
+      base_url: customStreaming.url.trim(),
+      api_key: apiKey.trim(),
+      model: model.trim(),
+      protocol: "custom",
+      language: language || undefined,
+      custom: wire,
+    };
+  }
 
   if (provider.streaming && provider.byok) {
     const languageMode = getSttVariable(variables, "stt_language_mode");
@@ -263,6 +289,7 @@ export const isStreamingCapableStt = (
   variables?: Record<string, string>
 ): boolean => {
   if (!provider) return false;
+  if (provider.customStt?.streaming?.enabled === true) return true;
   if (!!provider.byok && provider.streaming === true) return true;
   if (!provider.id || !STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
     return false;

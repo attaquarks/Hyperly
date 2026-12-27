@@ -58,7 +58,8 @@ export const AutoSpeechVAD = ({
   // error instead of silently falling into the batch branch.
   const streamingProvider =
     !!provider &&
-    ((!!provider.byok && provider.streaming === true) ||
+    ((provider.customStt?.streaming?.enabled === true) ||
+      (!!provider.byok && provider.streaming === true) ||
       STREAMING_STT_PROVIDER_IDS.includes(provider.id ?? ""));
   const streamConfig = streamingProvider
     ? resolveSttStreamConfig(provider, selectedSttProvider?.variables)

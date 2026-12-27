@@ -36,15 +36,55 @@ use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::Message;
 
 pub mod adapters;
+pub mod hinglish;
+
+pub use hinglish::to_hinglish;
 
 const CONNECT_TIMEOUT_SECS: u8 = 8;
+
+/// Declarative wire profile for user-defined custom streaming STT providers.
+/// Unknown fields are ignored so saved profiles can grow compatibly.
+#[derive(Clone, Debug, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomStreamConfig {
+    /// wss:// URL (ws:// allowed for localhost).
+    pub url: String,
+    /// "header" | "query" | "none".
+    pub auth_type: String,
+    pub auth_header: String,
+    pub auth_prefix: String,
+    /// Query params, newline/semicolon separated `key=value`.
+    pub query_params: String,
+    /// Extra headers, newline/semicolon separated `Name: value`.
+    pub extra_headers: String,
+    /// "pcm_s16le" (currently the only supported input encoding).
+    pub audio_encoding: String,
+    /// 16000 or 24000.
+    pub sample_rate: u32,
+    /// "binary" | "json".
+    pub frame_type: String,
+    /// JSON audio frame template with `{{AUDIO_BASE64}}` (frame_type=json).
+    pub audio_template: String,
+    pub init_message: String,
+    pub start_message: String,
+    pub commit_message: String,
+    pub wait_for_ready: bool,
+    pub ready_marker: String,
+    pub partial_event_field: String,
+    pub partial_event_value: String,
+    pub partial_text_path: String,
+    pub final_event_field: String,
+    pub final_event_value: String,
+    pub final_text_path: String,
+    pub error_text_path: String,
+}
 
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct SttStreamConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
-    /// Provider streaming protocol: deepgram | elevenlabs | openai | assemblyai | gemini.
+    /// Provider streaming protocol: deepgram | elevenlabs | openai | assemblyai | gemini | sarvam | custom.
     #[serde(default)]
     pub protocol: Option<String>,
     /// Optional explicit language for the session (Deepgram `language`,
@@ -69,6 +109,9 @@ pub struct SttStreamConfig {
     /// OpenAI Realtime keywords.
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// Custom protocol wire profile (protocol == "custom").
+    #[serde(default)]
+    pub custom: Option<CustomStreamConfig>,
 }
 
 impl Default for SttStreamConfig {
@@ -83,6 +126,7 @@ impl Default for SttStreamConfig {
             multilingual_mode: false,
             prompt: None,
             keywords: Vec::new(),
+            custom: None,
         }
     }
 }
@@ -248,6 +292,32 @@ fn parse_results(text: &str) -> Option<StreamEventPayload> {
     })
 }
 
+fn validate_custom_stream_url(url: &str) -> Result<(), String> {
+    if url.starts_with("wss://") {
+        return Ok(());
+    }
+    if let Some(rest) = url.strip_prefix("ws://") {
+        let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = if host_port.starts_with('[') {
+            host_port
+                .split(']')
+                .next()
+                .map(|h| format!("{}]", h))
+                .unwrap_or_else(|| host_port.to_string())
+        } else {
+            host_port.split(':').next().unwrap_or("").to_string()
+        };
+        if matches!(
+            host.to_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1" | "[::1]"
+        ) {
+            return Ok(());
+        }
+        return Err("ws:// is only allowed for localhost; use wss://".to_string());
+    }
+    Err("Custom streaming URL must start with wss:// (or ws:// for localhost)".to_string())
+}
+
 /// Perform a REAL WebSocket handshake to detect streaming support. Called at
 /// configuration-test time; the dashboard shows the green/red light from this.
 pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupport {
@@ -257,6 +327,14 @@ pub async fn detect_streaming_support(config: &SttStreamConfig) -> StreamingSupp
             message: "This provider does not publish a streaming endpoint Hyperly knows. It will be used in one-shot mode (upload per utterance).".to_string(),
         };
     };
+    if config.custom.is_some() {
+        if let Err(message) = validate_custom_stream_url(&url) {
+            return StreamingSupport {
+                supported: false,
+                message,
+            };
+        }
+    }
     let mut request = match url.as_str().into_client_request() {
         Ok(request) => request,
         Err(error) => {
@@ -324,6 +402,9 @@ pub fn spawn_session(
             "This provider has no known streaming endpoint; it runs in one-shot mode.".to_string(),
         );
     };
+    if config.custom.is_some() {
+        validate_custom_stream_url(&url)?;
+    }
     let mut request = url
         .as_str()
         .into_client_request()
@@ -351,7 +432,19 @@ pub fn spawn_session(
     // Gemini Live sends its `setup` frame immediately after connect but the
     // server only accepts audio once it answers `setupComplete`; audio hops
     // that arrive before then are buffered and flushed in order.
-    let audio_awaits_setup_complete = protocol == "gemini";
+    let audio_awaits_setup_complete = protocol == "gemini"
+        || config
+            .custom
+            .as_ref()
+            .map(|custom| custom.wait_for_ready)
+            .unwrap_or(false);
+    let ready_marker = config
+        .custom
+        .as_ref()
+        .map(|custom| custom.ready_marker.trim())
+        .filter(|marker| !marker.is_empty())
+        .unwrap_or("setupComplete")
+        .to_string();
     let task_config = config.clone();
     let task = tokio::spawn(async move {
         let connect = tokio::time::timeout(
@@ -496,7 +589,7 @@ pub fn spawn_session(
                             // flush every buffered hop in arrival order first.
                             if audio_awaits_setup_complete
                                 && !audio_ready
-                                && text.contains("setupComplete")
+                                && text.contains(&ready_marker)
                             {
                                 audio_ready = true;
                                 for message in std::mem::take(&mut pending_audio) {
@@ -532,7 +625,10 @@ pub fn spawn_session(
                             } else {
                                 adapters::parse_event(&task_config, &text, &mut accumulator)
                             };
-                            if let Some(event) = event {
+                            if let Some(mut event) = event {
+                                if !event.text.starts_with("__status__:") {
+                                    event.text = hinglish::to_hinglish(&event.text);
+                                }
                                 let _ = event_tx.send(event);
                             }
                         }
@@ -667,6 +763,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: Vec::new(),
+            custom: None,
         })
         .expect("session spawns");
 
@@ -786,6 +883,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("gemini session spawns");
 
@@ -891,6 +989,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("assemblyai session spawns");
 
@@ -988,6 +1087,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("assemblyai session spawns");
 
@@ -1042,6 +1142,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         };
         let url = crate::adapters::build_url(&config).expect("deepgram profile");
         assert!(
@@ -1069,6 +1170,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("deepgram profile");
         assert!(single.contains("language=ur"), "{}", single);
@@ -1085,6 +1187,7 @@ mod streaming_integration_tests {
             multilingual_mode: true,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("deepgram profile");
         assert!(!auto.contains("language="), "{}", auto);
@@ -1101,6 +1204,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("local profile");
         assert!(
@@ -1121,6 +1225,7 @@ mod streaming_integration_tests {
             multilingual_mode: false,
             prompt: None,
             keywords: vec![],
+            custom: None,
         })
         .expect("custom deepgram profile");
         assert!(

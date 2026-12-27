@@ -45,7 +45,6 @@ import { stripEcho } from "@/lib/echo-align";
 import { MicPcmPump, MicUtteranceAssembler } from "@/lib/mic-stream";
 import { StreamUtteranceAssembler } from "@/lib/stream-utterance";
 import { PartialTracker } from "@/lib/partial-tracking";
-import { toHinglishTranslit } from "@/lib/hinglish";
 import { TURN_HANGOVER_MS, TurnSilenceGate } from "@/lib/turn-boundary";
 import {
   CaptureBehavior,
@@ -1589,7 +1588,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           channel?: string;
         }>("stt-stream-partial", (event) => {
             if (disposed) return;
-            const text = toHinglishTranslit(event.payload.text).trim();
+            const text = event.payload.text.trim();
             if (!text) return;
             // MIC INTERIMS: provisional UI ONLY — echo-stripped for display,
             // never accumulated into the utterance, never dispatched.
@@ -1613,7 +1612,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           channel?: string;
         }>("stt-stream-final", (event) => {
             if (disposed) return;
-            const finalText = toHinglishTranslit(event.payload.text).trim();
+            const finalText = event.payload.text.trim();
             if (!finalText) return;
             // MIC FINALS: one Deepgram utterance may produce several
             // cumulative segments — they assemble here and flush EXACTLY

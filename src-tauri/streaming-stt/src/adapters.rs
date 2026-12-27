@@ -37,7 +37,9 @@
 //!   (sent on the VAD commit signal); server replies with
 //!   `transcript.partial` / `transcript.final` events.
 
-use super::{encode_query_component, StreamEventPayload, SttStreamConfig};
+use super::{
+    encode_query_component, CustomStreamConfig, StreamEventPayload, SttStreamConfig,
+};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Accumulates OpenAI per-item transcript deltas into the full interim
@@ -60,6 +62,7 @@ pub fn protocol_for(config: &SttStreamConfig) -> &'static str {
         Some("assemblyai") => "assemblyai",
         Some("gemini") => "gemini",
         Some("sarvam") => "sarvam",
+        Some("custom") => "custom",
         _ => {
             // No explicit protocol: keep the legacy endpoint-sniffing rule.
             let host = config.base_url.to_lowercase();
@@ -106,6 +109,120 @@ fn has_path(ws_base: &str) -> bool {
         Some((_, rest)) => rest.contains('/'),
         None => ws_base.contains('/'),
     }
+}
+
+fn parse_lines(raw: &str) -> Vec<String> {
+    raw.split(['\n', ';'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Parse `key=value` lines (query/form params) or `Name: value` lines (headers).
+fn parse_pairs(raw: &str, header: bool) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in parse_lines(raw) {
+        let separator = if header { ':' } else { '=' };
+        if let Some((key, value)) = line.split_once(separator) {
+            let key = key.trim();
+            if !key.is_empty() {
+                out.push((key.to_string(), value.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn apply_template(
+    input: &str,
+    config: &SttStreamConfig,
+    extra: &[(&str, &str)],
+) -> String {
+    let mut out = input.to_string();
+    let language = configured_language(config).unwrap_or_default();
+    let sample_rate = config
+        .custom
+        .as_ref()
+        .map(|custom| {
+            if custom.sample_rate == 0 {
+                16000
+            } else {
+                custom.sample_rate
+            }
+        })
+        .unwrap_or(16000)
+        .to_string();
+    let encoding = config
+        .custom
+        .as_ref()
+        .map(|custom| custom.audio_encoding.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("pcm_s16le")
+        .to_string();
+    let replacements = [
+        ("{{API_KEY}}", config.api_key.as_str()),
+        ("{{MODEL}}", config.model.as_str()),
+        ("{{LANGUAGE}}", language.as_str()),
+        ("{{SAMPLE_RATE}}", sample_rate.as_str()),
+        ("{{ENCODING}}", encoding.as_str()),
+    ];
+    for (token, value) in replacements {
+        out = out.replace(token, value);
+    }
+    for (token, value) in extra {
+        out = out.replace(token, value);
+    }
+    out
+}
+
+fn append_query(url: &mut String, key: &str, value: &str) {
+    url.push(if url.contains('?') { '&' } else { '?' });
+    url.push_str(&encode_query_component(key));
+    url.push('=');
+    url.push_str(&encode_query_component(value));
+}
+
+fn custom_profile(config: &SttStreamConfig) -> Option<&CustomStreamConfig> {
+    config.custom.as_ref()
+}
+
+fn custom_url(config: &SttStreamConfig) -> Option<String> {
+    let profile = custom_profile(config)?;
+    let raw = if profile.url.trim().is_empty() {
+        config.base_url.trim()
+    } else {
+        profile.url.trim()
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let mut url = apply_template(raw, config, &[]);
+    if url.starts_with("https://") {
+        url = format!("wss://{}", &url["https://".len()..]);
+    } else if url.starts_with("http://") {
+        url = format!("ws://{}", &url["http://".len()..]);
+    }
+    for (key, value) in parse_pairs(&profile.query_params, false) {
+        append_query(
+            &mut url,
+            &apply_template(&key, config, &[]),
+            &apply_template(&value, config, &[]),
+        );
+    }
+    if profile.auth_type.trim().eq_ignore_ascii_case("query") {
+        let name = if profile.auth_header.trim().is_empty() {
+            "api_key"
+        } else {
+            profile.auth_header.trim()
+        };
+        append_query(
+            &mut url,
+            &apply_template(name, config, &[]),
+            &apply_template(&config.api_key, config, &[]),
+        );
+    }
+    Some(url)
 }
 
 /// Build the realtime URL for the session's protocol.
@@ -217,6 +334,7 @@ pub fn build_url(config: &SttStreamConfig) -> Option<String> {
                 encode_query_component(&config.model),
             ))
         }
+        "custom" => custom_url(config),
         _ => None,
     }
 }
@@ -239,6 +357,33 @@ pub fn auth_headers(config: &SttStreamConfig) -> Vec<(String, String)> {
             "Api-Subscription-Key".to_string(),
             config.api_key.clone(),
         )],
+        "custom" => {
+            let mut headers = Vec::new();
+            if let Some(profile) = custom_profile(config) {
+                for (name, value) in parse_pairs(&profile.extra_headers, true) {
+                    headers.push((
+                        apply_template(&name, config, &[]),
+                        apply_template(&value, config, &[]),
+                    ));
+                }
+                if profile.auth_type.trim().eq_ignore_ascii_case("header") {
+                    let name = if profile.auth_header.trim().is_empty() {
+                        "Authorization"
+                    } else {
+                        profile.auth_header.trim()
+                    };
+                    let key = apply_template(&config.api_key, config, &[]);
+                    let prefix = profile.auth_prefix.trim();
+                    let value = if prefix.is_empty() {
+                        key
+                    } else {
+                        format!("{} {}", apply_template(prefix, config, &[]), key)
+                    };
+                    headers.push((apply_template(name, config, &[]), value));
+                }
+            }
+            headers
+        }
         _ => {
             if config.base_url.to_lowercase().contains("deepgram.com") {
                 vec![(
@@ -344,7 +489,11 @@ pub fn init_message(config: &SttStreamConfig) -> Option<String> {
                 .to_string(),
             )
         }
-        // Deepgram, ElevenLabs and AssemblyAI need no init frame.
+        // Deepgram, ElevenLabs, AssemblyAI and Sarvam need no init frame.
+        "custom" => custom_profile(config)
+            .map(|profile| profile.init_message.trim())
+            .filter(|message| !message.is_empty())
+            .map(|message| apply_template(message, config, &[])),
         _ => None,
     }
 }
@@ -400,6 +549,35 @@ pub fn audio_message(config: &SttStreamConfig, samples: &[i16]) -> Result<Messag
                 .to_string(),
             ))
         }
+        "custom" => {
+            let profile = custom_profile(config).ok_or("custom profile missing")?;
+            let wants_24k = profile.sample_rate == 24000;
+            let resampled;
+            let pcm: &[i16] = if wants_24k {
+                resampled = resample_16k_to_24k(samples);
+                &resampled
+            } else {
+                samples
+            };
+            let bytes: Vec<u8> = pcm
+                .iter()
+                .flat_map(|sample| sample.to_le_bytes())
+                .collect();
+            let frame_type = profile.frame_type.trim().to_lowercase();
+            if frame_type == "json" || frame_type == "json_base64" {
+                use base64::Engine as _;
+                let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                let template = if profile.audio_template.trim().is_empty() {
+                    r#"{"audio":"{{AUDIO_BASE64}}"}"#
+                } else {
+                    profile.audio_template.trim()
+                };
+                let text = apply_template(template, config, &[("{{AUDIO_BASE64}}", b64.as_str())]);
+                Ok(Message::Text(text))
+            } else {
+                Ok(Message::Binary(bytes))
+            }
+        }
         other => Err(format!("no audio transport for protocol {other}")),
     }
 }
@@ -410,6 +588,10 @@ pub fn audio_message(config: &SttStreamConfig, samples: &[i16]) -> Result<Messag
 pub fn start_message(config: &SttStreamConfig) -> Option<String> {
     match protocol_for(config) {
         "sarvam" => Some(serde_json::json!({ "event": "speech_start" }).to_string()),
+        "custom" => custom_profile(config)
+            .map(|profile| profile.start_message.trim())
+            .filter(|message| !message.is_empty())
+            .map(|message| apply_template(message, config, &[])),
         _ => None,
     }
 }
@@ -425,6 +607,10 @@ pub fn commit_message(config: &SttStreamConfig) -> Option<String> {
         "assemblyai" => Some(serde_json::json!({ "type": "ForceEndpoint" }).to_string()),
         "gemini" => Some(serde_json::json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()),
         "sarvam" => Some(serde_json::json!({ "event": "speech_end" }).to_string()),
+        "custom" => custom_profile(config)
+            .map(|profile| profile.commit_message.trim())
+            .filter(|message| !message.is_empty())
+            .map(|message| apply_template(message, config, &[])),
         _ => None,
     }
 }
@@ -442,6 +628,36 @@ fn json_string(value: Option<&serde_json::Value>) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+fn get_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    let mut current = value;
+    for part in path.split('.').filter(|part| !part.trim().is_empty()) {
+        current = current.get(part.trim())?;
+    }
+    Some(current)
+}
+
+fn get_path_string(value: &serde_json::Value, path: &str) -> String {
+    get_path(value, path)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn event_matches(parsed: &serde_json::Value, field: &str, expected: &str) -> bool {
+    let expected = expected.trim();
+    if expected.is_empty() {
+        return true;
+    }
+    if field.trim().is_empty() {
+        ["type", "event", "message_type"].iter().any(|candidate| {
+            get_path_string(parsed, candidate) == expected
+        })
+    } else {
+        get_path_string(parsed, field.trim()) == expected
+    }
 }
 
 /// Parse one inbound text frame into a transcript event (protocol-aware).
@@ -685,6 +901,58 @@ pub fn parse_event(
                 _ => None,
             }
         }
+        "custom" => {
+            let profile = custom_profile(config)?;
+            if !profile.error_text_path.trim().is_empty() {
+                let detail = get_path_string(&parsed, profile.error_text_path.trim());
+                if !detail.is_empty() {
+                    return Some(StreamEventPayload::simple(
+                        format!("__status__:provider error: {}", detail),
+                        false,
+                    ));
+                }
+            } else if let Some(error) = parsed.get("error") {
+                return Some(StreamEventPayload::simple(
+                    format!("__status__:provider error: {}", error),
+                    false,
+                ));
+            }
+            if !profile.final_text_path.trim().is_empty()
+                && event_matches(
+                    &parsed,
+                    &profile.final_event_field,
+                    &profile.final_event_value,
+                )
+            {
+                let transcript = get_path_string(&parsed, profile.final_text_path.trim());
+                if !transcript.is_empty() {
+                    return Some(StreamEventPayload {
+                        text: transcript,
+                        is_final: true,
+                        languages: None,
+                        words: None,
+                    });
+                }
+            }
+            if !profile.partial_text_path.trim().is_empty()
+                && event_matches(
+                    &parsed,
+                    &profile.partial_event_field,
+                    &profile.partial_event_value,
+                )
+            {
+                let transcript = get_path_string(&parsed, profile.partial_text_path.trim());
+                if !transcript.is_empty() {
+                    return Some(StreamEventPayload {
+                        text: transcript,
+                        is_final: false,
+                        languages: None,
+                        words: None,
+                    });
+                }
+            }
+            None
+        }
         _ => None, // Deepgram parsing stays in lib.rs (parse_results).
     }
 }
@@ -704,6 +972,7 @@ mod tests {
             multilingual_mode: false,
             prompt: None,
             keywords: Vec::new(),
+            custom: None,
         }
     }
 
@@ -1088,6 +1357,77 @@ mod tests {
             "{}",
             error.text
         );
+    }
+
+    #[test]
+    fn custom_profile_url_auth_audio_and_events() {
+        let mut cfg = config_with("custom", "https://stt.example.com", Some("ur-IN"));
+        cfg.custom = Some(CustomStreamConfig {
+            url: "https://stt.example.com/ws".to_string(),
+            auth_type: "header".to_string(),
+            auth_header: "X-Api-Key".to_string(),
+            auth_prefix: "Token".to_string(),
+            query_params: "language={{LANGUAGE}}; mode=translit".to_string(),
+            extra_headers: "X-Model: {{MODEL}}".to_string(),
+            audio_encoding: "pcm_s16le".to_string(),
+            sample_rate: 16000,
+            frame_type: "binary".to_string(),
+            init_message: r#"{"type":"init","model":"{{MODEL}}"}"#.to_string(),
+            start_message: r#"{"event":"start"}"#.to_string(),
+            commit_message: r#"{"event":"stop"}"#.to_string(),
+            partial_event_field: "event".to_string(),
+            partial_event_value: "partial".to_string(),
+            partial_text_path: "data.text".to_string(),
+            final_event_field: "event".to_string(),
+            final_event_value: "final".to_string(),
+            final_text_path: "data.text".to_string(),
+            ..Default::default()
+        });
+        let url = build_url(&cfg).unwrap();
+        assert_eq!(
+            url,
+            "wss://stt.example.com/ws?language=ur-IN&mode=translit"
+        );
+        let headers = auth_headers(&cfg);
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == "X-Api-Key" && v == "Token key"));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == "X-Model" && v == "model-1"));
+        assert_eq!(init_message(&cfg).unwrap(), r#"{"type":"init","model":"model-1"}"#);
+        assert_eq!(start_message(&cfg).unwrap(), r#"{"event":"start"}"#);
+        assert_eq!(commit_message(&cfg).unwrap(), r#"{"event":"stop"}"#);
+        assert!(matches!(
+            audio_message(&cfg, &[1, 2]).unwrap(),
+            Message::Binary(_)
+        ));
+        let mut accum = TranscriptAccumulator::default();
+        let partial = parse_event(
+            &cfg,
+            r#"{"event":"partial","data":{"text":"hello"}}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(partial.text, "hello");
+        assert!(!partial.is_final);
+        let final_event = parse_event(
+            &cfg,
+            r#"{"event":"final","data":{"text":"hello world"}}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(final_event.text, "hello world");
+        assert!(final_event.is_final);
+        // JSON base64 frame mode uses the template.
+        if let Some(custom) = cfg.custom.as_mut() {
+            custom.frame_type = "json".to_string();
+            custom.audio_template = r#"{"audio":"{{AUDIO_BASE64}}"}"#.to_string();
+        }
+        match audio_message(&cfg, &[1, 0]).unwrap() {
+            Message::Text(text) => assert!(text.contains("AQAA"), "{}", text),
+            other => panic!("expected text frame, got {:?}", other),
+        }
     }
 
     #[test]

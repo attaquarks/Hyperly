@@ -4,11 +4,11 @@ import {
   blobToBase64,
 } from "./common.function.ts";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 
 import type { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
-import { buildSttRequest } from "../stt-request";
-import { toHinglishTranslit } from "../hinglish";
+import { buildSttRequest, getSttVariable } from "../stt-request";
 
 /**
  * The outcome of a transcription attempt (Phase 4 R4, issue #17).
@@ -45,12 +45,11 @@ export interface STTParams {
    * injection pattern as `SpeechBlockQueue`'s scheduler and clock.
    */
   fetchImpl?: typeof globalThis.fetch;
+  /** Test seam for the Rust backend commands (custom batch / translit). */
+  invokeImpl?: (command: string, args?: Record<string, unknown>) => Promise<any>;
 }
 
-const ok = (text: string): SttResult => ({
-  status: "ok",
-  text: toHinglishTranslit(text),
-});
+const ok = (text: string): SttResult => ({ status: "ok", text });
 const empty = (): SttResult => ({ status: "empty" });
 const cancelled = (): SttResult => ({ status: "cancelled" });
 const failed = (message: string): SttResult => ({ status: "error", message });
@@ -123,13 +122,52 @@ const formEntries = (form: unknown): Array<[string, string]> => {
  * this function only ever transcribes Groq Whisper or a custom/BYOK curl.
  */
 export async function fetchSTT(params: STTParams): Promise<SttResult> {
-  const { provider, selectedProvider, audio, signal, fetchImpl } = params;
+  const {
+    provider,
+    selectedProvider,
+    audio,
+    signal,
+    fetchImpl,
+    invokeImpl = tauriInvoke,
+  } = params;
 
   try {
     if (!provider) return failed("Provider not provided");
     if (!selectedProvider) return failed("Selected provider not provided");
     if (!audio) return failed("Audio file is required");
     if (signal?.aborted) return cancelled();
+
+    // Custom STT batch profiles execute in the Rust backend (reqwest) so all
+    // custom-provider networking/auth stays out of the UI layer.
+    const customBatch = provider.customStt?.batch;
+    if (customBatch?.enabled) {
+      try {
+        const language =
+          getSttVariable(selectedProvider.variables, "stt_language_mode") === "single"
+            ? getSttVariable(selectedProvider.variables, "stt_language")
+            : "";
+        const audioB64 = await blobToBase64(audio);
+        const outcome = await invokeImpl("custom_stt_batch", {
+          config: customBatch,
+          language: language || null,
+          audioB64,
+        });
+        const text =
+          typeof outcome?.text === "string" ? outcome.text.trim() : "";
+        return text ? ok(text) : empty();
+      } catch (error) {
+        return failed(messageOf(error));
+      }
+    }
+
+    const transliterate = async (text: string): Promise<string> => {
+      try {
+        const out = await invokeImpl("transliterate_hinglish", { text });
+        return typeof out === "string" ? out : text;
+      } catch {
+        return text;
+      }
+    };
 
     // Built-in providers go through the model registry: it validates the
     // selected model/language/advanced params and builds the provider-specific
@@ -301,7 +339,7 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       // `response_format=text` providers (Groq) answer with the transcript
       // itself, so a 2xx body that is not JSON is speech.
       const plain = responseText.trim();
-      return plain ? ok(plain) : empty();
+      return plain ? ok(await transliterate(plain)) : empty();
     }
 
     // Extract transcription — exactly as configured, case-sensitively. The old
@@ -314,7 +352,7 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     const transcription = typeof raw === "string" ? raw.trim() : "";
 
     if (!transcription) return empty();
-    return ok(transcription);
+    return ok(await transliterate(transcription));
   } catch (error) {
     // An unexpected internal failure must still not escape as something a
     // caller could read as speech.

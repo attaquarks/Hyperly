@@ -1,3 +1,55 @@
+export interface CustomSttStreamSettings {
+  enabled: boolean;
+  url: string;
+  apiKey: string;
+  model: string;
+  authType: "header" | "query" | "none";
+  authHeader: string;
+  authPrefix: string;
+  queryParams: string;
+  extraHeaders: string;
+  audioEncoding: "pcm_s16le";
+  sampleRate: 16000 | 24000;
+  frameType: "binary" | "json";
+  audioTemplate: string;
+  initMessage: string;
+  startMessage: string;
+  commitMessage: string;
+  waitForReady: boolean;
+  readyMarker: string;
+  partialEventField: string;
+  partialEventValue: string;
+  partialTextPath: string;
+  finalEventField: string;
+  finalEventValue: string;
+  finalTextPath: string;
+  errorTextPath: string;
+}
+
+export interface CustomSttBatchSettings {
+  enabled: boolean;
+  url: string;
+  apiKey: string;
+  model: string;
+  authType: "header" | "query" | "none" | "basic";
+  authHeader: string;
+  authPrefix: string;
+  queryParams: string;
+  extraHeaders: string;
+  bodyType: "multipart" | "binary" | "json";
+  audioField: string;
+  extraFields: string;
+  jsonTemplate: string;
+  responseType: "text" | "json";
+  responseTextPath: string;
+}
+
+export interface CustomSttSettings {
+  autoDetectLanguage?: boolean;
+  streaming?: CustomSttStreamSettings;
+  batch?: CustomSttBatchSettings;
+}
+
 export interface TYPE_PROVIDER {
   id?: string;
   /** The user's display name for a BYOK provider — shown in the selection
@@ -19,8 +71,10 @@ export interface TYPE_PROVIDER {
     baseUrl: string;
     apiKey: string;
     model: string;
-    protocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini" | "sarvam";
+    protocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini" | "sarvam" | "custom";
     /** Custom STT: the provider natively auto-detects language / code-switches. */
     autoDetectLanguage?: boolean;
   };
+  /** Custom STT provider declarative streaming + batch profiles. */
+  customStt?: CustomSttSettings;
 }

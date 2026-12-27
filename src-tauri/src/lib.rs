@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 mod speaker;
 mod win_activation;
 mod byok;
+mod custom_stt;
 mod stt_stream;
 use capture::CaptureState;
 use speaker::{ReferenceTap, VadConfig};
@@ -220,6 +221,7 @@ async fn byok_test_streaming(
         multilingual_mode: multilingual_mode.unwrap_or(false),
         prompt,
         keywords: keywords.unwrap_or_default(),
+        custom: None,
     };
     Ok(stt_stream::detect_streaming_support(&config).await)
 }
@@ -319,6 +321,10 @@ pub fn run() {
             feed_stt_streaming_audio,
             commit_stt_streaming,
             byok_test_streaming,
+            custom_stt::custom_stt_batch,
+            custom_stt::custom_stt_batch_test,
+            custom_stt::custom_stt_stream_test,
+            custom_stt::transliterate_hinglish,
             window::set_window_size,
             window::open_dashboard,
             window::open_history_wing,
