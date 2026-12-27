@@ -4,6 +4,7 @@
 - Coordinator pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d`
 - RUST1 pane surface: `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\rust1`)
 - FE2 pane surface: `surf-4e3f8325-548e-4d0c-ac22-43c4b97951be` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\fe2`)
+- OC1 pane surface: `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` (opencode worker, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\oc1`; `npm ci` in progress there)
 - Coordinator worktree: `C:\Users\Atta\Documents\Projects\Hyperly-wt\coord` (branch `migration/rust-native`)
 - Integration remote: `origin/migration/rust-native`
 - User's running checkout: `C:\Users\Atta\Documents\Projects\Hyperly` on `main` — NEVER switch branches or edit files there.
@@ -28,8 +29,9 @@
   FE2's next task after Q01.
 
 ## In progress
-- FE2: Q01 (`m/01-e2e-harness`) — DeepSeek and GLM free routes returned HTTP 502; coordinator accepted the interactive switch to Particle-1 (free) and FE2 is retrying the prompt.
-- RUST1: F01 (`m/07-core-primitives`) — working on DeepSeek; at last check wrote ~9 app-core files (redact.rs etc.) and was still running.
+- FE2: Q01 (`m/01-e2e-harness`) — DeepSeek and GLM free routes returned HTTP 502; coordinator accepted the interactive switch to Particle-1 (free) and FE2 started implementing. Watch for further drops; reassign to OC1 if needed.
+- RUST1: F01 (`m/07-core-primitives`) — working on DeepSeek; has written app-core modules and is still running. Watch for further drops.
+- OC1: G01 (`m/02-overlay-ambient-glass`) — new OpenCode worker onboarded on 2026-12-27; task sent via wmux and running. Freepi workers are lagging/502-prone, so OC1 will absorb frontend/UI and other independent tasks when free.
 
 ## Verification checklist after each worker report
 1. Inspect worker worktree branch: `git -C <worktree> status`, `git log --oneline origin/migration/rust-native..HEAD`, `git -C <worktree> diff --stat origin/migration/rust-native...HEAD`.

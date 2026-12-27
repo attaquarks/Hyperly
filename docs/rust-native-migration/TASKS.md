@@ -43,7 +43,8 @@ Rules:
 ### G01 — Overlay ambient-glass material: visible in dark + light, transparency-wired, honest
 - Priority: high (user-reported UI gap; currently the liquid-glass overlay
   design is not visibly rendered)
-- Owner: FE2 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01
+- Status: `[~]` in progress (OC1, branch `m/02-overlay-ambient-glass`)
+- Owner: OC1 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01 (E2E helpers optional; existing smoke spec can be extended independently)
 - Scope:
   - Implement the overlay material properly using CSS only (no `window-vibrancy`,
     no OS blur; embedded-GPU friendly):
