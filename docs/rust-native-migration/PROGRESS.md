@@ -31,7 +31,7 @@
 ## In progress
 - FE2: Q01 COMPLETE — `m/01-e2e-harness` @ 7718471 reviewed, pushed, desktop-e2e run 52135029843 both jobs green, merged at 44c85a5 (2026-12-27). Local review: diff clean (only e2e helpers/spec/README/package + workflow guards step), tsc exit 0; local `aec-asset-provenance-check` throughput 1.84x vs 2x is a machine timing flake (branch doesn't touch scripts). FE2 now on Q02 (`m/02-provider-state-fixes`) cut from Q01 tip.
 - RUST1: F01 (`m/07-core-primitives`) — working on DeepSeek; has written app-core modules and is still running. Watch for further drops.
-- OC1: G01 (`m/02-overlay-ambient-glass`) — new OpenCode worker onboarded on 2026-12-27; task sent via wmux and running. Freepi workers are lagging/502-prone, so OC1 will absorb frontend/UI and other independent tasks when free.
+- OC1: G01 report received 2026-12-27 (commits d81f895 guard+E2E, a8e7661 implementation); coordinator reviewed diff — clean, no guard weakening, 35/35 local guards, tsc, build pass; pushed `m/02-overlay-ambient-glass` @ a8e7661, desktop-e2e run 52137809672 dispatched. OC1 assigned Q04 (`m/04-ts-transport-correctness`) to start in parallel with FE2's Q02 (disjoint files).
 
 ## Verification checklist after each worker report
 1. Inspect worker worktree branch: `git -C <worktree> status`, `git log --oneline origin/migration/rust-native..HEAD`, `git -C <worktree> diff --stat origin/migration/rust-native...HEAD`.

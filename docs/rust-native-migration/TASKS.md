@@ -43,7 +43,7 @@ Rules:
 ### G01 — Overlay ambient-glass material: visible in dark + light, transparency-wired, honest
 - Priority: high (user-reported UI gap; currently the liquid-glass overlay
   design is not visibly rendered)
-- Status: `[~]` in progress (OC1, branch `m/02-overlay-ambient-glass`)
+- Status: `[~]` E2E running (branch `m/02-overlay-ambient-glass` @ a8e7661, run 52137809672; local guards 35/35, tsc, build pass; merged?)
 - Owner: OC1 · Branch: `m/02-overlay-ambient-glass` · Depends: Q01 (E2E helpers optional; existing smoke spec can be extended independently)
 - Scope:
   - Implement the overlay material properly using CSS only (no `window-vibrancy`,
@@ -147,8 +147,9 @@ Rules:
   - Rust unit tests for all above; add/update guard `stt-typed-result` unaffected.
 - Exit: cargo tests, guards, E2E green.
 
-### Q04 — TypeScript transport correctness and immediate secret-expansion fix
-- Owner: FE2 · Branch: `m/04-ts-transport-correctness` · Depends: Q02
+### Q04 - TypeScript transport correctness and immediate secret-expansion fix
+- Status: `[~]` in progress (OC1, branch `m/04-ts-transport-correctness`, started parallel with Q02 — disjoint files)
+- Owner: OC1 · Branch: `m/04-ts-transport-correctness` · Depends: Q02 (soft; file sets disjoint)
 - Scope:
   - Split template variable substitution from conversation content: ensure user
     text, history, and system prompt containing `{{API_KEY}}`/`{{MODEL}}` are
