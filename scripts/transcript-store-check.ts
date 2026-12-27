@@ -455,6 +455,105 @@ if (audioPruned.deadLetters !== 1 || audioPruned.events !== 0 || audioLeft !== 4
 
 afterRestart.close();
 
+// ---- C. F05: runtime TS SQL is gone; Rust owns transcript storage ----------
+//
+// The pure store above is retained ONLY as the SQLite durability fixture for
+// schema semantics. The app's runtime adapter must call the Rust commands, and
+// the Rust command layer/repository must expose the full transcript surface.
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+const readSource = (rel: string): string =>
+  readFileSync(join(ROOT, rel), "utf8");
+
+const adapterSource = stripComments(
+  readSource("src/lib/database/transcript-adapter.ts")
+);
+if (
+  /@tauri-apps\/plugin-sql|getDatabase|SqlAdapter/.test(adapterSource) ||
+  /createTranscriptStore\(/.test(adapterSource)
+) {
+  fail(
+    "C1 adapter boundary",
+    "transcript-adapter.ts still reaches the old TS SQL/pure-store path"
+  );
+} else if (
+  [
+    "transcriptAddEvent",
+    "transcriptListEvents",
+    "transcriptListRecentOrphans",
+    "transcriptAddDeadLetter",
+    "transcriptListDeadLetters",
+    "transcriptPruneOrphans",
+    "transcriptCountEvents",
+  ].every((name) => adapterSource.includes(`${name}(`))
+) {
+  ok("runtime transcript adapter delegates every method to Rust commands");
+} else {
+  fail("C1 adapter boundary", "adapter is missing a Rust transcript command delegation");
+}
+
+const rustCommands = stripComments(readSource("src-tauri/src/db/commands.rs"));
+const rustRepo = stripComments(
+  readSource("src-tauri/app-core/src/db/transcripts.rs")
+);
+const rustLibSource = stripComments(readSource("src-tauri/src/lib.rs"));
+const rustCommandNames = [
+  "transcript_add_event",
+  "transcript_list_events",
+  "transcript_list_recent_orphans",
+  "transcript_add_dead_letter",
+  "transcript_list_dead_letters",
+  "transcript_prune_orphans",
+  "transcript_count_events",
+];
+const missingRust = rustCommandNames.filter(
+  (name) =>
+    !new RegExp(`pub async fn ${name}\\(`).test(rustCommands) ||
+    !new RegExp(`db::commands::${name}\\b`).test(rustLibSource)
+);
+if (missingRust.length > 0) {
+  fail(
+    "C2 Rust parity",
+    `missing/unregistered Rust transcript commands: ${missingRust.join(", ")}`
+  );
+} else if (
+  [
+    "add_transcript_event",
+    "list_transcript_events",
+    "list_recent_orphan_events",
+    "add_dead_letter",
+    "list_dead_letters",
+    "prune_orphans",
+    "count_transcript_events",
+  ].every((name) => new RegExp(`pub async fn ${name}\\(`).test(rustRepo))
+) {
+  ok("Rust command layer and repository expose the full transcript surface");
+} else {
+  fail("C2 Rust parity", "Rust transcript repository is missing a repository function");
+}
+
+const sqlCapabilities = [
+  "src-tauri/capabilities/default.json",
+  "src-tauri/capabilities/cross-platform.json",
+].filter((rel) => {
+  const raw = readSource(rel);
+  return raw.includes("sql:default") || raw.includes("sql:allow-execute");
+});
+if (sqlCapabilities.length > 0) {
+  fail("C3 capabilities", `SQL permission still granted in: ${sqlCapabilities.join(", ")}`);
+} else {
+  ok("both capability files no longer grant sql:default / sql:allow-execute");
+}
+
+if (
+  /@tauri-apps\/plugin-sql/.test(readSource("package.json")) ||
+  readSource("package-lock.json").includes("@tauri-apps/plugin-sql")
+) {
+  fail("C4 JS dependency", "@tauri-apps/plugin-sql is still present in package.json/lock");
+} else {
+  ok("@tauri-apps/plugin-sql removed from JS dependencies");
+}
+
 // ---- report ----------------------------------------------------------------
 
 console.log("");
