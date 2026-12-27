@@ -1,7 +1,7 @@
 import React from "react";
 import { Streamdown } from "streamdown";
 import "katex/dist/katex.min.css";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternalUrl } from "@/lib/open-external";
 
 interface MarkdownRendererProps {
   children: string;
@@ -39,7 +39,7 @@ const COMPONENTS = {
       e.preventDefault();
       if (href) {
         try {
-          await openUrl(href);
+          await openExternalUrl(href);
         } catch (error) {
           console.error("Failed to open URL:", error);
         }

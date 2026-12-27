@@ -2,7 +2,7 @@ import { SparklesIcon } from "lucide-react";
 import { Button } from "@/components";
 import { cn } from "@/lib/utils";
 import { useLocation, useNavigate } from "react-router-dom";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openExternalUrl } from "@/lib/open-external";
 import { useMenuItems, useVersion } from "@/hooks";
 
 export const Sidebar = () => {
@@ -65,7 +65,11 @@ export const Sidebar = () => {
               title={item.title}
               size="sm"
               variant="outline"
-              onClick={() => openUrl(item.link)}
+              onClick={() => {
+                void openExternalUrl(item.link).catch((error) =>
+                  console.error("Failed to open URL:", error)
+                );
+              }}
             >
               <item.icon className="size-3 lg:size-4 transition-all duration-300" />
             </Button>
