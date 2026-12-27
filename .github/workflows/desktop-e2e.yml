@@ -57,6 +57,14 @@ jobs:
       - name: Build frontend bundle
         run: npm run build
 
+      # Branch-dispatched E2E must also prove the regression net. The guards
+      # run after the frontend build (and before the Rust app build) because
+      # `aec-production-bundle-check.ts` inspects the emitted `dist/` bundle;
+      # `ci.yml` uses the same build-then-guards order. run-guards.mjs discovers
+      # every scripts/*-check.ts automatically and treats zero guards as a failure.
+      - name: Run regression guards
+        run: npm run guards
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -135,6 +143,18 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts
+
+      # The dev-mode binary loads Vite's dev server rather than this bundle,
+      # but `aec-production-bundle-check.ts` (part of the guard net below)
+      # inspects the emitted dist/, so build first — same build-then-guards
+      # order as ci.yml and the embedded-bundle job.
+      - name: Build frontend bundle
+        run: npm run build
+
+      # Same guard step as the embedded-bundle job (dev-server mode must not
+      # be the only path that skips the regression net).
+      - name: Run regression guards
+        run: npm run guards
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
