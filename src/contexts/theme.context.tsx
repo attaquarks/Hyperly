@@ -96,13 +96,6 @@ export function ThemeProvider({
 
     // Apply opacity to CSS variables
     root.style.setProperty("--opacity", opacity.toString());
-
-    // Apply backdrop filter when transparency is active
-    if (transparency > 0) {
-      root.style.setProperty("--backdrop-blur", "blur(12px)");
-    } else {
-      root.style.setProperty("--backdrop-blur", "none");
-    }
   }, [transparency]);
 
   const onSetTransparency = (transparency: number) => {

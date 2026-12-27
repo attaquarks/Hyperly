@@ -26,7 +26,7 @@ const Settings = () => {
       {/* Always On Top Toggle */}
       <AlwaysOnTopToggle />
 
-      {/* Overlay glass (OS acrylic) toggle */}
+      {/* Ambient glass material toggle */}
       <GlassToggle />
     </PageLayout>
   );

@@ -38,7 +38,7 @@ export type IContextType = {
   customizable: CustomizableState;
   toggleAppIconVisibility: (isVisible: boolean) => Promise<void>;
   toggleAlwaysOnTop: (isEnabled: boolean) => Promise<void>;
-  /** Persist the pref and push it to the Rust window (set_overlay_glass). */
+  /** Persist the pref; the overlay flips its CSS material live from storage. */
   toggleOverlayGlass: (overlay: boolean) => Promise<void>;
   loadData: () => void;
   selectedAudioDevices: {
