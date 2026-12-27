@@ -7,6 +7,9 @@
 
 use url::Url;
 
+use crate::command_auth::{
+    is_command_allowed_for_window, APP_WINDOW_LABELS, OPEN_EXTERNAL_URL_COMMAND,
+};
 use crate::error::{AppError, ErrorCode};
 
 /// Schemes the app is willing to hand to the OS opener.
@@ -16,7 +19,7 @@ pub const ALLOWED_EXTERNAL_SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel
 /// overlay (`main`) and dashboard render Markdown/Sidebar links; the history
 /// and library wings are read-only bubbles and capture overlays are selection
 /// surfaces, so they must never trigger the OS opener.
-pub const ALLOWED_EXTERNAL_URL_WINDOWS: [&str; 2] = ["main", "dashboard"];
+pub const ALLOWED_EXTERNAL_URL_WINDOWS: [&str; 2] = APP_WINDOW_LABELS;
 
 const ALLOWED_TEXT: &str = "Only http, https, mailto and tel links are allowed.";
 
@@ -67,7 +70,7 @@ pub fn validate_external_url(raw: &str) -> Result<Url, AppError> {
 
 /// Sender-window allowlist for `open_external_url`.
 pub fn is_allowed_external_url_window(label: &str) -> bool {
-    ALLOWED_EXTERNAL_URL_WINDOWS.contains(&label)
+    is_command_allowed_for_window(label, OPEN_EXTERNAL_URL_COMMAND)
 }
 
 #[cfg(test)]
