@@ -202,13 +202,12 @@ body {
 
 /* Hyperly compact overlay chrome. The reference overlay is dense, dark, and
    deliberately quiet so the answer remains the visual focal point.
-   Dual-mode surface:
-   · default — the near-opaque fallback (no OS blur confirmed): readable
-     everywhere, the shipped look.
-   · .glass-os — OS acrylic is confirmed active behind the window, so the CSS
-     tint drops and the OS blur shows through. Rust reports the state via the
-     overlay-glass-status event; the class is applied ONLY on confirmation
-     (never optimistically — a wrong guess leaves text on a bright desktop). */
+   Dual-mode surface (pure CSS, no OS compositing):
+   · default — the clean solid fallback: readable everywhere and always the
+     shipped off-state look.
+   · .glass-ambient — the Ambient Glass material: an aurora ambient layer
+     behind a translucent tinted shell, with the content backdrop-filtering
+     that layer. Driven live by the Ambient Glass toggle + --opacity. */
 .hyperly-overlay-shell {
   position: relative;
   --hyperly-surface: rgb(16 16 18 / 0.94);
@@ -243,13 +242,45 @@ body {
     inset 0 1px 0 0 rgb(255 255 255 / 0.14);
 }
 
-.hyperly-overlay-shell.glass-os {
+.hyperly-overlay-shell.glass-ambient {
   --hyperly-surface: rgb(16 16 18 / 0.34);
-  /* Ambient glass: a lighter tint + vertical luminosity gradient that reads
-     as glass WITHOUT any OS blur or GPU work. Also honors --opacity. */
+  /* Ambient glass: a visible aurora layer behind a translucent tinted base.
+     Pure CSS (no OS blur); alpha is multiplied by --opacity so the Theme
+     transparency slider scales the tint and the wings together. */
   background:
     linear-gradient(rgb(16 16 18 / 0.16), rgb(16 16 18 / 0.46)),
     rgb(16 16 18 / calc(0.34 * var(--opacity, 1)));
+  border-color: rgb(255 255 255 / 0.16);
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.38),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.16);
+}
+
+/* Ambient aurora: soft radial blooms painted behind the header/content,
+   clipped by the shell radius and non-interactive. It sits above the shell
+   base and below the z-indexed chrome; opacity follows --opacity. */
+.hyperly-ambient-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-color: rgb(16 16 18 / 0.2);
+  background-image:
+    radial-gradient(58% 54% at 12% 6%, rgb(99 102 241 / 0.42), transparent 68%),
+    radial-gradient(52% 50% at 88% 10%, rgb(16 185 129 / 0.32), transparent 70%),
+    radial-gradient(62% 58% at 78% 94%, rgb(14 165 233 / 0.36), transparent 70%),
+    radial-gradient(44% 44% at 22% 88%, rgb(168 85 247 / 0.26), transparent 72%);
+  opacity: var(--opacity, 1);
+}
+
+html:not(.dark) .hyperly-ambient-layer {
+  background-color: rgb(255 255 255 / 0.12);
+  background-image:
+    radial-gradient(58% 54% at 12% 6%, rgb(99 102 241 / 0.3), transparent 68%),
+    radial-gradient(52% 50% at 88% 10%, rgb(16 185 129 / 0.22), transparent 70%),
+    radial-gradient(62% 58% at 78% 94%, rgb(56 130 246 / 0.28), transparent 70%),
+    radial-gradient(44% 44% at 22% 88%, rgb(168 85 247 / 0.22), transparent 72%);
 }
 
 /* The grain: fractal noise rasterized once, compositor-static afterwards. */
@@ -301,18 +332,14 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-wordmark {
   font-weight: 750;
 }
 
-/* LIGHT THEME — the real white overlay: white glass surface, black text.
+/* LIGHT THEME — translucent white glass surface, dark text, slate hairlines.
    The shell's tokens are theme-scoped, so every surface below (chips,
    composer, hairlines, transcript) flips with the toggle instead of leaving
-   a dark panel with a white shadow around it. */
-/* LIGHT SHELL = FULL WHITE. Deliberately NOT multiplied by the Transparency
-   slider and NOT tinted by ambient glass: any alpha below ~0.97 lets the
-   desktop bleed through a white surface and reads as a dirty grey panel.
-   Dark theme keeps both knobs; light theme is a clean white sheet. The
-   border is dropped too — a grey hairline around a white shell reads as a
-   weird outline at the rounded edges. */
+   a dark panel with a white shadow around it. Glass-off stays a clean bright
+   solid fallback; glass-on drops to a genuinely translucent white base so the
+   pastel aurora layer behind it reads through. */
 html:not(.dark) .hyperly-overlay-shell {
-  --hyperly-surface: rgb(255 255 255 / 0.99);
+  --hyperly-surface: rgb(255 255 255 / calc(0.96 * var(--opacity, 1)));
   --hyperly-surface-muted: rgb(15 23 42 / 0.05);
   --hyperly-line: rgb(15 23 42 / 0.08);
   --hyperly-text: rgb(24 24 27);
@@ -331,14 +358,17 @@ html:not(.dark) .hyperly-overlay-shell {
   box-shadow: 0 12px 32px rgb(15 23 42 / 0.1);
 }
 
-html:not(.dark) .hyperly-overlay-shell.glass-os {
-  /* Ambient glass in light mode stays a white sheet — a hair lighter than
-     solid, with the faintest cool tint so the toggle still does something
-     without ever going grey. */
-  --hyperly-surface: rgb(255 255 255 / 0.94);
+html:not(.dark) .hyperly-overlay-shell.glass-ambient {
+  --hyperly-surface: rgb(255 255 255 / 0.56);
+  /* Light ambient glass: translucent white glass over a pastel aurora layer,
+     with a slate hairline and rim sheen instead of the old opaque sheet. */
   background:
-    linear-gradient(rgb(250 250 253 / 0.5), rgb(255 255 255 / 0.55)),
-    var(--hyperly-surface);
+    linear-gradient(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.24)),
+    rgb(255 255 255 / calc(0.46 * var(--opacity, 1)));
+  border: 1px solid rgb(15 23 42 / 0.1);
+  box-shadow:
+    0 14px 36px rgb(15 23 42 / 0.14),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.8);
 }
 
 @keyframes hyperly-wing-in {
@@ -349,6 +379,8 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
 }
 
 .hyperly-overlay-header {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -449,12 +481,22 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
    that work — without min-height:0 a flex child refuses to shrink below its
    content and the overflow escapes the window. */
 .hyperly-overlay-content {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+/* Glass-on only: the content samples the ambient aurora layer behind it.
+   This blurs the in-page ambient layer — never the desktop behind the
+   transparent window — so the effect is deterministic on every GPU. */
+.glass-ambient .hyperly-overlay-content {
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
 }
 
 
@@ -1060,9 +1102,10 @@ html:not(.dark) .hyperly-overlay-shell.glass-os {
   animation: hyperly-wing-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Light wings match the light shell: full white, no grey hairline. */
+/* Light wings follow the light shell, with --opacity honored so the
+   transparency slider moves the wings too. */
 html:not(.dark) .hyperly-wing-bubble {
-  --hyperly-surface: rgb(255 255 255 / 0.99);
+  --hyperly-surface: rgb(255 255 255 / calc(0.96 * var(--opacity, 1)));
   --hyperly-surface-muted: rgb(15 23 42 / 0.05);
   --hyperly-line: rgb(15 23 42 / 0.08);
   --hyperly-text: rgb(24 24 27);
@@ -1240,11 +1283,13 @@ html:not(.dark) .hyperly-wing-bubble {
    plain CSS and costs no JS at runtime.
 
    TWO SURFACES, TWO MECHANISMS:
-   · The OVERLAY is a transparent always-on-top window — a web page cannot
-     blur the desktop behind it, so its frost comes from the OS (acrylic via
-     window-vibrancy; see src-tauri/src/glass.rs). When acrylic is confirmed
-     active the shell gets `glass-os` and only a light tint; without it the
-     near-opaque fallback keeps text readable.
+   · The OVERLAY is a transparent always-on-top window. Its ambient glass is
+     a deterministic CSS material: an in-shell aurora ambient layer behind a
+     translucent tinted base, hairlines, rim/sheen and grain, with the content
+     sampling that ambient layer through a scoped backdrop-filter. A web page
+     cannot blur the desktop behind the window, and no OS compositing or
+     desktop blur is promised (the old OS blur path was removed). The
+     glass-off shell is a clean near-opaque fallback.
    · The DASHBOARD is a normal opaque window over the aurora canvas, so its
      glass is real `backdrop-filter` blur+saturate of the blobs behind.
      Never put `isolation`/`filter`/`opacity` on a glass host — that induces

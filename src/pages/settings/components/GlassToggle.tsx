@@ -16,7 +16,7 @@ export const GlassToggle = ({ className }: GlassToggleProps) => {
     <div id="overlay-glass" className={`space-y-2 ${className}`}>
       <Header
         title="Ambient Glass"
-        description="Translucent glass surface with rim light and grain (no GPU needed). Off = the classic solid surface"
+        description="Aurora tint layer with translucent glass surfaces, rim light and grain. Off = the classic solid surface"
         isMainTitle
       />
       <div className="flex items-center justify-between">
@@ -29,7 +29,7 @@ export const GlassToggle = ({ className }: GlassToggleProps) => {
             </Label>
             <p className="text-xs text-muted-foreground mt-1">
               {customizable.glass.overlay
-                ? "Translucent ambient glass is active"
+                ? "Aurora ambient glass is active"
                 : "Solid overlay surface"}
             </p>
           </div>

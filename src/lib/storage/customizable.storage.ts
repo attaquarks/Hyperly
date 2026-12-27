@@ -12,10 +12,9 @@ export interface CustomizableState {
   cursor: {
     type: CursorType;
   };
-  /** OS acrylic behind the overlay. Default ON: the frost comes from the OS
-   * (window-vibrancy), and the shell drops its tint only when Rust confirms
-   * it via the overlay-glass-status event. Turning it off restores the
-   * near-opaque fallback surface. */
+  /** Ambient glass material rendered by the CSS overlay shell. Default ON:
+   * the visible aurora ambient layer + translucent glass base, with no OS
+   * blur involved. Turning it off restores the clean solid fallback surface. */
   glass: {
     overlay: boolean;
   };
@@ -124,7 +123,7 @@ export const updateCursorType = (type: CursorType): CustomizableState => {
 };
 
 /**
- * Update the overlay glass (OS acrylic) preference
+ * Update the overlay ambient-glass preference (a pure CSS material)
  */
 export const updateOverlayGlass = (
   overlay: boolean

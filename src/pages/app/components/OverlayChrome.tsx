@@ -16,8 +16,8 @@ export type OverlayMode = "ask" | "listen";
 type OverlayChromeProps = {
   mode: OverlayMode;
   onModeChange: (mode: OverlayMode) => void;
-  /** Rust confirmed OS acrylic is active — the shell drops its tint. */
-  glassActive?: boolean;
+  /** Render the CSS-only ambient aurora-glass material (no OS blur). */
+  ambientGlass?: boolean;
   status: string;
   statusTone?: "ready" | "active" | "working";
   children: React.ReactNode;
@@ -32,7 +32,7 @@ const statusToneClasses = {
 export const OverlayChrome = ({
   mode,
   onModeChange,
-  glassActive = false,
+  ambientGlass = false,
   status,
   statusTone = "ready",
   children,
@@ -65,7 +65,10 @@ export const OverlayChrome = ({
   };
 
   return (
-    <div className={cn("hyperly-overlay-shell", glassActive && "glass-os")}>
+    <div className={cn("hyperly-overlay-shell", ambientGlass && "glass-ambient")}>
+      {ambientGlass && (
+        <div className="hyperly-ambient-layer" aria-hidden="true" />
+      )}
       <header
         className="hyperly-overlay-header"
         aria-label="Hyperly overlay navigation"
