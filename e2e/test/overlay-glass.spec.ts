@@ -240,6 +240,18 @@ describe("Overlay ambient glass material", () => {
     } catch {
       // Best-effort cleanup; the failing test reports its own error.
     }
+    // Leave the dashboard on its default /chats route so later specs can still
+    // identify the main overlay window by URL (same cleanup as providers.spec).
+    try {
+      await focusDashboardWindow();
+      const chatsNav = await $('//button[contains(normalize-space(.), "Chats")]');
+      if (await chatsNav.isExisting()) {
+        await chatsNav.click();
+        await browser.pause(400);
+      }
+    } catch {
+      // Best-effort cleanup; a failure here is reported by the failing test.
+    }
   });
 
   it("renders visible ambient glass in dark and light, with distinct glass-off surfaces", async () => {
@@ -251,23 +263,32 @@ describe("Overlay ambient glass material", () => {
         s.hasGlassClass &&
         s.ambientCount === 1 &&
         s.ambientWidth > 0 &&
-        s.ambientHeight > 0,
-      "dark ambient glass layer never rendered"
+        s.ambientHeight > 0 &&
+        s.shellAlpha > 0 &&
+        s.shellAlpha < 0.8 &&
+        s.contentBackdropFilter.includes("blur("),
+      "dark ambient glass layer/styles never settled"
     );
     expect(onDark.ambientCount).toBe(1);
     expect(onDark.ambientWidth).toBeGreaterThan(0);
     expect(onDark.ambientHeight).toBeGreaterThan(0);
     expect(onDark.ambientPointerEvents).toBe("none");
     expect(onDark.ambientBackgroundImage).toContain("gradient");
-    expect(onDark.shellAlpha).toBeLessThan(0.9);
+    expect(onDark.shellAlpha).toBeLessThan(0.8);
     expect(onDark.shellAlpha).toBeGreaterThan(0);
-    expect(onDark.contentBackdropFilter).not.toBe("none");
+    expect(onDark.contentBackdropFilter).toContain("blur(");
     await shot("glass-on-dark");
 
     await applyPrefs({ glass: false });
     const offDark = await waitForOverlayState(
-      (s) => !s.hasGlassClass && s.ambientCount === 0,
-      "dark glass-off did not remove the ambient layer/class"
+      (s) =>
+        !s.hasGlassClass &&
+        s.ambientCount === 0 &&
+        s.htmlClass.includes("dark") &&
+        s.shellAlpha > 0.8 &&
+        (s.contentBackdropFilter === "none" ||
+          s.contentBackdropFilter === ""),
+      "dark glass-off did not settle to the solid surface"
     );
     expect(offDark.shellAlpha).toBeGreaterThan(onDark.shellAlpha + 0.2);
     expect(["none", ""]).toContain(offDark.contentBackdropFilter);
@@ -280,8 +301,11 @@ describe("Overlay ambient glass material", () => {
         s.hasGlassClass &&
         s.ambientCount === 1 &&
         s.ambientWidth > 0 &&
-        s.ambientHeight > 0,
-      "light ambient glass layer never rendered"
+        s.ambientHeight > 0 &&
+        s.shellAlpha > 0 &&
+        s.shellAlpha < 0.75 &&
+        s.contentBackdropFilter.includes("blur("),
+      "light ambient glass layer/styles never settled"
     );
     expect(onLight.ambientPointerEvents).toBe("none");
     expect(onLight.ambientBackgroundImage).toContain("gradient");
@@ -289,13 +313,19 @@ describe("Overlay ambient glass material", () => {
     // near-opaque white sheet.
     expect(onLight.shellAlpha).toBeLessThan(0.75);
     expect(onLight.shellAlpha).toBeGreaterThan(0);
-    expect(onLight.contentBackdropFilter).not.toBe("none");
+    expect(onLight.contentBackdropFilter).toContain("blur(");
     await shot("glass-on-light");
 
     await applyPrefs({ glass: false });
     const offLight = await waitForOverlayState(
-      (s) => !s.hasGlassClass && s.ambientCount === 0,
-      "light glass-off did not remove the ambient layer/class"
+      (s) =>
+        s.htmlClass.includes("light") &&
+        !s.hasGlassClass &&
+        s.ambientCount === 0 &&
+        s.shellAlpha > 0.75 &&
+        (s.contentBackdropFilter === "none" ||
+          s.contentBackdropFilter === ""),
+      "light glass-off did not settle to the solid surface"
     );
     expect(offLight.shellAlpha).toBeGreaterThan(onLight.shellAlpha + 0.2);
     expect(["none", ""]).toContain(offLight.contentBackdropFilter);
@@ -306,7 +336,11 @@ describe("Overlay ambient glass material", () => {
     await focusOverlayWindow();
     await applyPrefs({ theme: "dark", transparency: 10, glass: true });
     const before = await waitForOverlayState(
-      (s) => s.hasGlassClass && s.ambientCount === 1 && s.ambientWidth > 0,
+      (s) =>
+        s.hasGlassClass &&
+        s.ambientCount === 1 &&
+        s.ambientWidth > 0 &&
+        s.shellAlpha < 0.8,
       "glass-on overlay was not ready before the Settings toggle test"
     );
     const timeOrigin = await browser.execute(() => performance.timeOrigin);
@@ -336,7 +370,8 @@ describe("Overlay ambient glass material", () => {
 
     await focusOverlayWindow();
     const liveOff = await waitForOverlayState(
-      (s) => !s.hasGlassClass && s.ambientCount === 0,
+      (s) =>
+        !s.hasGlassClass && s.ambientCount === 0 && s.shellAlpha > 0.8,
       "overlay did not flip to glass-off live after dashboard Settings toggle"
     );
     expect(liveOff.shellAlpha).toBeGreaterThan(before.shellAlpha + 0.2);
@@ -359,7 +394,11 @@ describe("Overlay ambient glass material", () => {
 
     await focusOverlayWindow();
     const liveOn = await waitForOverlayState(
-      (s) => s.hasGlassClass && s.ambientCount === 1 && s.ambientWidth > 0,
+      (s) =>
+        s.hasGlassClass &&
+        s.ambientCount === 1 &&
+        s.ambientWidth > 0 &&
+        s.shellAlpha < 0.8,
       "overlay did not flip back to glass-on live after dashboard Settings toggle"
     );
     expect(liveOn.shellAlpha).toBeLessThan(before.shellAlpha + 0.05);
