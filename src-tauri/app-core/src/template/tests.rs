@@ -380,3 +380,43 @@ fn url_variables_are_substituted() {
     .unwrap();
     assert_eq!(rendered.url, "https://api.example.com/v1/models?region=eu");
 }
+
+#[test]
+fn render_value_with_vars_substitutes_literal_values_in_json_tree() {
+    let mut variables = ProviderVariables::new();
+    variables.insert("MODEL".to_string(), "m\"quoted".to_string());
+    variables.insert("AUDIO_BASE64".to_string(), "abc+/=".to_string());
+    let template = serde_json::json!({
+        "model": "{{MODEL}}",
+        "audio": "{{audio_base64}}",
+        "nested": [{"k": "{{MODEL}}-x"}],
+        "count": 2
+    });
+    let rendered = render_value_with_vars(&template, &variables).unwrap();
+    assert_eq!(rendered["model"], "m\"quoted");
+    assert_eq!(rendered["audio"], "abc+/=");
+    assert_eq!(rendered["nested"][0]["k"], "m\"quoted-x");
+    assert_eq!(rendered["count"], 2);
+}
+
+#[test]
+fn render_value_with_vars_rejects_content_slots_and_missing_vars() {
+    let variables = ProviderVariables::new();
+    let err =
+        render_value_with_vars(&serde_json::json!({"t": "{{TEXT}}"}), &variables).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidTemplate);
+    let err =
+        render_value_with_vars(&serde_json::json!({"t": "{{MISSING}}"}), &variables).unwrap_err();
+    assert_eq!(err.code, ErrorCode::MissingVariable);
+}
+
+#[test]
+fn render_string_with_vars_is_literal() {
+    let mut variables = ProviderVariables::new();
+    variables.insert("A".to_string(), "$1 {{B}}".to_string());
+    variables.insert("B".to_string(), "other".to_string());
+    assert_eq!(
+        render_string_with_vars("x-{{A}}-{{B}}", &variables).unwrap(),
+        "x-$1 {{B}}-other"
+    );
+}

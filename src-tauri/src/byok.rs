@@ -6,15 +6,24 @@
 //! request runs in Rust (the Tauri HTTP client) so CORS never touches it and
 //! local servers (Ollama, LM Studio, freellmapi) just work.
 //!
-//! The test is model-aware: with a model configured, an AI provider gets a
-//! real one-token chat probe against /chat/completions and an STT provider
-//! gets a real transcription probe (a tiny silent WAV) against
-//! /audio/transcriptions — so "Test connection" proves the actual model
-//! works, not just that the URL resolves.
+//! Hardening (Q03):
+//! - URL policy from `hyperly-core`: https anywhere, plaintext http only for
+//!   loopback; unsupported schemes and URLs with embedded credentials are
+//!   rejected before any network call.
+//! - Redirects are followed only when they stay on the same origin.
+//! - The probe API root is derived from the discovery URL that actually worked
+//!   (strip the trailing `/models`), so bases with or without `/v1` both work
+//!   for AI and STT probes.
+//! - The API key is redacted from every error/message path.
 
+use std::time::Duration;
+
+use hyperly_core::net::redact::Redactor;
+use hyperly_core::net::url_policy::{validate_url, UrlPolicy};
 use serde::Serialize;
 
 const TIMEOUT_SECS: u64 = 10;
+const MAX_BODY_SNIPPET: usize = 160;
 
 #[derive(Serialize)]
 pub struct ByokTestResult {
@@ -40,6 +49,14 @@ struct ModelEntry {
     id: String,
 }
 
+fn failed(message: impl Into<String>) -> ByokTestResult {
+    ByokTestResult {
+        ok: false,
+        models: vec![],
+        message: message.into(),
+    }
+}
+
 /// Candidate discovery URLs, in try order: the base as pasted (already ending
 /// in /v1 or a server that serves /models), then the OpenAI-conventional
 /// /v1/models.
@@ -58,6 +75,29 @@ fn discovery_urls(base: &str) -> Vec<String> {
     }
 }
 
+/// Derive the API root from the discovery URL that actually answered: strip the
+/// trailing `/models`. `https://host/v1/models` -> `https://host/v1`;
+/// `https://host/models` -> `https://host`.
+pub(crate) fn api_root_from_discovery(discovery_url: &str) -> String {
+    let trimmed = discovery_url.trim().trim_end_matches('/');
+    trimmed
+        .strip_suffix("/models")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Build the model-probe URL for `kind` ("stt" or anything else = AI chat) from
+/// a derived API root.
+pub(crate) fn probe_url(api_root: &str, kind: &str) -> String {
+    let root = api_root.trim_end_matches('/');
+    if kind.eq_ignore_ascii_case("stt") {
+        format!("{}/audio/transcriptions", root)
+    } else {
+        format!("{}/chat/completions", root)
+    }
+}
+
 fn extract_model_ids(body: &str) -> Option<Vec<String>> {
     if let Ok(parsed) = serde_json::from_str::<ModelsResponse>(body) {
         let mut ids: Vec<String> = parsed
@@ -65,9 +105,9 @@ fn extract_model_ids(body: &str) -> Option<Vec<String>> {
             .into_iter()
             .map(|m| m.id)
             .chain(parsed.models.into_iter().filter_map(|m| {
-                m.get("id").or_else(|| m.get("name")).and_then(|v| {
-                    v.as_str().map(|s| s.to_string())
-                })
+                m.get("id")
+                    .or_else(|| m.get("name"))
+                    .and_then(|v| v.as_str().map(|s| s.to_string()))
             }))
             .collect();
         if !ids.is_empty() {
@@ -77,7 +117,7 @@ fn extract_model_ids(body: &str) -> Option<Vec<String>> {
         }
     }
     // Bare-array shape.
-    if let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(&body) {
+    if let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(body) {
         let mut ids: Vec<String> = entries
             .into_iter()
             .filter_map(|m| {
@@ -97,9 +137,10 @@ fn extract_model_ids(body: &str) -> Option<Vec<String>> {
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(TIMEOUT_SECS))
+        .timeout(Duration::from_secs(TIMEOUT_SECS))
+        .redirect(crate::http_guard::same_origin_redirect_policy())
         .build()
-        .unwrap_or_default()
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// A 0.2 s silent 16 kHz mono WAV, for the STT model probe. The provider must
@@ -123,26 +164,30 @@ fn silence_wav() -> Vec<u8> {
 
 /// Run the model-aware probe: an AI provider gets a one-token chat call, an
 /// STT provider gets the silence-WAV transcription. Returns (ok, message).
+/// Every failure message is redacted and bounded.
 async fn probe_model(
     client: &reqwest::Client,
-    base: &str,
+    url: &str,
     api_key: &str,
     kind: &str,
     model: &str,
+    redactor: &Redactor,
 ) -> (bool, String) {
-    let trimmed = base.trim().trim_end_matches('/');
     let model_trimmed = model.trim();
-    if kind == "stt" {
-        let url = format!("{}/v1/audio/transcriptions", trimmed);
+    let safe_url = redactor.redact_url(url);
+    if kind.eq_ignore_ascii_case("stt") {
         let wav = silence_wav();
-        let file_part = reqwest::multipart::Part::bytes(wav)
+        let file_part = match reqwest::multipart::Part::bytes(wav)
             .file_name("probe.wav")
             .mime_str("audio/wav")
-            .expect("mime");
+        {
+            Ok(part) => part,
+            Err(error) => return (false, format!("Could not build the model probe: {}", error)),
+        };
         let form = reqwest::multipart::Form::new()
             .part("file", file_part)
             .text("model", model_trimmed.to_string());
-        let mut request = client.post(&url).multipart(form);
+        let mut request = client.post(url).multipart(form);
         if !api_key.trim().is_empty() {
             request = request.bearer_auth(api_key.trim());
         }
@@ -151,29 +196,49 @@ async fn probe_model(
                 let status = response.status().as_u16();
                 let body = response.text().await.unwrap_or_default();
                 if (200..300).contains(&status) {
-                    (true, format!("Model '{}' responded to a test transcription.", model_trimmed))
+                    (
+                        true,
+                        format!(
+                            "Model '{}' responded to a test transcription.",
+                            model_trimmed
+                        ),
+                    )
                 } else {
-                    (false, format!(
-                        "The model probe failed: HTTP {} against {}{}",
-                        status,
-                        url,
-                        if body.trim().is_empty() { String::new() } else { format!(" — server said: {}", body.chars().take(160).collect::<String>()) }
-                    ))
+                    let snippet = redactor.snippet(&body, MAX_BODY_SNIPPET);
+                    (
+                        false,
+                        format!(
+                            "The model probe failed: HTTP {} against {}{}",
+                            status,
+                            safe_url,
+                            if snippet.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!(" — server said: {}", snippet)
+                            }
+                        ),
+                    )
                 }
             }
-            Err(error) => (false, format!("The model probe could not reach {}: {}", url, error)),
+            Err(error) => (
+                false,
+                format!(
+                    "The model probe could not reach {}: {}",
+                    safe_url,
+                    redactor.redact(&error.to_string())
+                ),
+            ),
         };
     }
 
     // AI probe: a one-token chat completion against the configured model.
-    let url = format!("{}/chat/completions", trimmed);
     let payload = serde_json::json!({
         "model": model_trimmed,
         "messages": [{"role": "user", "content": "ping"}],
         "max_tokens": 1,
         "stream": false
     });
-    let mut request = client.post(&url).json(&payload);
+    let mut request = client.post(url).json(&payload);
     if !api_key.trim().is_empty() {
         request = request.bearer_auth(api_key.trim());
     }
@@ -182,17 +247,35 @@ async fn probe_model(
             let status = response.status().as_u16();
             let body = response.text().await.unwrap_or_default();
             if (200..300).contains(&status) {
-                (true, format!("Model '{}' responded to a test chat call.", model_trimmed))
+                (
+                    true,
+                    format!("Model '{}' responded to a test chat call.", model_trimmed),
+                )
             } else {
-                (false, format!(
-                    "The model probe failed: HTTP {} against {}{}",
-                    status,
-                    url,
-                    if body.trim().is_empty() { String::new() } else { format!(" — server said: {}", body.chars().take(160).collect::<String>()) }
-                ))
+                let snippet = redactor.snippet(&body, MAX_BODY_SNIPPET);
+                (
+                    false,
+                    format!(
+                        "The model probe failed: HTTP {} against {}{}",
+                        status,
+                        safe_url,
+                        if snippet.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — server said: {}", snippet)
+                        }
+                    ),
+                )
             }
         }
-        Err(error) => (false, format!("The model probe could not reach {}: {}", url, error)),
+        Err(error) => (
+            false,
+            format!(
+                "The model probe could not reach {}: {}",
+                safe_url,
+                redactor.redact(&error.to_string())
+            ),
+        ),
     }
 }
 
@@ -207,13 +290,48 @@ pub async fn byok_test_connection(
     kind: Option<String>,
     model: Option<String>,
 ) -> Result<ByokTestResult, String> {
-    let urls = discovery_urls(&base_url);
+    let redactor = Redactor::new(&[api_key.clone()]);
+    let mut result = test_connection_inner(
+        &redactor,
+        &base_url,
+        &api_key,
+        kind.as_deref(),
+        model.as_deref(),
+    )
+    .await;
+    result.message = redactor.redact(&result.message);
+    Ok(result)
+}
+
+async fn test_connection_inner(
+    redactor: &Redactor,
+    base_url: &str,
+    api_key: &str,
+    kind: Option<&str>,
+    model: Option<&str>,
+) -> ByokTestResult {
+    let trimmed_base = base_url.trim();
+    if trimmed_base.is_empty() {
+        return failed(
+            "Enter a base URL first (for example http://localhost:1234 or https://api.openai.com/v1).",
+        );
+    }
+    // Validate the base URL before any network call: only http/https, no
+    // userinfo, plaintext only for loopback unless opted in.
+    let parsed_base = match validate_url(trimmed_base, UrlPolicy::strict()) {
+        Ok(url) => url,
+        Err(error) => return failed(format!("That base URL cannot be used: {}", error.message)),
+    };
+    if !matches!(parsed_base.scheme(), "http" | "https") {
+        return failed(format!(
+            "Unsupported URL scheme '{}' — use https:// (or http:// for localhost).",
+            parsed_base.scheme()
+        ));
+    }
+    let kind = kind.unwrap_or("ai").trim().to_ascii_lowercase();
+    let urls = discovery_urls(trimmed_base);
     if urls.is_empty() {
-        return Ok(ByokTestResult {
-            ok: false,
-            models: vec![],
-            message: "Enter a base URL first (for example http://localhost:1234 or https://api.openai.com/v1).".to_string(),
-        });
+        return failed("Enter a base URL first.");
     }
 
     let client = client();
@@ -230,34 +348,28 @@ pub async fn byok_test_connection(
             Ok(response) => response,
             Err(error) => {
                 if error.is_timeout() {
-                    return Ok(ByokTestResult {
-                        ok: false,
-                        models: vec![],
-                        message: format!(
-                            "Timed out after {} s reaching {}. Is the server running on that address and port?",
-                            TIMEOUT_SECS, url
-                        ),
-                    });
+                    return failed(format!(
+                        "Timed out after {} s reaching {}. Is the server running on that address and port?",
+                        TIMEOUT_SECS,
+                        redactor.redact_url(url)
+                    ));
                 }
                 if error.is_connect() {
-                    return Ok(ByokTestResult {
-                        ok: false,
-                        models: vec![],
-                        message: format!(
-                            "Could not connect to {}. Nothing answered there — check the server is running and the port is right.",
-                            url
-                        ),
-                    });
+                    return failed(format!(
+                        "Could not connect to {}. Nothing answered there — check the server is running and the port is right.",
+                        redactor.redact_url(url)
+                    ));
                 }
-                return Ok(ByokTestResult {
-                    ok: false,
-                    models: vec![],
-                    message: format!("Could not reach {}: {}", url, error),
-                });
+                return failed(format!(
+                    "Could not reach {}: {}",
+                    redactor.redact_url(url),
+                    redactor.redact(&error.to_string())
+                ));
             }
         };
 
         let status = response.status().as_u16();
+        let final_url = response.url().to_string();
         let body = response.text().await.unwrap_or_default();
 
         if status == 200 {
@@ -265,13 +377,19 @@ pub async fn byok_test_connection(
                 let count = models.len();
                 // With a model configured, prove THE MODEL responds — the
                 // discovery list alone proves nothing about the model.
-                let mut final_message =
-                    format!("Connected. {} model(s) available via {}.", count, url);
+                let mut final_message = format!(
+                    "Connected. {} model(s) available via {}.",
+                    count,
+                    redactor.redact_url(url)
+                );
                 let mut ok = true;
-                if let Some(model) = model.as_deref().filter(|m| !m.trim().is_empty()) {
-                    let kind_deref = kind.as_deref().unwrap_or("ai");
+                if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
+                    // The probe root comes from the URL that actually listed
+                    // models, so /v1 and bare bases both resolve correctly.
+                    let api_root = api_root_from_discovery(&final_url);
+                    let probe = probe_url(&api_root, &kind);
                     let (probe_ok, probe_message) =
-                        probe_model(&client, &base_url, &api_key, kind_deref, model).await;
+                        probe_model(&client, &probe, api_key, &kind, model, redactor).await;
                     if probe_ok {
                         final_message = format!(
                             "Connected. {} model(s) listed, and '{}' is responding.",
@@ -285,32 +403,35 @@ pub async fn byok_test_connection(
                         );
                     }
                 }
-                return Ok(ByokTestResult {
+                return ByokTestResult {
                     ok,
                     models,
                     message: final_message,
-                });
+                };
             }
             // 200 but not a model list: the URL answered, but it is not an
             // OpenAI-compatible API (a web page, a different protocol).
             last_status = Some(status);
-            last_body = body.chars().take(160).collect();
+            last_body = body.chars().take(MAX_BODY_SNIPPET).collect();
             continue;
         }
 
         last_status = Some(status);
-        last_body = body.chars().take(160).collect();
+        last_body = body.chars().take(MAX_BODY_SNIPPET).collect();
     }
 
-    let detail = if last_body.trim().is_empty() {
+    let snippet = redactor.snippet(&last_body, MAX_BODY_SNIPPET);
+    let detail = if snippet.trim().is_empty() {
         String::new()
     } else {
-        format!(" Server said: {}", last_body)
+        format!(" Server said: {}", snippet)
     };
     let message = match last_status {
-        Some(401) | Some(403) => {
-            format!("The API key was rejected (HTTP {}{}).", last_status.unwrap(), detail)
-        }
+        Some(401) | Some(403) => format!(
+            "The API key was rejected (HTTP {}{}).",
+            last_status.unwrap(),
+            detail
+        ),
         Some(404) => format!(
             "No OpenAI-compatible model list at that URL (HTTP 404).{} Is it really an OpenAI-compatible API?",
             detail
@@ -322,9 +443,8 @@ pub async fn byok_test_connection(
         None => "No model list found at that URL.".to_string(),
     };
 
-    Ok(ByokTestResult {
-        ok: false,
-        models: vec![],
-        message,
-    })
+    failed(message)
 }
+
+#[cfg(test)]
+mod tests;

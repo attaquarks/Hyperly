@@ -2,12 +2,18 @@ use std::io::Cursor;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use hyperly_core::json_path::get_path_string as core_get_path_string;
+use hyperly_core::net::url_policy::{validate_url, UrlPolicy};
+use hyperly_core::template::{render_value_with_vars, validate_header};
+use hyperly_core::ProviderVariables;
 use serde::{Deserialize, Serialize};
 use streaming_stt::{spawn_session, to_hinglish, SttStreamConfig};
 
 const TEST_SAMPLE_WAV: &[u8] = include_bytes!("../assets/stt-test-sample.wav");
 const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 const REQUEST_TIMEOUT_SECS: u64 = 60;
+/// Upper bound on a provider response body.
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -84,26 +90,14 @@ fn apply_placeholders(
     out
 }
 
-fn is_local_host(host: Option<&str>) -> bool {
-    matches!(
-        host.map(str::to_lowercase).as_deref(),
-        Some("localhost") | Some("127.0.0.1") | Some("::1") | Some("[::1]")
-    )
-}
-
-/// Validate a custom batch URL: https anywhere, http only for localhost.
+/// Validate a custom batch URL through the shared policy: https anywhere,
+/// http only for loopback; URL userinfo is rejected.
 fn parse_allowed_url(raw: &str, placeholder_error: &str) -> Result<reqwest::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(placeholder_error.to_string());
     }
-    let url = reqwest::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {}", e))?;
-    match url.scheme() {
-        "https" => Ok(url),
-        "http" if is_local_host(url.host_str()) => Ok(url),
-        "http" => Err("http:// is only allowed for localhost; use https://".to_string()),
-        other => Err(format!("Unsupported URL scheme: {}", other)),
-    }
+    validate_url(trimmed, UrlPolicy::strict()).map_err(|error| error.message)
 }
 
 fn redact(text: &str, api_key: &str) -> String {
@@ -114,15 +108,39 @@ fn redact(text: &str, api_key: &str) -> String {
     }
 }
 
-fn get_path_string(value: &serde_json::Value, path: &str) -> String {
-    let mut current = value;
-    for part in path.split('.').filter(|part| !part.trim().is_empty()) {
-        match current.get(part.trim()) {
-            Some(next) => current = next,
-            None => return String::new(),
+fn get_path_string(value: &serde_json::Value, path: &str) -> Result<String, String> {
+    core_get_path_string(value, path)
+        .map(|found| found.unwrap_or_default().trim().to_string())
+        .map_err(|error| error.message)
+}
+
+/// Read a response body with a byte cap.
+async fn read_limited_text(
+    mut response: reqwest::Response,
+    limit: usize,
+    api_key: &str,
+) -> Result<String, String> {
+    if let Some(length) = response.content_length() {
+        if length > limit as u64 {
+            return Err(format!(
+                "Response is too large ({} bytes; limit {} bytes)",
+                length, limit
+            ));
         }
     }
-    current.as_str().unwrap_or("").trim().to_string()
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        redact(
+            &format!("Could not read custom STT response: {}", e),
+            api_key,
+        )
+    })? {
+        if body.len() + chunk.len() > limit {
+            return Err(format!("Response exceeded the {} byte limit", limit));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| "Response is not valid UTF-8".to_string())
 }
 
 async fn run_batch(
@@ -161,6 +179,7 @@ async fn run_batch(
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .redirect(crate::http_guard::same_origin_redirect_policy())
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
     let mut request = client.request(reqwest::Method::POST, url);
@@ -168,6 +187,7 @@ async fn run_batch(
         let name = apply_placeholders(&name, config, language, None);
         let value = apply_placeholders(&value, config, language, None);
         if !name.is_empty() {
+            validate_header(&name, &value).map_err(|error| error.message)?;
             request = request.header(name, value);
         }
     }
@@ -185,11 +205,12 @@ async fn run_batch(
             } else {
                 format!("{} {}", prefix, key)
             };
+            validate_header(name, &value).map_err(|error| error.message)?;
             request = request.header(name, value);
         }
         "basic" => {
-            let token = base64::engine::general_purpose::STANDARD
-                .encode(config.api_key.trim().as_bytes());
+            let token =
+                base64::engine::general_purpose::STANDARD.encode(config.api_key.trim().as_bytes());
             request = request.header("Authorization", format!("Basic {}", token));
         }
         _ => {}
@@ -203,27 +224,24 @@ async fn run_batch(
             if config.json_template.trim().is_empty() {
                 return Err("JSON request body template is required".to_string());
             }
-            let body = apply_placeholders(
-                config.json_template.trim(),
-                config,
-                language,
-                Some(audio_b64_cache.as_str()),
-            );
-            if !config
-                .extra_headers
-                .to_lowercase()
-                .contains("content-type")
-            {
+            let template: serde_json::Value = serde_json::from_str(config.json_template.trim())
+                .map_err(|e| format!("JSON request body template is not valid JSON: {}", e))?;
+            let mut vars = ProviderVariables::new();
+            vars.insert("API_KEY".to_string(), config.api_key.clone());
+            vars.insert("MODEL".to_string(), config.model.clone());
+            vars.insert("LANGUAGE".to_string(), language.to_string());
+            vars.insert("AUDIO_BASE64".to_string(), audio_b64_cache.clone());
+            let rendered = render_value_with_vars(&template, &vars)
+                .map_err(|error| format!("JSON request body template error: {}", error.message))?;
+            let body = serde_json::to_string(&rendered)
+                .map_err(|error| format!("JSON request body error: {}", error))?;
+            if !config.extra_headers.to_lowercase().contains("content-type") {
                 request = request.header("Content-Type", "application/json");
             }
             request = request.body(body);
         }
         "binary" => {
-            if !config
-                .extra_headers
-                .to_lowercase()
-                .contains("content-type")
-            {
+            if !config.extra_headers.to_lowercase().contains("content-type") {
                 request = request.header("Content-Type", "audio/wav");
             }
             request = request.body(audio);
@@ -259,12 +277,7 @@ async fn run_batch(
         )
     })?;
     let status = response.status();
-    let text = response.text().await.map_err(|e| {
-        redact(
-            &format!("Could not read custom STT response: {}", e),
-            &config.api_key,
-        )
-    })?;
+    let text = read_limited_text(response, MAX_RESPONSE_BYTES, &config.api_key).await?;
     if !status.is_success() {
         let snippet: String = text.chars().take(500).collect();
         return Err(redact(
@@ -274,10 +287,13 @@ async fn run_batch(
     }
     let transcript = if config.response_type.trim().eq_ignore_ascii_case("json") {
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-            format!(
-                "Response is not valid JSON ({}): {}",
-                e,
-                text.chars().take(200).collect::<String>()
+            redact(
+                &format!(
+                    "Response is not valid JSON ({}): {}",
+                    e,
+                    text.chars().take(200).collect::<String>()
+                ),
+                &config.api_key,
             )
         })?;
         let path = if config.response_text_path.trim().is_empty() {
@@ -285,12 +301,15 @@ async fn run_batch(
         } else {
             config.response_text_path.trim()
         };
-        let extracted = get_path_string(&value, path);
+        let extracted = get_path_string(&value, path)?;
         if extracted.is_empty() {
-            return Err(format!(
-                "Response JSON has no text at path '{}': {}",
-                path,
-                text.chars().take(300).collect::<String>()
+            return Err(redact(
+                &format!(
+                    "Response JSON has no text at path '{}': {}",
+                    path,
+                    text.chars().take(300).collect::<String>()
+                ),
+                &config.api_key,
             ));
         }
         extracted
@@ -442,7 +461,7 @@ mod tests {
             "model=saaras:v4&lang=ur-IN"
         );
         assert_eq!(
-            get_path_string(&serde_json::json!({"data":{"text":" hi "}}), "data.text"),
+            get_path_string(&serde_json::json!({"data":{"text":" hi "}}), "data.text").unwrap(),
             "hi"
         );
         assert!(parse_allowed_url("http://localhost:9000/stt", "x").is_ok());
@@ -463,4 +482,158 @@ mod tests {
         assert!(sample_count > 8000, "sample too short: {}", sample_count);
     }
 
+    #[test]
+    fn path_parser_supports_brackets_and_numeric_segments() {
+        let value = serde_json::json!({
+            "results": [{"transcript": "hello world"}],
+            "data": {"segments": [{"text": "a"}, {"text": "b"}]}
+        });
+        assert_eq!(
+            get_path_string(&value, "results[0].transcript").unwrap(),
+            "hello world"
+        );
+        assert_eq!(
+            get_path_string(&value, "results.0.transcript").unwrap(),
+            "hello world"
+        );
+        assert_eq!(
+            get_path_string(&value, "data.segments.1.text").unwrap(),
+            "b"
+        );
+        assert_eq!(get_path_string(&value, "missing[0]").unwrap(), "");
+    }
+
+    #[test]
+    fn url_policy_rejects_userinfo_and_non_loopback_http() {
+        assert!(parse_allowed_url("https://example.com/stt", "x").is_ok());
+        assert!(parse_allowed_url("http://localhost:9000/stt", "x").is_ok());
+        assert!(parse_allowed_url("http://[::1]:9000/stt", "x").is_ok());
+        assert!(parse_allowed_url("http://example.com/stt", "x").is_err());
+        assert!(parse_allowed_url("ftp://example.com/stt", "x").is_err());
+        let err = parse_allowed_url("https://user:pw@example.com/stt", "x").unwrap_err();
+        assert!(err.contains("credentials"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn json_template_substitutes_values_as_json_strings() {
+        use crate::test_support::{MockResponse, MockServer};
+        let server = MockServer::start(|_| MockResponse::text(200, "hi")).await;
+        let config = CustomBatchConfig {
+            url: format!("{}/stt", server.base_url()),
+            api_key: "KEY-QUOTE-\"-VALUE".to_string(),
+            model: "evil\"model".to_string(),
+            body_type: "json".to_string(),
+            json_template: r#"{"model":"{{MODEL}}","key":"{{API_KEY}}","audio":"{{AUDIO_BASE64}}","lang":"{{LANGUAGE}}"}"#.to_string(),
+            response_type: "text".to_string(),
+            ..Default::default()
+        };
+        let outcome = run_batch(&config, "en", b"RIFF-test-audio".to_vec())
+            .await
+            .expect("batch ok");
+        assert_eq!(outcome.text, "hi");
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        let sent: serde_json::Value =
+            serde_json::from_str(&requests[0].body_text()).expect("valid JSON body");
+        assert_eq!(sent["model"], "evil\"model");
+        assert_eq!(sent["key"], "KEY-QUOTE-\"-VALUE");
+        assert_eq!(sent["lang"], "en");
+        let expected_audio = base64::engine::general_purpose::STANDARD.encode(b"RIFF-test-audio");
+        assert_eq!(sent["audio"], expected_audio);
+    }
+
+    #[tokio::test]
+    async fn invalid_json_template_is_rejected_before_any_request() {
+        use crate::test_support::{MockResponse, MockServer};
+        let server = MockServer::start(|_| MockResponse::text(200, "hi")).await;
+        let config = CustomBatchConfig {
+            url: format!("{}/stt", server.base_url()),
+            body_type: "json".to_string(),
+            json_template: "{not valid json".to_string(),
+            response_type: "text".to_string(),
+            ..Default::default()
+        };
+        let err = run_batch(&config, "en", b"audio".to_vec())
+            .await
+            .unwrap_err();
+        assert!(err.contains("not valid JSON"), "{}", err);
+        assert!(server.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn header_injection_via_placeholder_is_rejected() {
+        use crate::test_support::{MockResponse, MockServer};
+        let server = MockServer::start(|_| MockResponse::text(200, "hi")).await;
+        let config = CustomBatchConfig {
+            url: format!("{}/stt", server.base_url()),
+            api_key: "abc\r\nX-Evil: 1".to_string(),
+            auth_type: "header".to_string(),
+            auth_header: "Authorization".to_string(),
+            auth_prefix: "Bearer".to_string(),
+            body_type: "binary".to_string(),
+            response_type: "text".to_string(),
+            ..Default::default()
+        };
+        let err = run_batch(&config, "en", b"audio".to_vec())
+            .await
+            .unwrap_err();
+        assert!(err.contains("control character"), "{}", err);
+        assert!(server.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn array_response_path_extracts_transcript() {
+        use crate::test_support::{MockResponse, MockServer};
+        let server = MockServer::start(|_| {
+            MockResponse::json(200, r#"{"results":[{"transcript":"hello world"}]}"#)
+        })
+        .await;
+        let config = CustomBatchConfig {
+            url: format!("{}/stt", server.base_url()),
+            body_type: "binary".to_string(),
+            response_type: "json".to_string(),
+            response_text_path: "results[0].transcript".to_string(),
+            ..Default::default()
+        };
+        let outcome = run_batch(&config, "en", b"audio".to_vec())
+            .await
+            .expect("batch ok");
+        assert_eq!(outcome.text, "hello world");
+    }
+
+    #[tokio::test]
+    async fn json_response_errors_are_redacted() {
+        use crate::test_support::{MockResponse, MockServer};
+        let key = "SECRETVALUE-999";
+        let body = format!("this is not json at all and echoes {key}");
+        let server = MockServer::start(move |_| MockResponse::text(200, body.clone())).await;
+        let config = CustomBatchConfig {
+            url: format!("{}/stt", server.base_url()),
+            api_key: key.to_string(),
+            body_type: "binary".to_string(),
+            response_type: "json".to_string(),
+            ..Default::default()
+        };
+        let err = run_batch(&config, "en", b"audio".to_vec())
+            .await
+            .unwrap_err();
+        assert!(!err.contains(key), "{}", err);
+        assert!(err.contains("[redacted]"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn response_size_cap_is_enforced() {
+        use crate::test_support::{MockResponse, MockServer};
+        let server = MockServer::start(|_| MockResponse::text(200, "0123456789ABCDEF")).await;
+        let response = reqwest::get(format!("{}/big", server.base_url()))
+            .await
+            .unwrap();
+        let err = read_limited_text(response, 8, "key").await.unwrap_err();
+        assert!(err.contains("too large"), "{}", err);
+        let response = reqwest::get(format!("{}/big", server.base_url()))
+            .await
+            .unwrap();
+        let ok = read_limited_text(response, 100, "key").await.unwrap();
+        assert_eq!(ok, "0123456789ABCDEF");
+    }
 }

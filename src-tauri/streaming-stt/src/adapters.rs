@@ -37,9 +37,7 @@
 //!   (sent on the VAD commit signal); server replies with
 //!   `transcript.partial` / `transcript.final` events.
 
-use super::{
-    encode_query_component, CustomStreamConfig, StreamEventPayload, SttStreamConfig,
-};
+use super::{encode_query_component, CustomStreamConfig, StreamEventPayload, SttStreamConfig};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Accumulates OpenAI per-item transcript deltas into the full interim
@@ -64,17 +62,23 @@ pub fn protocol_for(config: &SttStreamConfig) -> &'static str {
         Some("sarvam") => "sarvam",
         Some("custom") => "custom",
         _ => {
-            // No explicit protocol: keep the legacy endpoint-sniffing rule.
-            let host = config.base_url.to_lowercase();
-            if host.contains("elevenlabs.io") {
+            // No explicit protocol: keep the legacy endpoint-sniffing rule,
+            // but match on the PARSED host (exact or subdomain suffix) rather
+            // than a substring of the whole URL, which a path/query could spoof.
+            let host = url::Url::parse(config.base_url.trim())
+                .ok()
+                .and_then(|parsed| parsed.host_str().map(|h| h.to_ascii_lowercase()))
+                .unwrap_or_default();
+            let host_is = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+            if host_is("elevenlabs.io") {
                 "elevenlabs"
-            } else if host.contains("openai.com") {
+            } else if host_is("openai.com") {
                 "openai"
-            } else if host.contains("assemblyai.com") {
+            } else if host_is("assemblyai.com") {
                 "assemblyai"
-            } else if host.contains("generativelanguage.googleapis.com") {
+            } else if host == "generativelanguage.googleapis.com" {
                 "gemini"
-            } else if host.contains("sarvam.ai") {
+            } else if host_is("sarvam.ai") {
                 "sarvam"
             } else {
                 "deepgram"
@@ -134,11 +138,7 @@ fn parse_pairs(raw: &str, header: bool) -> Vec<(String, String)> {
     out
 }
 
-fn apply_template(
-    input: &str,
-    config: &SttStreamConfig,
-    extra: &[(&str, &str)],
-) -> String {
+fn apply_template(input: &str, config: &SttStreamConfig, extra: &[(&str, &str)]) -> String {
     let mut out = input.to_string();
     let language = configured_language(config).unwrap_or_default();
     let sample_rate = config
@@ -208,11 +208,7 @@ fn custom_url(config: &SttStreamConfig) -> Option<String> {
         if value.trim().is_empty() {
             continue;
         }
-        append_query(
-            &mut url,
-            &apply_template(&key, config, &[]),
-            &value,
-        );
+        append_query(&mut url, &apply_template(&key, config, &[]), &value);
     }
     if profile.auth_type.trim().eq_ignore_ascii_case("query") {
         let name = if profile.auth_header.trim().is_empty() {
@@ -357,10 +353,7 @@ pub fn auth_headers(config: &SttStreamConfig) -> Vec<(String, String)> {
         ],
         "assemblyai" => vec![("Authorization".to_string(), config.api_key.clone())],
         "gemini" => Vec::new(),
-        "sarvam" => vec![(
-            "Api-Subscription-Key".to_string(),
-            config.api_key.clone(),
-        )],
+        "sarvam" => vec![("Api-Subscription-Key".to_string(), config.api_key.clone())],
         "custom" => {
             let mut headers = Vec::new();
             if let Some(profile) = custom_profile(config) {
@@ -563,10 +556,7 @@ pub fn audio_message(config: &SttStreamConfig, samples: &[i16]) -> Result<Messag
             } else {
                 samples
             };
-            let bytes: Vec<u8> = pcm
-                .iter()
-                .flat_map(|sample| sample.to_le_bytes())
-                .collect();
+            let bytes: Vec<u8> = pcm.iter().flat_map(|sample| sample.to_le_bytes()).collect();
             let frame_type = profile.frame_type.trim().to_lowercase();
             if frame_type == "json" || frame_type == "json_base64" {
                 use base64::Engine as _;
@@ -609,7 +599,9 @@ pub fn commit_message(config: &SttStreamConfig) -> Option<String> {
     match protocol_for(config) {
         "openai" => Some(serde_json::json!({ "type": "input_audio_buffer.commit" }).to_string()),
         "assemblyai" => Some(serde_json::json!({ "type": "ForceEndpoint" }).to_string()),
-        "gemini" => Some(serde_json::json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()),
+        "gemini" => {
+            Some(serde_json::json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string())
+        }
         "sarvam" => Some(serde_json::json!({ "event": "speech_end" }).to_string()),
         "custom" => custom_profile(config)
             .map(|profile| profile.commit_message.trim())
@@ -662,9 +654,9 @@ fn event_matches(parsed: &serde_json::Value, field: &str, expected: &str) -> boo
         return true;
     }
     if field.trim().is_empty() {
-        ["type", "event", "message_type"].iter().any(|candidate| {
-            get_path_string(parsed, candidate) == expected
-        })
+        ["type", "event", "message_type"]
+            .iter()
+            .any(|candidate| get_path_string(parsed, candidate) == expected)
     } else {
         get_path_string(parsed, field.trim()) == expected
     }
@@ -1311,11 +1303,7 @@ mod tests {
         // Gemini's hybrid-VAD signal: the client VAD's end-of-speech prompt
         // that asks the server to finalize the current turn immediately.
         let commit = commit_message(&config).unwrap();
-        assert!(
-            commit.contains("\"audioStreamEnd\":true"),
-            "{}",
-            commit
-        );
+        assert!(commit.contains("\"audioStreamEnd\":true"), "{}", commit);
         assert!(commit.contains("realtimeInput"), "{}", commit);
 
         let mut accum = TranscriptAccumulator::default();
@@ -1401,10 +1389,7 @@ mod tests {
             ..Default::default()
         });
         let url = build_url(&cfg).unwrap();
-        assert_eq!(
-            url,
-            "wss://stt.example.com/ws?language=ur-IN&mode=translit"
-        );
+        assert_eq!(url, "wss://stt.example.com/ws?language=ur-IN&mode=translit");
         let headers = auth_headers(&cfg);
         assert!(headers
             .iter()
@@ -1412,7 +1397,10 @@ mod tests {
         assert!(headers
             .iter()
             .any(|(k, v)| k == "X-Model" && v == "model-1"));
-        assert_eq!(init_message(&cfg).unwrap(), r#"{"type":"init","model":"model-1"}"#);
+        assert_eq!(
+            init_message(&cfg).unwrap(),
+            r#"{"type":"init","model":"model-1"}"#
+        );
         assert_eq!(start_message(&cfg).unwrap(), r#"{"event":"start"}"#);
         assert_eq!(commit_message(&cfg).unwrap(), r#"{"event":"stop"}"#);
         assert!(matches!(
@@ -1485,8 +1473,13 @@ mod tests {
         assert!(auth_headers(&openai)
             .iter()
             .any(|(k, v)| k == "OpenAI-Beta" && v == "realtime=v1"));
-        assert!(init_message(&openai).unwrap().contains("gpt-live-transcribe"));
-        assert_eq!(openai.custom.as_ref().unwrap().init_after_marker, "session.created");
+        assert!(init_message(&openai)
+            .unwrap()
+            .contains("gpt-live-transcribe"));
+        assert_eq!(
+            openai.custom.as_ref().unwrap().init_after_marker,
+            "session.created"
+        );
         assert_eq!(
             commit_message(&openai).unwrap(),
             r#"{"type":"input_audio_buffer.commit"}"#
@@ -1529,7 +1522,9 @@ mod tests {
             auth_type: "header".to_string(),
             auth_header: "Authorization".to_string(),
             auth_prefix: "Token".to_string(),
-            query_params: "model={{MODEL}}; language={{LANGUAGE}}; encoding=linear16; sample_rate=16000".to_string(),
+            query_params:
+                "model={{MODEL}}; language={{LANGUAGE}}; encoding=linear16; sample_rate=16000"
+                    .to_string(),
             audio_encoding: "pcm_s16le".to_string(),
             sample_rate: 16000,
             frame_type: "binary".to_string(),
@@ -1590,10 +1585,7 @@ mod tests {
             audio_message(&cfg, &[1, 2]).unwrap(),
             Message::Binary(_)
         ));
-        assert_eq!(
-            start_message(&cfg).unwrap(),
-            r#"{"event":"speech_start"}"#
-        );
+        assert_eq!(start_message(&cfg).unwrap(), r#"{"event":"speech_start"}"#);
         assert_eq!(commit_message(&cfg).unwrap(), r#"{"event":"speech_end"}"#);
 
         let mut accum = TranscriptAccumulator::default();
@@ -1613,7 +1605,10 @@ mod tests {
         .unwrap();
         assert_eq!(final_event.text, "israel yani ke pro india");
         assert!(final_event.is_final);
-        assert_eq!(final_event.languages.as_deref(), Some(&["en-IN".to_string()][..]));
+        assert_eq!(
+            final_event.languages.as_deref(),
+            Some(&["en-IN".to_string()][..])
+        );
         let error = parse_event(
             &cfg,
             r#"{"event":"error","message":"bad key","is_fatal":true}"#,
@@ -1643,7 +1638,11 @@ mod tests {
     #[test]
     fn custom_host_builds_protocol_url() {
         let url = build_url(&config("deepgram", "https://stt.example.com")).unwrap();
-        assert!(url.starts_with("wss://stt.example.com/v1/listen?"), "{}", url);
+        assert!(
+            url.starts_with("wss://stt.example.com/v1/listen?"),
+            "{}",
+            url
+        );
         let gemini = build_url(&config("gemini", "https://gemini.example.com")).unwrap();
         assert!(
             gemini.starts_with("wss://gemini.example.com/ws/google.ai.generativelanguage"),
@@ -1660,5 +1659,24 @@ mod tests {
         // First and last samples preserved.
         assert_eq!(out[0], 0);
         assert_eq!(out[out.len() - 1], samples[samples.len() - 1]);
+    }
+
+    #[test]
+    fn protocol_for_matches_parsed_host_not_url_substring() {
+        let sniff = |base: &str| {
+            let mut config = config("deepgram", base);
+            config.protocol = None;
+            config.base_url = base.to_string();
+            protocol_for(&config)
+        };
+        assert_eq!(sniff("https://api.openai.com"), "openai");
+        assert_eq!(sniff("https://evil.example/openai.com"), "deepgram");
+        assert_eq!(sniff("https://openai.com.evil.example"), "deepgram");
+        assert_eq!(
+            sniff("https://evil.example/?next=api.elevenlabs.io"),
+            "deepgram"
+        );
+        assert_eq!(sniff("https://api.elevenlabs.io"), "elevenlabs");
+        assert_eq!(sniff("not a url api.openai.com"), "deepgram");
     }
 }

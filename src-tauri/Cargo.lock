@@ -2479,6 +2479,7 @@ dependencies = [
  "cpal",
  "futures-util",
  "hound",
+ "hyperly-core",
  "image",
  "libpulse-binding",
  "libpulse-simple-binding",
@@ -5822,10 +5823,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
+ "hyperly-core",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]
