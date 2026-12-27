@@ -357,6 +357,7 @@ const ByokFormFields = ({
                 { label: "OpenAI Realtime", value: "openai" },
                 { label: "AssemblyAI", value: "assemblyai" },
                 { label: "Gemini Live", value: "gemini" },
+                { label: "Sarvam AI", value: "sarvam" },
               ]}
               placeholder="Choose a protocol"
               onChange={(value) => setProtocol(value as SttStreamProtocol)}

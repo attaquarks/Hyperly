@@ -4,6 +4,7 @@ import {
   DEEPGRAM_NOVA3_MONOLINGUAL_LANGUAGES,
   ELEVENLABS_LANGUAGES,
   GEMINI_LIVE_LANGUAGES,
+  SARVAM_LANGUAGES,
   WHISPER_LANGUAGES,
 } from "./stt.languages.ts";
 
@@ -55,7 +56,7 @@ export interface SttModelDefinition {
   languageListVerified?: boolean;
   languageNote?: string;
   /** WebSocket protocol adapter implemented in `streaming-stt`. */
-  streamingProtocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini";
+  streamingProtocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini" | "sarvam";
   capabilities: SttModelCapabilities;
   advancedParams?: SttAdvancedParam[];
   note?: string;
@@ -92,7 +93,11 @@ const modelCapabilities = (options: {
   languageDetection: cap(options.auto ? "documented" : "unsupported"),
   multilingualTranscription: cap(options.auto ? "documented" : "unsupported"),
   codeSwitching: cap(options.auto ? "documented" : "unsupported"),
-  urdu: cap(options.languages.includes("ur") ? "documented" : "unsupported"),
+  urdu: cap(
+    options.languages.some((language) => language === "ur" || language.startsWith("ur-"))
+      ? "documented"
+      : "unsupported"
+  ),
   nativeScript: cap("documented"),
   streaming: cap(options.streaming ? "documented" : "unsupported"),
   interimResults: cap(options.streaming ? "documented" : "unsupported"),
@@ -105,6 +110,7 @@ const eleven = ELEVENLABS_LANGUAGES as readonly string[];
 const assemblyai = ASSEMBLYAI_STREAMING_LANGUAGES as readonly string[];
 const assemblyaiLegacy = ["en", "es", "fr", "de", "it", "pt"] as const;
 const geminiLive = GEMINI_LIVE_LANGUAGES as readonly string[];
+const sarvam = SARVAM_LANGUAGES as readonly string[];
 const nova3Mono = DEEPGRAM_NOVA3_MONOLINGUAL_LANGUAGES as readonly string[];
 const nova2Mono = DEEPGRAM_NOVA2_LANGUAGES as readonly string[];
 
@@ -268,6 +274,24 @@ const geminiModels: SttModelDefinition[] = [
   },
 ];
 
+const sarvamModels: SttModelDefinition[] = [
+  {
+    id: "saaras:v4",
+    providerId: "sarvam-stt",
+    label: "Saaras v4 (translit)",
+    streamingProtocol: "sarvam",
+    languages: sarvam,
+    languageModes: ["auto", "single"],
+    defaultMode: "auto",
+    defaultLanguage: "ur-IN",
+    languageListVerified: true,
+    languageNote:
+      "Realtime WebSocket uses mode=translit (Latin/Hinglish output); auto sends language_code=auto.",
+    capabilities: modelCapabilities({ languages: sarvam, auto: true, streaming: true }),
+    note: "Streaming WebSocket only. Mode: translit.",
+  },
+];
+
 const groqModels: SttModelDefinition[] = [
   "whisper-large-v3-turbo",
   "whisper-large-v3",
@@ -304,6 +328,7 @@ export const STT_PROVIDER_DEFINITIONS: SttProviderDefinition[] = [
   { providerId: "openai-whisper", displayName: "OpenAI", defaultModelId: "gpt-live-transcribe", models: openaiModels, visibleCredentialVariables: [] },
   { providerId: "assemblyai-stt", displayName: "AssemblyAI", defaultModelId: "assemblyai-stt-3-7-realtime", models: assemblyaiModels, visibleCredentialVariables: [] },
   { providerId: "gemini-stt", displayName: "Gemini Live", defaultModelId: "gemini-transcribe-live-1", models: geminiModels, visibleCredentialVariables: [] },
+  { providerId: "sarvam-stt", displayName: "Sarvam AI", defaultModelId: "saaras:v4", models: sarvamModels, visibleCredentialVariables: [] },
   { providerId: "groq", displayName: "Groq Whisper", defaultModelId: "whisper-large-v3-turbo", models: groqModels, visibleCredentialVariables: [] },
 ];
 

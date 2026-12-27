@@ -8,6 +8,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
 import { buildSttRequest } from "../stt-request";
+import { toHinglishTranslit } from "../hinglish";
 
 /**
  * The outcome of a transcription attempt (Phase 4 R4, issue #17).
@@ -46,7 +47,10 @@ export interface STTParams {
   fetchImpl?: typeof globalThis.fetch;
 }
 
-const ok = (text: string): SttResult => ({ status: "ok", text });
+const ok = (text: string): SttResult => ({
+  status: "ok",
+  text: toHinglishTranslit(text),
+});
 const empty = (): SttResult => ({ status: "empty" });
 const cancelled = (): SttResult => ({ status: "cancelled" });
 const failed = (message: string): SttResult => ({ status: "error", message });
@@ -114,7 +118,7 @@ const formEntries = (form: unknown): Array<[string, string]> => {
  * yield text from them, so they were removed rather than left to fail.)
  *
  * Streaming-only built-in providers (Deepgram, ElevenLabs, OpenAI, AssemblyAI,
- * Gemini) are refused by `buildSttRequest` with an explicit "uses streaming
+ * Gemini, Sarvam) are refused by `buildSttRequest` with an explicit "uses streaming
  * transcription only" error: their WebSocket path is the only request path, so
  * this function only ever transcribes Groq Whisper or a custom/BYOK curl.
  */

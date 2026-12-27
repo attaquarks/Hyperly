@@ -1,9 +1,9 @@
 /**
  * Built-in speech-to-text providers.
  *
- * The five streaming providers (deepgram-stt, elevenlabs-stt, openai-whisper,
- * assemblyai-stt, gemini-stt) have NO batch endpoint: their only transport is
- * the realtime WebSocket engine in `streaming-stt`, addressed by
+ * The six streaming providers (deepgram-stt, elevenlabs-stt, openai-whisper,
+ * assemblyai-stt, gemini-stt, sarvam-stt) have NO batch endpoint: their only
+ * transport is the realtime WebSocket engine in `streaming-stt`, addressed by
  * `streamingBaseUrl`. The `curl` field is intentionally empty for them.
  *
  * Groq Whisper is the only batch provider: its single multipart POST
@@ -48,6 +48,14 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
     name: "Gemini Live",
     curl: "",
     streamingBaseUrl: "https://generativelanguage.googleapis.com",
+    responseContentPath: "",
+    streaming: true,
+  },
+  {
+    id: "sarvam-stt",
+    name: "Sarvam AI",
+    curl: "",
+    streamingBaseUrl: "https://api.sarvam.ai",
     responseContentPath: "",
     streaming: true,
   },

@@ -138,8 +138,8 @@ expect(
 const finalHandler =
   hook.match(/"stt-stream-final"[\s\S]*?streamFinalUnlisten\(\)/)?.[0] ?? "";
 expect(
-  /handleSystemStreamFinal\(text\);/.test(finalHandler) &&
-    !/void applyTranscriptionRef\.current\(text\);/.test(finalHandler),
+  /handleSystemStreamFinal\((?:text|finalText)\);/.test(finalHandler) &&
+    !/void applyTranscriptionRef\.current\((?:text|finalText)\);/.test(finalHandler),
   "system stt-stream-final must not dispatch each provider fragment directly"
 );
 expect(

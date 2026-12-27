@@ -55,6 +55,7 @@ export const STREAMING_ONLY_STT_PROVIDER_IDS = [
   "openai-whisper",
   "assemblyai-stt",
   "gemini-stt",
+  "sarvam-stt",
 ] as const;
 
 /** Case-insensitive variable lookup (stored keys are normally lowercase). */

@@ -405,6 +405,9 @@ pub fn spawn_session(
         // `audioStreamEnd` can never overtake the audio it ends.
         let mut audio_since_commit = false;
         let mut pending_commit = false;
+        // Manual-turn protocols (Sarvam) open each utterance with a start frame
+        // before the first audio hop and reopen it after a commit.
+        let mut turn_started = false;
 
         loop {
             tokio::select! {
@@ -419,6 +422,18 @@ pub fn spawn_session(
                             match adapters::audio_message(&task_config, &samples) {
                                 Ok(message) => {
                                     audio_since_commit = true;
+                                    if !turn_started {
+                                        if let Some(start) = adapters::start_message(&task_config) {
+                                            if sink.send(Message::Text(start)).await.is_err() {
+                                                let _ = event_tx.send(StreamEventPayload::simple(
+                                                    "__status__:stream closed while opening turn",
+                                                    false,
+                                                ));
+                                                return;
+                                            }
+                                        }
+                                        turn_started = true;
+                                    }
                                     if !audio_ready {
                                         // Gemini: hold audio until setupComplete.
                                         pending_audio.push(message);
@@ -557,6 +572,7 @@ pub fn spawn_session(
                             return;
                         }
                         audio_since_commit = false;
+                        turn_started = false;
                     }
                 }
             }

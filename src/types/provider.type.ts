@@ -19,7 +19,7 @@ export interface TYPE_PROVIDER {
     baseUrl: string;
     apiKey: string;
     model: string;
-    protocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini";
+    protocol?: "deepgram" | "elevenlabs" | "openai" | "assemblyai" | "gemini" | "sarvam";
     /** Custom STT: the provider natively auto-detects language / code-switches. */
     autoDetectLanguage?: boolean;
   };

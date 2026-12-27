@@ -33,8 +33,9 @@ const ASK_FINAL_GRACE_MS = 900;
  * React.lazy (see MicDriver) to keep the VAD runtime off the overlay's
  * first-paint graph.
  *
- * Streaming providers (Deepgram, ElevenLabs, OpenAI, AssemblyAI, Gemini) run
- * through the shared Tauri streaming session on the `microphone` channel —
+ * Streaming providers (Deepgram, ElevenLabs, OpenAI, AssemblyAI, Gemini,
+ * Sarvam) run through the shared Tauri streaming session on the `microphone`
+ * channel —
  * the same Rust adapters and `MicPcmPump` transport Listen uses — with the
  * provider's finals accumulated while the key is held and committed/submitted
  * exactly once on release. There is NO batch fallback for those providers.

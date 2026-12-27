@@ -141,7 +141,7 @@ check(
   () => `legacy=${nova2.legacy} modes=${nova2.languageModes.join(",")} default=${nova2.defaultMode}`
 );
 check(
-  "Exactly the required two model ids exist per streaming provider",
+  "Exactly the required model ids exist per provider",
   JSON.stringify(
     sttModels.STT_PROVIDER_DEFINITIONS.map((def: any) => [
       def.providerId,
@@ -154,6 +154,7 @@ check(
       ["openai-whisper", ["gpt-live-transcribe", "gpt-4o-transcribe"]],
       ["assemblyai-stt", ["assemblyai-stt-3-7-realtime", "universal-3-6-pro"]],
       ["gemini-stt", ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]],
+      ["sarvam-stt", ["saaras:v4"]],
       ["groq", ["whisper-large-v3-turbo", "whisper-large-v3"]],
     ]),
   () =>
@@ -204,7 +205,7 @@ check(
   () => "a removed provider is still registered"
 );
 check(
-  "Built-in provider list is the five streaming providers + Groq",
+  "Built-in provider list is the six streaming providers + Groq",
   JSON.stringify(providers.map((p: any) => p.id)) ===
     JSON.stringify([
       "deepgram-stt",
@@ -212,6 +213,7 @@ check(
       "openai-whisper",
       "assemblyai-stt",
       "gemini-stt",
+      "sarvam-stt",
       "groq",
     ]),
   () => `providers=${providers.map((p: any) => p.id).join(",")}`
@@ -357,6 +359,7 @@ for (const streamingId of [
   "openai-whisper",
   "assemblyai-stt",
   "gemini-stt",
+  "sarvam-stt",
 ]) {
   const { result, calls } = await runFetch(streamingId, {});
   check(
@@ -632,6 +635,35 @@ const streamVars = (
   );
 }
 {
+  const sarvam = sttModels.getSttModelDefinition("sarvam-stt", "saaras:v4")!;
+  const single = byok.resolveSttStreamConfig(
+    providerById("sarvam-stt"),
+    streamVars({
+      model: "saaras:v4",
+      stt_language_mode: "single",
+      stt_language: "ur-IN",
+    })
+  );
+  const auto = byok.resolveSttStreamConfig(
+    providerById("sarvam-stt"),
+    streamVars({ model: "saaras:v4", stt_language_mode: "auto" })
+  );
+  check(
+    "Sarvam saaras:v4 streams over sarvam protocol with translit mode and language",
+    sarvam.streamingProtocol === "sarvam" &&
+      sarvam.languages.includes("ur-IN") &&
+      sarvam.capabilities.urdu.status === "documented" &&
+      !!single &&
+      single.protocol === "sarvam" &&
+      single.model === "saaras:v4" &&
+      single.base_url === "https://api.sarvam.ai" &&
+      single.language === "ur-IN" &&
+      !!auto &&
+      auto.language === undefined,
+    () => `single=${JSON.stringify(single)} auto=${JSON.stringify(auto)}`
+  );
+}
+{
   const groq = byok.resolveSttStreamConfig(
     providerById("groq"),
     streamVars({ model: "whisper-large-v3" })
@@ -642,13 +674,14 @@ const streamVars = (
     () => `groq=${JSON.stringify(groq)}`
   );
   check(
-    "isStreamingCapableStt: true for all five streaming providers, false for Groq",
+    "isStreamingCapableStt: true for all six streaming providers, false for Groq",
     [
       "deepgram-stt",
       "elevenlabs-stt",
       "openai-whisper",
       "assemblyai-stt",
       "gemini-stt",
+      "sarvam-stt",
     ].every((id) => byok.isStreamingCapableStt(providerById(id), {}) === true) &&
       byok.isStreamingCapableStt(providerById("groq"), {
         model: "whisper-large-v3",

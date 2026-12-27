@@ -29,6 +29,13 @@
 //!   hypothesis) and `serverContent.inputTranscription.text` (finalized
 //!   transcript per speech segment, verbatim mode by default; append across
 //!   turns, may carry `languageCode`). Proto JSON is camelCase.
+//! - Sarvam AI (saaras:v4, translit mode): `Api-Subscription-Key` header,
+//!   `wss://api.sarvam.ai/speech-to-text-realtime/ws?language_code=...&
+//!   model=saaras:v4&mode=translit&encoding=linear16&sample_rate=16000&
+//!   endpointing=manual`. Binary PCM16 16k frames; client opens a turn with
+//!   `{"event":"speech_start"}` and closes it with `{"event":"speech_end"}`
+//!   (sent on the VAD commit signal); server replies with
+//!   `transcript.partial` / `transcript.final` events.
 
 use super::{encode_query_component, StreamEventPayload, SttStreamConfig};
 use tokio_tungstenite::tungstenite::Message;
@@ -52,6 +59,7 @@ pub fn protocol_for(config: &SttStreamConfig) -> &'static str {
         Some("openai") => "openai",
         Some("assemblyai") => "assemblyai",
         Some("gemini") => "gemini",
+        Some("sarvam") => "sarvam",
         _ => {
             // No explicit protocol: keep the legacy endpoint-sniffing rule.
             let host = config.base_url.to_lowercase();
@@ -63,6 +71,8 @@ pub fn protocol_for(config: &SttStreamConfig) -> &'static str {
                 "assemblyai"
             } else if host.contains("generativelanguage.googleapis.com") {
                 "gemini"
+            } else if host.contains("sarvam.ai") {
+                "sarvam"
             } else {
                 "deepgram"
             }
@@ -155,6 +165,58 @@ pub fn build_url(config: &SttStreamConfig) -> Option<String> {
             host,
             encode_query_component(&config.api_key)
         )),
+        "sarvam" => {
+            let endpoint = if host.trim_end_matches('/').ends_with("/speech-to-text-realtime/ws") {
+                host.trim_end_matches('/').to_string()
+            } else if !has_path(&host) {
+                format!("{}/speech-to-text-realtime/ws", host.trim_end_matches('/'))
+            } else {
+                host.trim_end_matches('/').to_string()
+            };
+            let bare = language
+                .as_deref()
+                .map(|value| value.trim().to_string())
+                .filter(|value| {
+                    let lower = value.to_lowercase();
+                    !lower.is_empty() && lower != "auto" && lower != "multi"
+                });
+            let code = match bare.as_deref() {
+                None => "auto".to_string(),
+                Some(value) if value.contains('-') => value.to_string(),
+                Some(value) => match value.to_lowercase().as_str() {
+                    "ur" => "ur-IN".to_string(),
+                    "hi" => "hi-IN".to_string(),
+                    "en" => "en-IN".to_string(),
+                    "bn" => "bn-IN".to_string(),
+                    "gu" => "gu-IN".to_string(),
+                    "kn" => "kn-IN".to_string(),
+                    "ml" => "ml-IN".to_string(),
+                    "mr" => "mr-IN".to_string(),
+                    "or" | "od" => "or-IN".to_string(),
+                    "pa" => "pa-IN".to_string(),
+                    "ta" => "ta-IN".to_string(),
+                    "te" => "te-IN".to_string(),
+                    "as" => "as-IN".to_string(),
+                    "ne" => "ne-IN".to_string(),
+                    "kok" => "kok-IN".to_string(),
+                    "ks" => "ks-IN".to_string(),
+                    "sd" => "sd-IN".to_string(),
+                    "sa" => "sa-IN".to_string(),
+                    "sat" => "sat-IN".to_string(),
+                    "mni" => "mni-IN".to_string(),
+                    "brx" => "brx-IN".to_string(),
+                    "mai" => "mai-IN".to_string(),
+                    "doi" => "doi-IN".to_string(),
+                    other => format!("{}-IN", other),
+                },
+            };
+            Some(format!(
+                "{}?language_code={}&model={}&mode=translit&encoding=linear16&sample_rate=16000&endpointing=manual",
+                endpoint,
+                encode_query_component(&code),
+                encode_query_component(&config.model),
+            ))
+        }
         _ => None,
     }
 }
@@ -173,6 +235,10 @@ pub fn auth_headers(config: &SttStreamConfig) -> Vec<(String, String)> {
         ],
         "assemblyai" => vec![("Authorization".to_string(), config.api_key.clone())],
         "gemini" => Vec::new(),
+        "sarvam" => vec![(
+            "Api-Subscription-Key".to_string(),
+            config.api_key.clone(),
+        )],
         _ => {
             if config.base_url.to_lowercase().contains("deepgram.com") {
                 vec![(
@@ -290,7 +356,7 @@ pub fn audio_message(config: &SttStreamConfig, samples: &[i16]) -> Result<Messag
         .flat_map(|sample| sample.to_le_bytes())
         .collect();
     match protocol_for(config) {
-        "deepgram" | "assemblyai" => Ok(Message::Binary(bytes)),
+        "deepgram" | "assemblyai" | "sarvam" => Ok(Message::Binary(bytes)),
         "elevenlabs" => {
             use base64::Engine as _;
             Ok(Message::Text(
@@ -338,17 +404,27 @@ pub fn audio_message(config: &SttStreamConfig, samples: &[i16]) -> Result<Messag
     }
 }
 
+/// Message to open a manual turn, if the protocol needs one. Sarvam's realtime
+/// WebSocket uses `endpointing=manual`, so each utterance starts with
+/// `speech_start` before audio and ends with `speech_end` on commit.
+pub fn start_message(config: &SttStreamConfig) -> Option<String> {
+    match protocol_for(config) {
+        "sarvam" => Some(serde_json::json!({ "event": "speech_start" }).to_string()),
+        _ => None,
+    }
+}
+
 /// Message to send on the VAD commit signal (utterance boundary), if the
-/// protocol needs one. OpenAI (manual commit), AssemblyAI (`ForceEndpoint`)
-/// and Gemini (`audioStreamEnd`, documented as the client-VAD "end of speech
-/// → immediate turn finalization" prompt) act on it. Deepgram drives its own
-/// endpointing, and ElevenLabs commits itself via the `commit_strategy=vad`
-/// session (a stray client commit risks an error).
+/// protocol needs one. OpenAI (manual commit), AssemblyAI (`ForceEndpoint`),
+/// Gemini (`audioStreamEnd`) and Sarvam (`speech_end`) act on it. Deepgram
+/// drives its own endpointing and ElevenLabs commits itself via the
+/// `commit_strategy=vad` session.
 pub fn commit_message(config: &SttStreamConfig) -> Option<String> {
     match protocol_for(config) {
         "openai" => Some(serde_json::json!({ "type": "input_audio_buffer.commit" }).to_string()),
         "assemblyai" => Some(serde_json::json!({ "type": "ForceEndpoint" }).to_string()),
         "gemini" => Some(serde_json::json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()),
+        "sarvam" => Some(serde_json::json!({ "event": "speech_end" }).to_string()),
         _ => None,
     }
 }
@@ -380,6 +456,7 @@ pub fn parse_event(
     let event_type = parsed
         .get("message_type")
         .or_else(|| parsed.get("type"))
+        .or_else(|| parsed.get("event"))
         .and_then(|value| value.as_str())
         .unwrap_or("");
     match protocol {
@@ -570,6 +647,43 @@ pub fn parse_event(
             }
             // setupComplete and any other server fields produce no transcript.
             None
+        }
+        "sarvam" => {
+            if event_type == "error" {
+                let detail = parsed
+                    .get("message")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| parsed.to_string());
+                return Some(StreamEventPayload::simple(
+                    format!("__status__:provider error: {}", detail),
+                    false,
+                ));
+            }
+            match event_type {
+                "transcript.partial" | "transcript.final" => {
+                    let transcript = json_string(parsed.get("text"));
+                    if transcript.is_empty() {
+                        return None;
+                    }
+                    let mut languages = Vec::new();
+                    if let Some(code) = parsed.get("language").and_then(|v| v.as_str()) {
+                        push_language(&mut languages, code);
+                    }
+                    Some(StreamEventPayload {
+                        text: transcript,
+                        is_final: event_type == "transcript.final",
+                        languages: if languages.is_empty() {
+                            None
+                        } else {
+                            Some(languages)
+                        },
+                        words: None,
+                    })
+                }
+                // session.begin / session.end / pong / vad signals.
+                _ => None,
+            }
         }
         _ => None, // Deepgram parsing stays in lib.rs (parse_results).
     }
@@ -977,6 +1091,62 @@ mod tests {
     }
 
     #[test]
+    fn sarvam_url_auth_audio_and_events() {
+        let cfg = config_with("sarvam", "https://api.sarvam.ai", Some("ur-IN"));
+        let url = build_url(&cfg).unwrap();
+        assert!(
+            url.starts_with("wss://api.sarvam.ai/speech-to-text-realtime/ws?"),
+            "{}",
+            url
+        );
+        assert!(url.contains("language_code=ur-IN"), "{}", url);
+        assert!(url.contains("model=model-1"), "{}", url);
+        assert!(url.contains("mode=translit"), "{}", url);
+        assert!(url.contains("encoding=linear16"), "{}", url);
+        assert!(url.contains("endpointing=manual"), "{}", url);
+        let auto = config_with("sarvam", "https://api.sarvam.ai", None);
+        assert!(build_url(&auto).unwrap().contains("language_code=auto"));
+        assert!(auth_headers(&cfg)
+            .iter()
+            .any(|(name, value)| name == "Api-Subscription-Key" && value == "key"));
+        assert!(matches!(
+            audio_message(&cfg, &[1, 2]).unwrap(),
+            Message::Binary(_)
+        ));
+        assert_eq!(
+            start_message(&cfg).unwrap(),
+            r#"{"event":"speech_start"}"#
+        );
+        assert_eq!(commit_message(&cfg).unwrap(), r#"{"event":"speech_end"}"#);
+
+        let mut accum = TranscriptAccumulator::default();
+        let partial = parse_event(
+            &cfg,
+            r#"{"event":"transcript.partial","text":"israel yani"}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(partial.text, "israel yani");
+        assert!(!partial.is_final);
+        let final_event = parse_event(
+            &cfg,
+            r#"{"event":"transcript.final","text":"israel yani ke pro india","language":"en-IN"}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert_eq!(final_event.text, "israel yani ke pro india");
+        assert!(final_event.is_final);
+        assert_eq!(final_event.languages.as_deref(), Some(&["en-IN".to_string()][..]));
+        let error = parse_event(
+            &cfg,
+            r#"{"event":"error","message":"bad key","is_fatal":true}"#,
+            &mut accum,
+        )
+        .unwrap();
+        assert!(error.text.starts_with("__status__:provider error:"));
+    }
+
+    #[test]
     fn protocol_for_sniffs_known_hosts() {
         let sniff = |base: &str| {
             let mut config = config("deepgram", base);
@@ -988,6 +1158,7 @@ mod tests {
         assert_eq!(sniff("https://api.openai.com"), "openai");
         assert_eq!(sniff("https://streaming.assemblyai.com"), "assemblyai");
         assert_eq!(sniff("https://generativelanguage.googleapis.com"), "gemini");
+        assert_eq!(sniff("https://api.sarvam.ai"), "sarvam");
         assert_eq!(sniff("https://api.deepgram.com"), "deepgram");
         assert_eq!(sniff("https://example.com"), "deepgram");
     }

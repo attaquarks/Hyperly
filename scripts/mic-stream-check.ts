@@ -235,7 +235,7 @@ expect(
 // 4. Interim text: provisional only, echo-stripped, never dispatched.
 // ---------------------------------------------------------------------------
 expect(
-  /if \(\(event\.payload\.channel \?\? "system"\) === "microphone"\) \{\s*\n\s*if \(!micStreamEventAllowed\(\)\) return;\s*\n\s*const interim = event\.payload\.text\.trim\(\);\s*\n\s*if \(interim\) handleMicInterim\(interim\);/.test(
+  /if \(\(event\.payload\.channel \?\? "system"\) === "microphone"\) \{\s*\n\s*if \(!micStreamEventAllowed\(\)\) return;\s*\n\s*handleMicInterim\(text\);/.test(
     systemAudio
   ),
   "useSystemAudio",

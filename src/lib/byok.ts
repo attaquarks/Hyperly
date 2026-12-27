@@ -109,11 +109,11 @@ export const buildByokProvider = (
 
 /**
  * Built-in STT providers whose endpoints speak a streaming protocol Hyperly
- * implements (Deepgram, ElevenLabs, OpenAI Realtime, AssemblyAI v3 and Gemini
- * Live over WebSocket). Selecting one of these from the list means streaming is
- * available WITHOUT the BYOK form — the session is built from the provider's
- * curl URL and the configured variables. These are also the providers whose
- * BATCH path is disabled (streaming-only).
+ * implements (Deepgram, ElevenLabs, OpenAI Realtime, AssemblyAI v3, Gemini
+ * Live and Sarvam saaras:v4 over WebSocket). Selecting one of these from the
+ * list means streaming is available WITHOUT the BYOK form — the session is
+ * built from the provider's streamingBaseUrl and the configured variables.
+ * These are also the providers whose BATCH path is disabled (streaming-only).
  */
 export const STREAMING_STT_PROVIDER_IDS = [
   "deepgram-stt",
@@ -121,6 +121,7 @@ export const STREAMING_STT_PROVIDER_IDS = [
   "openai-whisper",
   "assemblyai-stt",
   "gemini-stt",
+  "sarvam-stt",
 ];
 
 export type SttStreamProtocol =
@@ -128,7 +129,8 @@ export type SttStreamProtocol =
   | "elevenlabs"
   | "openai"
   | "assemblyai"
-  | "gemini";
+  | "gemini"
+  | "sarvam";
 
 export interface SttStreamSessionConfig {
   base_url: string;
@@ -229,6 +231,14 @@ export const resolveSttStreamConfig = (
           base_url: baseUrl,
           api_key: apiKey.trim(),
           protocol: "gemini",
+          model: streamingModel,
+          language: singleLanguage,
+        };
+      case "sarvam":
+        return {
+          base_url: baseUrl,
+          api_key: apiKey.trim(),
+          protocol: "sarvam",
           model: streamingModel,
           language: singleLanguage,
         };

@@ -107,6 +107,17 @@ export const GEMINI_LIVE_LANGUAGES = [
   "tr-TR", "uk-UA", "uz-UZ", "vi-VN",
 ] as const;
 
+/**
+ * Sarvam AI Saaras v4 supported languages (BCP-47 codes documented for the
+ * realtime streaming API). `auto` is handled as the model's auto mode, not a
+ * language entry.
+ */
+export const SARVAM_LANGUAGES = [
+  "as-IN", "bn-IN", "brx-IN", "doi-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN",
+  "kok-IN", "ks-IN", "mai-IN", "ml-IN", "mni-IN", "mr-IN", "ne-IN", "or-IN",
+  "pa-IN", "sa-IN", "sat-IN", "sd-IN", "ta-IN", "te-IN", "ur-IN",
+] as const;
+
 const displayNames =
   typeof Intl !== "undefined" && "DisplayNames" in Intl
     ? new Intl.DisplayNames(["en"], { type: "language" })
