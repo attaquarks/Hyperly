@@ -301,6 +301,7 @@ pub fn run() {
         // tauri_plugin_updater removed for the personal build.
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init()) // Shell plugin
+        .plugin(tauri_plugin_clipboard_manager::init()) // provider_copy_secret
         // Global shortcut plugin MUST be registered on the builder, BEFORE
         // .setup(): the dashboard webview invokes `update_shortcuts` as soon as
         // it loads, and any earlier global_shortcut() access panics with
@@ -428,6 +429,12 @@ pub fn run() {
             db::commands::state_import_legacy,
             db::commands::sync_mic_consent,
             db::commands::open_conversation_in_overlay,
+            db::commands::provider_list,
+            db::commands::provider_get,
+            db::commands::provider_save,
+            db::commands::provider_delete,
+            db::commands::provider_copy_secret,
+            db::commands::provider_import_legacy,
         ])
         .setup(|app| {
             // Remove registrations left by releases that supported autostart.
