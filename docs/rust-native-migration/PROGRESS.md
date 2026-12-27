@@ -31,9 +31,9 @@
 ## In progress
 - FE2: Q01 COMPLETE — `m/01-e2e-harness` @ 7718471 reviewed, pushed, desktop-e2e run 52135029843 both jobs green, merged at 44c85a5 (2026-12-27). Local review: diff clean (only e2e helpers/spec/README/package + workflow guards step), tsc exit 0; local `aec-asset-provenance-check` throughput 1.84x vs 2x is a machine timing flake (branch doesn't touch scripts).
 - RUST1: F01 MERGED at f08864c (2026-12-27) after E2E run 52138926729 both jobs green; local cargo test 68/68. RUST1 now on Q03 (`m/03-rust-transport-hardening`).
-- FE2: Q02 fix pushed (@ 4899720: non-blocking reloadApp + /chats after-hook); E2E rerun 52143724050 in progress.
-- OC1: G01 fix pushed (@ 82a15a0: standard-only backdrop-filter + dashboard rules, computed-style waits in E2E, /chats after-hook); E2E rerun 52144227877 in progress.
-- Q04: reviewed locally in coord (36/36 guards, tsc, build pass); pushed `m/04-ts-transport-correctness` @ a99a5ac; E2E run 52144237619 in progress. OpenExternal allowlist rejects relative/anchor links by design (documented risk).
+- Q02 MERGED at 8324d73 (E2E run 52143724050 green); G01 MERGED at 6793501 (E2E run 52144227877 green); Q04 MERGED at fe5b2dc (E2E run 52144237619 green). Integration local checks after merges: build OK, 38/38 guards PASS, tsc PASS, cargo workspace tests PASS. Integration E2E run 52145722344 dispatched on migration/rust-native.
+- FE2 assigned Q06 (`m/06-fe-cleanup`) from integration fe5b2dc.
+- OC1 assigned F02 (`m/08-shared-registries`) from integration fe5b2dc; RUST1 continues Q03 (`m/03-rust-transport-hardening`).
 ## Verification checklist after each worker report
 1. Inspect worker worktree branch: `git -C <worktree> status`, `git log --oneline origin/migration/rust-native..HEAD`, `git -C <worktree> diff --stat origin/migration/rust-native...HEAD`.
 2. Review actual diff (not just report) for guard weakening, scope creep, secrets, unwrap, Windows/CI issues.
