@@ -78,31 +78,31 @@ export interface VoiceInputOptions {
   /** Load failures and failed transcriptions. */
   onError?: (message: string) => void;
   /**
-   * LIVE MICROPHONE STREAMING (feat/live-mic-websocket). When true and the
-   * GTCRN AEC is CONFIRMED ACTIVE (Option A — never raw audio), every
-   * post-AEC 16 kHz frame is handed to `onMicFrame` BEFORE the accumulating
-   * gate, so the WebSocket gets the continuous stream including silence
-   * (Deepgram needs it for endpointing). The frames are copies of the same
-   * audio the batch path consumes: vad-web's own resampler output.
+   * LIVE MICROPHONE STREAMING. When true, every 16 kHz frame is handed to
+   * `onMicFrame` BEFORE the accumulating gate, so the WebSocket gets the
+   * continuous stream including silence (Deepgram needs it for endpointing).
+   * The frames are copies of the same audio the batch path consumes:
+   * vad-web's own resampler output.
    */
   micStreamEnabled?: boolean;
   onMicFrame?: (frame: Float32Array) => void;
+  /**
+   * Whether streaming frames are gated on GTCRN being CONFIRMED ACTIVE
+   * (Option A). Listen has a loopback reference feed, so it keeps the
+   * default `true`. Ask has no system-audio reference to cancel, so it
+   * passes `false` and streams the raw post-capture frames instead of
+   * sending zero frames forever.
+   */
+  micStreamRequiresAec?: boolean;
   /**
    * The VAD utterance boundary. Listen's streaming path uses it to flush the
    * assembled mic utterance exactly once; the batch path ignores it.
    */
   onUtteranceEnd?: () => void;
   /**
-   * Whether the batch queue still receives the utterance audio. False while
-   * the mic WebSocket is live (streaming owns transcription); flipped back
-   * to true when the AEC or the WebSocket fails, which IS the batch
-   * fallback.
-   */
-  batchFallbackEnabled?: boolean;
-  /**
    * GTCRN availability transitions: true = confirmed active (the only state
-   * in which streaming may run), false = bypass/off/unavailable. The owner
-   * starts/suspends the mic WebSocket from this signal.
+   * in which Listen streaming may run), false = bypass/off/unavailable. The
+   * owner starts/suspends the mic WebSocket from this signal.
    */
   onAecActiveChange?: (active: boolean) => void;
 }
@@ -181,8 +181,8 @@ export const useVoiceInput = ({
   onError,
   micStreamEnabled = false,
   onMicFrame,
+  micStreamRequiresAec = true,
   onUtteranceEnd,
-  batchFallbackEnabled = true,
   onAecActiveChange,
 }: VoiceInputOptions): VoiceInputState => {
   const { selectedSttProvider, allSttProviders, selectedAudioDevices } =
@@ -197,9 +197,9 @@ export const useVoiceInput = ({
   const onPartialRef = useRef(onPartial);
   const partialsEnabledRef = useRef(partialsEnabled);
   const micStreamEnabledRef = useRef(micStreamEnabled);
+  const micStreamRequiresAecRef = useRef(micStreamRequiresAec);
   const onMicFrameRef = useRef(onMicFrame);
   const onUtteranceEndRef = useRef(onUtteranceEnd);
-  const batchFallbackEnabledRef = useRef(batchFallbackEnabled);
   const onAecActiveChangeRef = useRef(onAecActiveChange);
   // GTCRN availability as last published — the mic streaming gate reads this
   // synchronously on the audio callback, and transition notifications only
@@ -225,17 +225,17 @@ export const useVoiceInput = ({
     onPartialRef.current = onPartial;
     partialsEnabledRef.current = partialsEnabled;
     micStreamEnabledRef.current = micStreamEnabled;
+    micStreamRequiresAecRef.current = micStreamRequiresAec;
     onMicFrameRef.current = onMicFrame;
     onUtteranceEndRef.current = onUtteranceEnd;
-    batchFallbackEnabledRef.current = batchFallbackEnabled;
     onAecActiveChangeRef.current = onAecActiveChange;
   }, [
     onPartial,
     partialsEnabled,
     micStreamEnabled,
+    micStreamRequiresAec,
     onMicFrame,
     onUtteranceEnd,
-    batchFallbackEnabled,
     onAecActiveChange,
   ]);
   useEffect(() => {
@@ -562,12 +562,16 @@ export const useVoiceInput = ({
               );
             }
 
-            // LIVE MIC STREAMING (Option A): only while GTCRN is CONFIRMED
-            // ACTIVE. The frame is the exact post-AEC 16 kHz audio the batch
-            // path uploads — a copy, never a tap that could block or delay
-            // the AEC chain. Silence flows too: Deepgram's endpointing needs
-            // the continuous stream to finalize utterances.
-            if (micStreamEnabledRef.current && aecActiveRef.current) {
+            // LIVE MIC STREAMING: the frame is the 16 kHz audio the batch path
+            // uploads — a copy, never a tap that could block or delay the AEC
+            // chain. Silence flows too: Deepgram's endpointing needs the
+            // continuous stream to finalize utterances. Listen gates on GTCRN
+            // being confirmed active (Option A); Ask has no loopback reference
+            // and streams the raw post-capture frames (requiresAec = false).
+            if (
+              micStreamEnabledRef.current &&
+              (!micStreamRequiresAecRef.current || aecActiveRef.current)
+            ) {
               onMicFrameRef.current?.(frame);
             }
 
@@ -609,18 +613,13 @@ export const useVoiceInput = ({
             // `transcribe` is the same provider call as before; a failure now
             // means retry-then-dead-letter instead of silent loss.
             framesRef.current = [];
-            // While the mic WebSocket is live AND GTCRN is active, streaming
-            // owns transcription — the batch hop would transcribe the same
-            // audio a second time. The AEC-active term matters: between
-            // capture start and GTCRN activation no frames reach the
-            // websocket, so the batch path must keep those early utterances.
-            const streamingOwnsUtterance =
-              !batchFallbackEnabledRef.current &&
-              micStreamEnabledRef.current &&
-              aecActiveRef.current;
-            if (!streamingOwnsUtterance) {
-              getQueue().enqueue("microphone", audio);
-            }
+            // Streaming-owned microphones never hand the utterance to the
+            // batch queue: a streaming provider has no batch endpoint, and a
+            // failed/inactive stream is reported as an error by the session
+            // layer instead of silently uploading the audio elsewhere. Batch
+            // providers (Groq / custom batch) keep the queue path.
+            if (micStreamEnabledRef.current) return;
+            getQueue().enqueue("microphone", audio);
           },
         });
       } catch (error) {

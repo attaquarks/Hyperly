@@ -208,9 +208,10 @@ expect(
   "scrollAreaRef must target the ask-scroll lane (autoscroll + arrow keys)"
 );
 expect(
-  speech.includes('data-testid="listen-streaming-badge"'),
+  !speech.includes('data-testid="listen-streaming-badge"') &&
+    !speech.includes("Live streaming"),
   "speech/index.tsx",
-  "streaming badge testid lost"
+  "the live-streaming badge must stay removed from the Listen top bar"
 );
 expect(
   speech.includes('data-testid="listen-history-toggle"'),

@@ -56,6 +56,9 @@ and the capture engine never starts on its own.
 - **Bring your own keys** — any LLM or speech-to-text provider through an HTTP
   (curl) template; model lists auto-detect on OpenAI-compatible endpoints,
   including local servers such as Ollama. Your account, your limits — none from us.
+- **Live speech-to-text** — Deepgram, ElevenLabs, OpenAI, AssemblyAI and Gemini
+  stream over WebSockets (shared by Ask and Listen), with auto or a specific
+  language; Groq Whisper is the one explicit batch provider. No silent fallback.
 - **Private by architecture** — chats, meetings, transcripts and files live in a
   local SQLite database on your machine; provider keys stay in local settings.
   There is no Hyperly cloud, and nothing you write trains anything.
@@ -115,7 +118,7 @@ locates cargo and falls back to the GNU toolchain automatically; see BUILD.md.)
 ### 5. Verify the checkout
 
 ```powershell
-npm run guards      # 17/17 regression guards (needs Node >= 22.6)
+npm run guards      # full regression-guard suite (needs Node >= 22.6)
 npx tsc --noEmit    # type-check
 ```
 

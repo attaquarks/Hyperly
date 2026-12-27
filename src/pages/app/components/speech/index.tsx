@@ -31,7 +31,6 @@ const ListenUserMic = lazy(() =>
 export const SystemAudio = (props: useSystemAudioType) => {
   const {
     capturing,
-    sttStreaming,
     micProvisional,
     micStream,
     isProcessing,
@@ -234,7 +233,6 @@ export const SystemAudio = (props: useSystemAudioType) => {
             micStreamEnabled={micStream.enabled}
             onMicFrame={micStream.onMicFrame}
             onUtteranceEnd={micStream.onUtteranceEnd}
-            batchFallbackEnabled={micStream.batchFallbackEnabled}
             onAecActiveChange={micStream.onAecActiveChange}
           />
         </Suspense>
@@ -252,23 +250,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
         </div>
       ) : (
         <>
-          {/* Mode toolbar: the Live-streaming badge rides here so the grid's
-              rows stay fixed — a conditional top-level badge would occupy the
-              first grid row and shift every zone below it. Library (far left,
-              opens the left wing) · mode pills (centered) · history (far
-              right, opens the right wing). */}
+          {/* Mode toolbar: Library (far left, opens the left wing) ·
+              mode pills (centered) · history (far right, opens the right
+              wing). */}
           <div className="hyperly-section hyperly-zone-toolbar">
-            {sttStreaming && capturing ? (
-              <div
-                className="flex items-center gap-1.5 px-2 py-0.5 w-fit rounded-full border border-green-500/40 mb-1.5"
-                data-testid="listen-streaming-badge"
-              >
-                <span className="size-1.5 rounded-full bg-green-500 animate-pulse" />
-                <span className="text-[10px] uppercase tracking-wide text-green-500">
-                  Live streaming
-                </span>
-              </div>
-            ) : null}
             <div className="hyperly-listen-toolbar">
               <button
                 type="button"

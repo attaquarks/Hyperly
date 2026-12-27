@@ -70,18 +70,23 @@ export const CustomProviderList = ({
 
   return (
     <div className="space-y-1">
-      <Header
-        title="Your custom providers"
-        description="Saved on this machine. The pencil edits a provider; the trash icon removes it."
-      />
+      <Header title="Your custom providers" description="Saved on this machine." />
       {providers.map((provider) => {
         const derived = (() => {
+          if (!provider.curl) return provider.id || "Custom provider";
           try {
             return curl2Json(provider.curl)?.url || provider.id;
           } catch {
             return provider.id;
           }
         })();
+        const badges: string[] = [];
+        if (provider.customStt) {
+          if (provider.customStt.streaming?.enabled) badges.push("streaming");
+          if (provider.customStt.batch?.enabled) badges.push("batch");
+        } else if (provider.streaming) {
+          badges.push("streaming");
+        }
         return (
           <div
             key={provider.id}
@@ -92,7 +97,7 @@ export const CustomProviderList = ({
               <span className="text-muted-foreground">
                 {" "}
                 • {kind === "stt" ? "STT" : "AI"}
-                {provider.streaming ? " • streaming" : ""}
+                {badges.length ? ` • ${badges.join(" / ")}` : ""}
               </span>
             </span>
             <div className="flex items-center gap-2">

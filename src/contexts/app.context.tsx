@@ -6,6 +6,10 @@ import {
 } from "@/config";
 import { getPlatform, safeLocalStorage, updateCustomAiProvider } from "@/lib";
 import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
+import {
+  getProviderVariables,
+  setProviderVariables,
+} from "@/lib/storage/provider-variables";
 import { buildByokProvider } from "@/lib/byok";
 import {
   providerModelValue,
@@ -497,21 +501,29 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
+    if (selectedAIProvider.provider) {
+      setProviderVariables("ai", selectedAIProvider.provider, selectedAIProvider.variables);
+    }
+    const nextVariables =
+      provider !== selectedAIProvider.provider && Object.keys(variables).length === 0
+        ? getProviderVariables("ai", provider)
+        : variables;
+    if (provider) setProviderVariables("ai", provider, nextVariables);
+
     // Update supportsImages immediately when provider changes
     const selectedProvider = allAiProviders.find((p) => p.id === provider);
     setSupportsImages(
       resolveProviderVisionSupport(
         selectedProvider,
-        variables,
+        nextVariables,
         visionOverrides
       )
     );
 
-    setSelectedAIProvider((prev) => ({
-      ...prev,
+    setSelectedAIProvider({
       provider,
-      variables,
-    }));
+      variables: nextVariables,
+    });
   };
 
   // Setter for selected STT with validation
@@ -527,7 +539,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    setSelectedSttProvider((prev) => ({ ...prev, provider, variables }));
+    if (selectedSttProvider.provider) {
+      setProviderVariables("stt", selectedSttProvider.provider, selectedSttProvider.variables);
+    }
+    const nextVariables =
+      provider !== selectedSttProvider.provider && Object.keys(variables).length === 0
+        ? getProviderVariables("stt", provider)
+        : variables;
+    if (provider) setProviderVariables("stt", provider, nextVariables);
+
+    setSelectedSttProvider({ provider, variables: nextVariables });
   };
 
   // Persist the vision capability for a provider/model. Custom providers get

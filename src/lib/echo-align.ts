@@ -40,11 +40,14 @@ interface AlignedToken {
 /** Ordered tokens with their original character ranges. */
 const tokenizeAligned = (text: string): AlignedToken[] => {
   const tokens: AlignedToken[] = [];
-  const re = /[A-Za-z0-9']+/g;
+  // Unicode-aware: letters (Latin, Arabic/Urdu, Devanagari, CJK…), numbers,
+  // combining marks (Urdu harakat / Devanagari matras), and apostrophes.
+  const re = /[\p{L}\p{N}\p{M}']+/gu;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     const token = match[0]
       .toLowerCase()
+      .normalize("NFC")
       .replace(/^'+|'+$/g, "");
     if (token.length === 0) continue;
     tokens.push({ token, start: match.index, end: match.index + match[0].length });
@@ -159,9 +162,10 @@ export const stripEcho = (
     .filter((chunk) => chunk.length > 0)
     .join(" ")
     // Collapse doubled punctuation/separators the removal can leave at the
-    // seams (e.g. "friday, , but" → "friday, but").
-    .replace(/\s+([,.;:!?])/g, "$1")
-    .replace(/([,.;:!?])(?=[A-Za-z0-9])/g, "$1 ");
+    // seams (e.g. "friday, , but" → "friday, but"). Includes Urdu/Arabic
+    // punctuation (۔ ، ؛ ؟) so native-script transcripts keep clean seams.
+    .replace(/\s+([,.;:!?،؛؟۔])/g, "$1")
+    .replace(/([,.;:!?،؛؟۔])(?=[\p{L}\p{N}])/gu, "$1 ");
 
   for (let k = 0; k < aligned.length; k++) {
     if (!masked[k]) keptTokens.push(aligned[k].token);

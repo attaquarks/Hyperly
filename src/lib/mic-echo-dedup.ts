@@ -25,7 +25,11 @@ const STOPWORDS = new Set(
 export const normalizeUtterance = (text: string): string[] =>
   text
     .toLowerCase()
-    .replace(/[^a-z0-9'\s]/g, " ")
+    .normalize("NFC")
+    // Unicode-aware token characters: native Urdu/Arabic and other non-Latin
+    // scripts must survive instead of collapsing to an empty token list (which
+    // used to make every Urdu mic utterance look like pure echo / no speech).
+    .replace(/[^\p{L}\p{N}\p{M}'\s]/gu, " ")
     .split(/\s+/)
     .map((token) => token.replace(/^'+|'+$/g, ""))
     .filter((token) => token.length > 0 && !STOPWORDS.has(token));

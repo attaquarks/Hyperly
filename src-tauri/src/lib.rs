@@ -6,6 +6,7 @@ mod shortcuts;
 mod startup;
 mod window;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicU64;
 use tauri::{Emitter, Manager};
 #[cfg(target_os = "macos")]
 use tauri::{AppHandle, WebviewWindow};
@@ -17,6 +18,7 @@ use tokio::task::JoinHandle;
 mod speaker;
 mod win_activation;
 mod byok;
+mod custom_stt;
 mod stt_stream;
 use capture::CaptureState;
 use speaker::{ReferenceTap, VadConfig};
@@ -35,6 +37,12 @@ pub struct AudioState {
     /// which is what truncated the transcript the LLM received. Aborting
     /// remains the backstop for a stalled stream.
     stop_requested: Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes start/stop so a stop that is waiting for the old task can
+    /// never let a new start slip in and then clear the new task's state.
+    capture_lifecycle: Arc<tokio::sync::Mutex<()>>,
+    /// Monotonic id for the active capture task; a stale task's cleanup only
+    /// clears backend state when its generation still owns the capture.
+    capture_generation: Arc<AtomicU64>,
     /// The live streaming-STT sessions (Tier 2), keyed by CHANNEL
     /// ("system" | "microphone"). Each channel owns an independent
     /// WebSocket/task/forwarder: starting, stopping or failing one must never
@@ -103,17 +111,24 @@ async fn configure_stt_streaming(
                             }),
                         );
                     } else {
+                        let mut payload = serde_json::json!({
+                            "text": event.text,
+                            "is_final": event.is_final,
+                            "channel": channel_for_events
+                        });
+                        if let Some(languages) = &event.languages {
+                            payload["languages"] = serde_json::json!(languages);
+                        }
+                        if let Some(words) = &event.words {
+                            payload["words"] = serde_json::json!(words);
+                        }
                         let _ = app_for_events.emit(
                             if event.is_final {
                                 "stt-stream-final"
                             } else {
                                 "stt-stream-partial"
                             },
-                            serde_json::json!({
-                                "text": event.text,
-                                "is_final": event.is_final,
-                                "channel": channel_for_events
-                            }),
+                            payload,
                         );
                     }
                 }
@@ -174,6 +189,21 @@ fn feed_stt_streaming_audio(
     Ok(())
 }
 
+/// Signal the end of the current utterance for a channel's streaming session.
+/// OpenAI (manual commits), AssemblyAI (`ForceEndpoint`) and Gemini
+/// (`audioStreamEnd`) finalize the utterance on this; Deepgram and ElevenLabs
+/// drive their own boundaries and ignore it. Fire-and-forget from the
+/// frontend VAD boundaries.
+#[tauri::command]
+fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+    let state = app.state::<AudioState>();
+    let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
+    if let Some(session) = sessions.get(&channel) {
+        let _ = session.engine.commit_tx.send(());
+    }
+    Ok(())
+}
+
 /// Streaming capability detection: a REAL WebSocket handshake against the
 /// provider, surfaced as the dashboard's green/red light.
 #[tauri::command]
@@ -181,11 +211,24 @@ async fn byok_test_streaming(
     base_url: String,
     api_key: String,
     model: String,
+    protocol: Option<String>,
+    language: Option<String>,
+    language_hints: Option<Vec<String>>,
+    multilingual_mode: Option<bool>,
+    prompt: Option<String>,
+    keywords: Option<Vec<String>>,
 ) -> Result<stt_stream::StreamingSupport, String> {
     let config = stt_stream::SttStreamConfig {
         base_url,
         api_key,
         model,
+        protocol,
+        language,
+        language_hints: language_hints.unwrap_or_default(),
+        multilingual_mode: multilingual_mode.unwrap_or(false),
+        prompt,
+        keywords: keywords.unwrap_or_default(),
+        custom: None,
     };
     Ok(stt_stream::detect_streaming_support(&config).await)
 }
@@ -283,7 +326,13 @@ pub fn run() {
             get_app_version,
             configure_stt_streaming,
             feed_stt_streaming_audio,
+            commit_stt_streaming,
             byok_test_streaming,
+            custom_stt::custom_stt_batch,
+            custom_stt::custom_stt_batch_test,
+            custom_stt::custom_stt_stream_test,
+            custom_stt::stt_test_sample_base64,
+            custom_stt::transliterate_hinglish,
             window::set_window_size,
             window::open_dashboard,
             window::open_history_wing,
