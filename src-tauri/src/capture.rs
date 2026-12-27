@@ -83,7 +83,11 @@ pub async fn start_screen_capture(app: tauri::AppHandle) -> Result<(), String> {
     }
 
     // Store all captured monitors
-    *state.captured_monitors.lock().unwrap() = captured_monitors;
+    *state
+        .captured_monitors
+        .lock()
+        .map_err(|_| "Capture state is unavailable (lock poisoned)".to_string())? =
+        captured_monitors;
 
     // Clean up any existing overlay windows before creating new ones
     for (label, window) in app.webview_windows() {
@@ -185,12 +189,16 @@ pub fn close_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
 
     // Clear captured monitors from state
     let state = app.state::<CaptureState>();
-    state.captured_monitors.lock().unwrap().clear();
+    if let Ok(mut monitors) = state.captured_monitors.lock() {
+        monitors.clear();
+    }
     state.overlay_active.store(false, Ordering::SeqCst);
 
     // Emit an event to the main window to signal that the overlay has been closed
     if let Some(main_window) = app.get_webview_window("main") {
-        main_window.emit("capture-closed", ()).unwrap();
+        main_window
+            .emit("capture-closed", ())
+            .map_err(|e| format!("Failed to signal capture-closed: {}", e))?;
     }
 
     Ok(())
@@ -204,7 +212,10 @@ pub async fn capture_selected_area(
 ) -> Result<String, String> {
     // Get the stored captured monitors
     let state = app.state::<CaptureState>();
-    let mut captured_monitors = state.captured_monitors.lock().unwrap();
+    let mut captured_monitors = state
+        .captured_monitors
+        .lock()
+        .map_err(|_| "Capture state is unavailable (lock poisoned)".to_string())?;
 
     let monitor_info = captured_monitors.remove(&monitor_index).ok_or({
         state.overlay_active.store(false, Ordering::SeqCst);

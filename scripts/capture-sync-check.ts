@@ -34,7 +34,8 @@ const startFn =
   )?.[0] ?? "";
 const stopFn =
   rust.match(
-    /pub async fn stop_system_audio_capture[\s\S]*?\n}\n\n\/\/\/ Manual stop/
+// Q05: the dead manual_stop_continuous doc block that followed this fn is gone; the next item is check_system_audio_access.
+    /pub async fn stop_system_audio_capture[\s\S]*?\n}\n\n#\[tauri::command\]\npub fn check_system_audio_access/
   )?.[0] ?? "";
 expect(
   startFn.includes("capture_lifecycle.lock().await") &&

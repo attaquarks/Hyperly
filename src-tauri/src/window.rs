@@ -51,9 +51,55 @@ pub fn setup_main_window(app: &mut App) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+/// Max characters accepted from the webview log message (after sanitising).
+const MAX_FRONTEND_LOG_CHARS: usize = 2000;
+
+/// Normalise a webview-supplied log level to the allowlist, falling back to
+/// "info" for unknown values.
+fn normalize_log_level(level: &str) -> &'static str {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "trace" => "trace",
+        "debug" => "debug",
+        "info" => "info",
+        "warn" | "warning" => "warn",
+        "error" => "error",
+        _ => "info",
+    }
+}
+
+/// Strip control characters (including ANSI escapes) and cap the length so a
+/// webview message can never forge log lines or flood the terminal.
+fn sanitize_frontend_log_message(message: &str) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut truncated = false;
+    for ch in message.chars() {
+        let code = ch as u32;
+        let cleaned = if code == 10 || code == 13 || code == 9 {
+            ' '
+        } else if ch.is_control() {
+            continue;
+        } else {
+            ch
+        };
+        if count >= MAX_FRONTEND_LOG_CHARS {
+            truncated = true;
+            break;
+        }
+        out.push(cleaned);
+        count += 1;
+    }
+    if truncated {
+        out.push('…');
+    }
+    out
+}
+
 /// Bridge webview console / boot failures into the same terminal as Cargo.
 #[tauri::command]
 pub fn log_frontend(level: String, message: String) {
+    let level = normalize_log_level(&level);
+    let message = sanitize_frontend_log_message(&message);
     eprintln!("[webview {}] {}", level, message);
 }
 
@@ -650,5 +696,44 @@ pub fn restore_library_wing_with_main<R: Runtime>(app: &AppHandle<R>) {
         crate::win_activation::set_capture_protection(&wing, true);
         #[cfg(not(target_os = "windows"))]
         let _ = wing.show();
+    }
+}
+
+#[cfg(test)]
+mod log_frontend_tests {
+    use super::*;
+
+    #[test]
+    fn level_is_allowlisted() {
+        assert_eq!(normalize_log_level("ERROR"), "error");
+        assert_eq!(normalize_log_level(" warning "), "warn");
+        assert_eq!(normalize_log_level("debug"), "debug");
+        assert_eq!(normalize_log_level("trace"), "trace");
+        assert_eq!(normalize_log_level("info"), "info");
+        assert_eq!(normalize_log_level("fatal"), "info");
+        assert_eq!(normalize_log_level(""), "info");
+    }
+
+    #[test]
+    fn control_characters_are_stripped_and_newlines_flattened() {
+        let esc = char::from(27u8);
+        let nul = char::from(0u8);
+        let newline = char::from(10u8);
+        let input = format!("bad{esc}[31mred{esc}[0m{newline}forged line{nul} end");
+        let cleaned = sanitize_frontend_log_message(&input);
+        assert!(!cleaned.contains(esc), "{cleaned:?}");
+        assert!(!cleaned.contains(newline), "{cleaned:?}");
+        assert!(!cleaned.contains(nul), "{cleaned:?}");
+        assert!(cleaned.contains("red"), "{cleaned:?}");
+        assert!(cleaned.contains("forged line"), "{cleaned:?}");
+    }
+
+    #[test]
+    fn message_length_is_capped() {
+        let long = "a".repeat(MAX_FRONTEND_LOG_CHARS + 500);
+        let cleaned = sanitize_frontend_log_message(&long);
+        assert_eq!(cleaned.chars().count(), MAX_FRONTEND_LOG_CHARS + 1);
+        assert!(cleaned.ends_with('\u{2026}'));
+        assert_eq!(sanitize_frontend_log_message("ok"), "ok");
     }
 }
