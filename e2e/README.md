@@ -40,7 +40,35 @@ condition:
 Screenshots (`01-startup-main.png` … `04-post-navigation.png`) are saved for
 every run; failing tests additionally capture screenshot + page HTML.
 
+## Mock provider harness (Q01)
+
+`helpers/mock-provider-server.ts` is a dependency-free `node:http` server on an
+ephemeral `127.0.0.1` port with configurable, recorded routes:
+
+- `GET /v1/models` → OpenAI-like `{ object: "list", data: [{ id }] }`
+- `POST /v1/chat/completions` → JSON completion, SSE stream (configurable
+  chunks/delay), or configured error status/message
+- `POST /v1/audio/transcriptions` → captures multipart uploads; JSON `{ text }`
+  or plain text
+- `GET /__requests` → everything recorded so far (method, path, query, headers,
+  body, parsed JSON, parsed multipart fields)
+
+`helpers/app.ts` holds the shared app bridge: window focus, Tauri `invoke`,
+localStorage read/write/remove/clear, reload, unique provider ids, and artifact
+screenshots.
+
+`test/harness.spec.ts` self-checks the server from Node and proves the running
+app still answers `get_app_version`. Run it alone:
+
+```powershell
+npm run test:harness --prefix e2e
+```
+
 ## CI
+
+Both desktop E2E jobs run `npm run guards` after the frontend build and before
+the Rust app build, so a branch run proves the frontend regression guards too
+(the bundle guard inspects the emitted `dist/`).
 
 `.github/workflows/desktop-e2e.yml` runs the same suite on `windows-latest`
 on every relevant push/PR and manually (`gh workflow run desktop-e2e`).
