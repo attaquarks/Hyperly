@@ -21,7 +21,9 @@ pub mod db;
 pub mod error;
 pub mod json_path;
 pub mod net;
+pub mod providers;
 pub mod registry;
+pub mod secrets;
 pub mod sse;
 pub mod template;
 

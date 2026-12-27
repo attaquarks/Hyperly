@@ -4,9 +4,13 @@
 //! `sqlite:hyperly.db` (never a second connection), then delegates to the
 //! Tauri-free repositories in `hyperly-core`.
 
+use hyperly_core::db::providers::{self, ProviderDetail, ProviderSaveInput, ProviderSummary};
 use hyperly_core::db::settings::{
     self, LegacyImportReport as SettingsLegacyImportReport, LegacyStateImport, SettingsSnapshot,
 };
+use hyperly_core::providers::legacy::{self, LegacyAiImport, LegacyAiReport};
+use hyperly_core::secrets::{Clipboard, KeyringSecretStore};
+
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
     LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
@@ -305,4 +309,79 @@ pub async fn open_conversation_in_overlay(
         )
         .map_err(|e| AppError::new(ErrorCode::Internal, format!("conversation-open emit failed: {e}")))?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Providers + secrets (AI01)
+// ---------------------------------------------------------------------------
+
+/// Adapter that writes a provider secret to the OS clipboard without the
+/// WebView ever receiving the raw key.
+struct AppClipboard<'a>(&'a AppHandle);
+
+impl hyperly_core::secrets::Clipboard for AppClipboard<'_> {
+    fn write_text(&self, text: &str) -> Result<(), AppError> {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        self.0
+            .clipboard()
+            .write_text(text.to_string())
+            .map_err(|e| AppError::new(ErrorCode::Internal, format!("clipboard write failed: {e}")))
+    }
+}
+
+fn secret_store() -> hyperly_core::secrets::KeyringSecretStore {
+    hyperly_core::secrets::KeyringSecretStore
+}
+
+#[tauri::command]
+pub async fn provider_list(app: AppHandle) -> Result<Vec<ProviderSummary>, AppError> {
+    let pool = app_pool(&app).await?;
+    providers::list_providers(&pool, &secret_store()).await
+}
+
+#[tauri::command]
+pub async fn provider_get(
+    app: AppHandle,
+    id: String,
+) -> Result<Option<ProviderDetail>, AppError> {
+    let pool = app_pool(&app).await?;
+    providers::get_provider(&pool, &secret_store(), &id).await
+}
+
+#[tauri::command]
+pub async fn provider_save(
+    app: AppHandle,
+    input: ProviderSaveInput,
+) -> Result<ProviderSummary, AppError> {
+    let pool = app_pool(&app).await?;
+    providers::save_provider(&pool, &secret_store(), input).await
+}
+
+#[tauri::command]
+pub async fn provider_delete(app: AppHandle, id: String) -> Result<(), AppError> {
+    let pool = app_pool(&app).await?;
+    providers::delete_provider(&pool, &secret_store(), &id).await
+}
+
+/// Copy a provider's secret to the OS clipboard. Returns false when no secret
+/// is stored. The raw key is never returned to the WebView.
+#[tauri::command]
+pub async fn provider_copy_secret(app: AppHandle, id: String) -> Result<bool, AppError> {
+    let clipboard = AppClipboard(&app);
+    providers::copy_provider_secret(&secret_store(), &clipboard, &id).await
+}
+
+/// One-time legacy AI provider import (curl_custom_ai_providers +
+/// ai_provider_variables + curl_selected_ai_provider from localStorage).
+#[tauri::command]
+pub async fn provider_import_legacy(
+    app: AppHandle,
+    payload: LegacyAiImport,
+) -> Result<LegacyAiReport, AppError> {
+    let pool = app_pool(&app).await?;
+    let report = legacy::import_legacy_ai(&pool, &secret_store(), &payload).await?;
+    if !report.already_imported {
+        let _ = app.emit("settings-changed", serde_json::json!({ "key": "*" }));
+    }
+    Ok(report)
 }
