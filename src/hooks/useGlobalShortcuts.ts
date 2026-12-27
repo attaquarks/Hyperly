@@ -16,12 +16,7 @@ let globalEventListeners: {
 // Global debounce for screenshot events to prevent duplicates
 let lastScreenshotEventTime = 0;
 
-// Global callback refs. NOTE: `globalInputRef` (and the `registerInputRef`
-// plumbing around it) is dead: the focus-text-input handler used to focus it
-// after a 100 ms shot, but D5 focuses the real composer element directly via
-// the "hyperly:focus-ask-input" DOM event instead. Kept (not deleted) so the
-// exported `registerInputRef` API stays intact for any external caller.
-let globalInputRef: HTMLInputElement | null = null;
+// Global callback refs.
 let globalAudioCallback: (() => void) | null = null;
 let globalScreenshotCallback: (() => void | Promise<void>) | null = null;
 // D10: Listen registers its own screenshot capture here. Ask and Listen both
@@ -39,7 +34,6 @@ let globalSystemAudioCallback: (() => void) | null = null;
 let globalCustomShortcutCallbacks: Map<string, () => void> = new Map();
 
 export const useGlobalShortcuts = () => {
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const audioCallbackRef = useRef<(() => void) | null>(null);
   const screenshotCallbackRef = useRef<(() => void) | null>(null);
   const systemAudioCallbackRef = useRef<(() => void) | null>(null);
@@ -79,16 +73,6 @@ export const useGlobalShortcuts = () => {
       console.error("Failed to update shortcuts:", error);
       return false;
     }
-  }, []);
-
-  // Register input element for auto-focus. D5: retained for API shape —
-  // `useCompletion` still calls it — but the focus-text-input path no longer
-  // reads this ref; it focuses the real composer via the DOM event instead.
-  // `void` keeps the intentionally-unused ref from tripping noUnusedLocals.
-  const registerInputRef = useCallback((input: HTMLInputElement | null) => {
-    inputRef.current = input;
-    globalInputRef = input;
-    void globalInputRef;
   }, []);
 
   // Register audio callback
@@ -352,7 +336,6 @@ export const useGlobalShortcuts = () => {
     checkShortcutsRegistered,
     getShortcuts,
     updateShortcuts,
-    registerInputRef,
     registerAudioCallback,
     registerScreenshotCallback,
     registerListenScreenshotCallback,
