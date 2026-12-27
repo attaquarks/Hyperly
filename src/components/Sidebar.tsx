@@ -79,7 +79,15 @@ export const Sidebar = () => {
         {footerItems.map((item, index) => (
           <a
             href={item.href}
-            onClick={item.action}
+            onClick={(event) => {
+              if (item.href) {
+                event.preventDefault();
+                void openExternalUrl(item.href).catch((error) =>
+                  console.error("Failed to open URL:", error)
+                );
+              }
+              void item.action?.();
+            }}
             target="_blank"
             rel="noopener noreferrer"
             key={`${item.label}-${index}`}

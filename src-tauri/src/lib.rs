@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod capture;
 mod db;
+mod external_url;
 mod mic_permission;
 mod shortcuts;
 mod startup;
@@ -297,7 +298,14 @@ pub fn run() {
         })
         .manage(shortcuts::RegisteredShortcuts::default())
         .manage(shortcuts::MoveWindowState::default())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // Keep the opener plugin state for the Rust `open_external_url`
+            // command, but do not inject its JS anchor-click shim: external
+            // links go through the Rust allowlist command instead.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         // tauri_plugin_updater removed for the personal build.
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init()) // Shell plugin
@@ -378,6 +386,7 @@ pub fn run() {
             window::close_library_wing,
             window::move_window,
             window::log_frontend,
+            external_url::open_external_url,
             capture::capture_to_base64,
             capture::start_screen_capture,
             capture::capture_selected_area,

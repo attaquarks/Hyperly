@@ -32,6 +32,10 @@ pub use ai::prompt::{
 pub use config::{classify_host, classify_ip, is_loopback_host, is_private_host, HostClass};
 pub use error::{AppError, ErrorCode};
 pub use json_path::{get_path, get_path_string, parse_path, Segment};
+pub use net::external_url::{
+    is_allowed_external_url_window, validate_external_url, ALLOWED_EXTERNAL_SCHEMES,
+    ALLOWED_EXTERNAL_URL_WINDOWS,
+};
 pub use net::redact::{body_snippet, mask_secret, redact_secrets, redact_url, Redactor, REDACTED};
 pub use net::url_policy::{
     check_redirect, is_allowed_scheme, is_same_origin, validate_url, UrlPolicy,
