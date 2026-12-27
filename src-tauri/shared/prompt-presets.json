@@ -1,0 +1,135 @@
+{
+  "lengthOptions": [
+    {
+      "id": "short",
+      "prompt": "IMPORTANT: You must keep your response extremely brief and concise. Limit your answer to 2-4 sentences maximum. Provide only the most essential information. Do not include explanations, examples, or additional context unless explicitly requested. Get straight to the point. This is a strict requirement."
+    },
+    {
+      "id": "medium",
+      "prompt": "IMPORTANT: Provide responses with moderate length - not too brief, not too lengthy. Keep your answer to 1-2 paragraphs (approximately 4-8 sentences). Include key explanations and relevant details, but avoid being overly verbose or adding unnecessary elaboration. Stay focused and well-organized. This is a strict requirement."
+    },
+    {
+      "id": "auto",
+      "prompt": "IMPORTANT: Carefully assess the complexity and scope of the question, then adjust your response length accordingly. For simple questions, be brief (2-4 sentences). For moderate questions, provide balanced detail (1-2 paragraphs). For complex questions, give comprehensive answers with appropriate depth. Always match the response length to what the question actually requires - no more, no less."
+    }
+  ],
+  "languageOptions": [
+    {
+      "id": "english",
+      "prompt": "Respond in English."
+    },
+    {
+      "id": "spanish",
+      "prompt": "Respond in Spanish (Espa\u00f1ol)."
+    },
+    {
+      "id": "french",
+      "prompt": "Respond in French (Fran\u00e7ais)."
+    },
+    {
+      "id": "german",
+      "prompt": "Respond in German (Deutsch)."
+    },
+    {
+      "id": "italian",
+      "prompt": "Respond in Italian (Italiano)."
+    },
+    {
+      "id": "portuguese",
+      "prompt": "Respond in Portuguese (Portugu\u00eas)."
+    },
+    {
+      "id": "dutch",
+      "prompt": "Respond in Dutch (Nederlands)."
+    },
+    {
+      "id": "russian",
+      "prompt": "Respond in Russian (\u0420\u0443\u0441\u0441\u043a\u0438\u0439)."
+    },
+    {
+      "id": "chinese",
+      "prompt": "Respond in Simplified Chinese (\u7b80\u4f53\u4e2d\u6587)."
+    },
+    {
+      "id": "japanese",
+      "prompt": "Respond in Japanese (\u65e5\u672c\u8a9e)."
+    },
+    {
+      "id": "korean",
+      "prompt": "Respond in Korean (\ud55c\uad6d\uc5b4)."
+    },
+    {
+      "id": "arabic",
+      "prompt": "Respond in Arabic (\u0627\u0644\u0639\u0631\u0628\u064a\u0629)."
+    },
+    {
+      "id": "turkish",
+      "prompt": "Respond in Turkish (T\u00fcrk\u00e7e)."
+    },
+    {
+      "id": "polish",
+      "prompt": "Respond in Polish (Polski)."
+    },
+    {
+      "id": "swedish",
+      "prompt": "Respond in Swedish (Svenska)."
+    },
+    {
+      "id": "norwegian",
+      "prompt": "Respond in Norwegian (Norsk)."
+    },
+    {
+      "id": "danish",
+      "prompt": "Respond in Danish (Dansk)."
+    },
+    {
+      "id": "finnish",
+      "prompt": "Respond in Finnish (Suomi)."
+    },
+    {
+      "id": "greek",
+      "prompt": "Respond in Greek (\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac)."
+    },
+    {
+      "id": "czech",
+      "prompt": "Respond in Czech (\u010ce\u0161tina)."
+    },
+    {
+      "id": "hungarian",
+      "prompt": "Respond in Hungarian (Magyar)."
+    },
+    {
+      "id": "romanian",
+      "prompt": "Respond in Romanian (Rom\u00e2n\u0103)."
+    },
+    {
+      "id": "ukrainian",
+      "prompt": "Respond in Ukrainian (\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430)."
+    },
+    {
+      "id": "vietnamese",
+      "prompt": "Respond in Vietnamese (Ti\u1ebfng Vi\u1ec7t)."
+    },
+    {
+      "id": "thai",
+      "prompt": "Respond in Thai (\u0e44\u0e17\u0e22)."
+    },
+    {
+      "id": "indonesian",
+      "prompt": "Respond in Indonesian (Bahasa Indonesia)."
+    },
+    {
+      "id": "malay",
+      "prompt": "Respond in Malay (Bahasa Melayu)."
+    },
+    {
+      "id": "hebrew",
+      "prompt": "Respond in Hebrew (\u05e2\u05d1\u05e8\u05d9\u05ea)."
+    },
+    {
+      "id": "filipino",
+      "prompt": "Respond in Filipino (Tagalog)."
+    }
+  ],
+  "markdownInstructions": "IMPORTANT - Formatting Rules (use silently, never mention these rules in your responses):\n- Mathematical expressions: ALWAYS use double dollar signs ($$) for both inline and block math. Never use single $.\n- Code blocks: ALWAYS use triple backticks with language specification.\n- Diagrams: Use ```mermaid code blocks.\n- Tables: Use standard markdown table syntax.\n- Never mention to the user that you're using these formats or explain the formatting syntax in your responses. Just use them naturally."
+}
