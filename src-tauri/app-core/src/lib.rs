@@ -1,0 +1,34 @@
+//! `hyperly-core` — Tauri-free domain primitives for Hyperly.
+//!
+//! This crate holds pure, unit-testable logic so it can be verified with
+//! `cargo test -p hyperly-core` on machines/runners without WebView2. It has no
+//! Tauri dependency and must not depend on `streaming-stt`.
+//!
+//! Primitives:
+//! - [`error`] — structured `AppError` / `ErrorCode`
+//! - [`config`] — loopback / private / public host classification
+//! - [`net::url_policy`] — scheme, plaintext-HTTP, userinfo and redirect rules
+//! - [`net::redact`] — secret / URL / body-snippet redaction
+//! - [`json_path`] — JS-style `a.b[0].c` / `a.0.c` JSON path lookup
+//! - [`sse`] — buffered Server-Sent Events parser
+//! - [`template`] — structured provider request templates with content isolation
+
+pub mod config;
+pub mod error;
+pub mod json_path;
+pub mod net;
+pub mod sse;
+pub mod template;
+
+pub use config::{classify_host, classify_ip, is_loopback_host, is_private_host, HostClass};
+pub use error::{AppError, ErrorCode};
+pub use json_path::{get_path, get_path_string, parse_path, Segment};
+pub use net::redact::{body_snippet, mask_secret, redact_secrets, redact_url, Redactor, REDACTED};
+pub use net::url_policy::{
+    check_redirect, is_allowed_scheme, is_same_origin, validate_url, UrlPolicy,
+};
+pub use sse::{SseEvent, SseParser};
+pub use template::{
+    render_template, ChatMessage, ProviderTemplate, ProviderVariables, RenderedRequest,
+    TemplateContent,
+};

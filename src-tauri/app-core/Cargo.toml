@@ -1,0 +1,16 @@
+[package]
+name = "hyperly-core"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri-free domain primitives for Hyperly: errors, URL policy, redaction, JSON path, SSE and provider templates."
+license = "GPL-3.0"
+publish = false
+
+[lib]
+name = "hyperly_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"

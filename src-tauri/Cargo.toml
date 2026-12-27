@@ -1,7 +1,7 @@
 [workspace]
 # The streaming-STT engine is its own crate: its integration tests run
 # without linking tauri/WebView2 (see streaming-stt/src/lib.rs).
-members = [".", "streaming-stt"]
+members = [".", "streaming-stt", "app-core"]
 resolver = "2"
 
 [package]
