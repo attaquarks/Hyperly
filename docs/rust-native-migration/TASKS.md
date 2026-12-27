@@ -122,7 +122,7 @@ Rules:
 - Exit: guards incl. new guard, tsc, cargo tests, both E2E jobs green.
 
 ### Q03 - Rust probe/URL/redaction/streaming-input hardening
-- Status: `[~]` in progress (RUST1, branch `m/03-rust-transport-hardening` cut from F01 tip)
+- Status: `[~]` reviewed locally (cargo tests 71/30/34 pass); pushed `m/03-rust-transport-hardening` @ c57f428; E2E run 52146182741 in progress
 - Owner: RUST1 · Branch: `m/03-rust-transport-hardening` · Depends: F01
 - Scope:
   - Move/reuse URL policy + redaction + JSON path from `hyperly-core` (F01) in
