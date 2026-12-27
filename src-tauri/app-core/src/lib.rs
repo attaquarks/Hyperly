@@ -26,6 +26,7 @@ pub mod providers;
 pub mod registry;
 pub mod secrets;
 pub mod sse;
+pub mod stt;
 pub mod template;
 
 pub use ai::prompt::{

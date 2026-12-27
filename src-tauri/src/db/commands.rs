@@ -32,7 +32,7 @@ fn now_ms() -> i64 {
 }
 
 /// Borrow the preloaded `sqlite:hyperly.db` pool from the SQL plugin.
-async fn app_pool(app: &AppHandle) -> Result<SqlitePool, AppError> {
+pub(crate) async fn app_pool(app: &AppHandle) -> Result<SqlitePool, AppError> {
     let instances = app.state::<DbInstances>();
     let guard = instances.0.read().await;
     match guard.get(DB_URL) {
