@@ -9,7 +9,7 @@ import AppRoutes from "./routes";
 import { HistoryWing } from "./pages/HistoryWing";
 import { LibraryWing } from "./pages/LibraryWing";
 import { MicConsentDialog } from "./components/mic-consent/MicConsentDialog";
-import { syncMicConsentToBackend } from "./lib/mic-consent";
+import { syncMicConsent, bootstrapSettings } from "./lib/rust/settings";
 
 const logFrontend = (level: string, message: string) => {
   console.log(`[hyperly] ${level}: ${message}`);
@@ -57,9 +57,12 @@ try {
   const windowLabel = currentWindow.label;
   logFrontend("info", `webview boot ${windowLabel}`);
 
-  // The Rust consent gate is process state; re-assert the stored decision so
-  // the WebView2 handler matches what the user chose in a previous run (R7).
-  void syncMicConsentToBackend();
+  // One-time legacy localStorage import + Rust mic-consent gate sync (F06/F07).
+  // Only the main/dashboard windows boot the React provider tree; keep the
+  // import to those windows so wing/capture windows never race a delete.
+  if (!windowLabel.startsWith("capture-overlay-") && windowLabel !== "history-wing" && windowLabel !== "library-wing") {
+    void bootstrapSettings().then(() => syncMicConsent());
+  }
 
   const rootEl = document.getElementById("root");
   if (!rootEl) {

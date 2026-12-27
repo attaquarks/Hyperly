@@ -11,8 +11,10 @@
  *   * the prompt (`MicConsentDialog`, mounted at the app root) resolves the
  *     request and persists the answer under `mic_consent`.
  *
- * The Rust flag is process state, not storage, so `syncMicConsentToBackend()`
- * re-asserts the stored decision on every boot (main.tsx).
+ * The decision is persisted in the Rust settings store (`mic_consent`) and
+ * re-asserted at boot via `sync_mic_consent`. The localStorage copy is kept
+ * only during the F07 transition so the synchronous `hasMicConsent()` gate
+ * works before the async Rust read resolves.
  */
 // NOTE: this module is loaded directly by node in the check scripts
 // (`mic-consent-check.ts`, `mic-resolver-check.ts`), so it must stay
@@ -21,7 +23,7 @@
 // through the lazy dynamic import inside `invokeTauri`.
 import { safeLocalStorage } from "./storage/helper.ts";
 
-/** Best-effort bridge to the Rust consent flag; a no-op outside the app. */
+/** Best-effort bridge to the Rust consent commands; a no-op outside the app. */
 const invokeTauri = async (
   command: string,
   args: Record<string, unknown>
@@ -70,7 +72,7 @@ export const subscribeMicConsent = (listener: Listener): (() => void) => {
  * the WebView2 handler starts denying again with every process.
  */
 export const syncMicConsentToBackend = async (): Promise<void> => {
-  await invokeTauri("set_mic_consent", { granted: hasMicConsent() });
+  await invokeTauri("sync_mic_consent", {});
 };
 
 /**
@@ -91,7 +93,10 @@ export const requestMicConsent = (): Promise<boolean> => {
 export const answerMicConsent = async (granted: boolean): Promise<void> => {
   promptOpen = false;
   if (granted) safeLocalStorage.setItem(MIC_CONSENT_STORAGE_KEY, GRANTED);
-  await invokeTauri("set_mic_consent", { granted });
+  await invokeTauri("settings_set", {
+    key: MIC_CONSENT_STORAGE_KEY,
+    value: granted,
+  });
   const waiters = pending;
   pending = [];
   waiters.forEach((resolve) => resolve(granted));
