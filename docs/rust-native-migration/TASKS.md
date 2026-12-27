@@ -197,7 +197,7 @@ Rules:
 - Exit: guards, cargo tests, E2E green.
 
 ### Q06 — TypeScript stale docs/dead code cleanup
-- Status: `[~]` reloadApp delay fix pushed (@ c2b4938: 500ms before reload); E2E rerun 52152934630 in progress
+- Status: `[x]` complete — E2E run 52152934630 both jobs green; merged at 90608d4 (2026-12-27)
 - Owner: FE2 · Branch: `m/06-fe-cleanup` · Depends: Q04
 - Scope:
   - Verify no stale overlay-glass docs/types remain after G01 (OS acrylic /
