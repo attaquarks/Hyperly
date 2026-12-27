@@ -64,29 +64,35 @@ export const useSettings = () => {
     );
   };
 
-  useEffect(() => {
-    if (selectedAIProvider.provider) {
-      const provider = allAiProviders.find(
-        (p) => p.id === selectedAIProvider.provider
-      );
-      if (provider) {
-        const variables = extractVariables(provider?.curl);
-        setVariables(variables);
-      }
-    }
-  }, [selectedAIProvider.provider]);
+  // Derive the provider DEFINITION, not just the selected id: when a custom
+  // provider's curl is edited/rebuilt (same id, new definition), the variable
+  // list must refresh too. Depending only on `.provider` left stale fields.
+  const selectedAiDefinition = allAiProviders.find(
+    (p) => p.id === selectedAIProvider.provider
+  );
+  const selectedSttDefinition = allSttProviders.find(
+    (p) => p.id === selectedSttProvider.provider
+  );
+  const selectedAiCurl = selectedAiDefinition?.curl ?? "";
+  const selectedSttCurl = selectedSttDefinition?.curl ?? "";
 
   useEffect(() => {
-    if (selectedSttProvider.provider) {
-      const provider = allSttProviders.find(
-        (p) => p.id === selectedSttProvider.provider
-      );
-      if (provider) {
-        const variables = extractVariables(provider?.curl);
-        setSttVariables(variables);
-      }
+    if (selectedAIProvider.provider && selectedAiDefinition) {
+      setVariables(extractVariables(selectedAiCurl));
+    } else if (!selectedAIProvider.provider) {
+      setVariables([]);
     }
-  }, [selectedSttProvider.provider]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedAIProvider.provider, selectedAiCurl]);
+
+  useEffect(() => {
+    if (selectedSttProvider.provider && selectedSttDefinition) {
+      setSttVariables(extractVariables(selectedSttCurl));
+    } else if (!selectedSttProvider.provider) {
+      setSttVariables([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSttProvider.provider, selectedSttCurl]);
 
   // Guards against a slow response for a previously selected provider
   // overwriting the list of the current one.

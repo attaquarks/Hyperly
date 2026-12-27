@@ -114,6 +114,41 @@ export function setVisionOverride(
   return next;
 }
 
+/**
+ * Remove every per-model vision override belonging to a provider
+ * (`providerId::model` keys). Called when the provider is deleted so its
+ * overrides do not linger as orphan settings.
+ */
+export function removeVisionOverridesForProvider(
+  providerId: string
+): VisionOverrides {
+  const overrides = getVisionOverrides();
+  if (!providerId) return overrides;
+  const prefix = `${providerId}::`;
+  let changed = false;
+  const next: VisionOverrides = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key.startsWith(prefix)) {
+      changed = true;
+      continue;
+    }
+    next[key] = value;
+  }
+  if (changed) {
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES,
+          JSON.stringify(next)
+        );
+      }
+    } catch (error) {
+      console.error("Error removing vision overrides:", error);
+    }
+  }
+  return next;
+}
+
 export function removeCustomAiProvider(id: string): boolean {
   try {
     const providers = getCustomAiProviders();
