@@ -6,7 +6,9 @@
 //! instead of the TS layer's manual rollback loops, so a crash mid-write can
 //! never leave a half-written conversation.
 
-use super::{invalid_input, map_storage_error, not_found, ChatMessage, Conversation};
+use super::{
+    invalid_input, map_storage_error, not_found, ChatMessage, Conversation, LegacyImportReport,
+};
 use crate::AppError;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
@@ -299,6 +301,48 @@ pub async fn delete_conversation(pool: &SqlitePool, id: &str) -> Result<bool, Ap
 }
 
 /// Delete every conversation and message atomically.
+/// Import legacy localStorage conversations (F04).
+///
+/// Idempotent: an id that already exists is counted as skipped and never
+/// overwritten. An invalid conversation (empty id/title) or a write failure is
+/// counted as failed instead of aborting the whole import. Each conversation
+/// is created in its own transaction, so a failed one leaves nothing behind.
+pub async fn import_legacy_conversations(
+    pool: &SqlitePool,
+    conversations: Vec<Conversation>,
+    now_ms: i64,
+) -> Result<LegacyImportReport, AppError> {
+    let mut report = LegacyImportReport {
+        imported: 0,
+        skipped: 0,
+        failed: 0,
+    };
+
+    for conversation in conversations {
+        if conversation.id.trim().is_empty() || conversation.title.trim().is_empty() {
+            report.failed += 1;
+            continue;
+        }
+        match get_conversation(pool, &conversation.id).await {
+            Ok(Some(_)) => {
+                report.skipped += 1;
+                continue;
+            }
+            Ok(None) => {}
+            Err(_) => {
+                report.failed += 1;
+                continue;
+            }
+        }
+        match create_conversation(pool, conversation, now_ms).await {
+            Ok(_) => report.imported += 1,
+            Err(_) => report.failed += 1,
+        }
+    }
+
+    Ok(report)
+}
+
 pub async fn delete_all_conversations(pool: &SqlitePool) -> Result<(), AppError> {
     let mut tx = pool
         .begin()
@@ -446,6 +490,43 @@ mod tests {
         // update on a missing conversation is NotFound.
         let missing = update_conversation(&pool, conversation("ghost", "x", vec![]), 42).await;
         assert!(missing.is_err());
+
+        // Legacy import is idempotent and per-conversation fault tolerant.
+        let imported = import_legacy_conversations(
+            &pool,
+            vec![
+                conversation(
+                    "legacy-1",
+                    "Legacy one",
+                    vec![msg("lm-1", "user", "old", 5)],
+                ),
+                conversation("legacy-1", "Duplicate", vec![]),
+                conversation("", "Invalid", vec![]),
+            ],
+            42,
+        )
+        .await
+        .unwrap();
+        assert_eq!(imported.imported, 1);
+        assert_eq!(imported.failed, 1);
+        // Second run: the already-imported id is skipped, never overwritten.
+        let rerun = import_legacy_conversations(
+            &pool,
+            vec![conversation("legacy-1", "Changed title", vec![])],
+            42,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rerun.imported, 0);
+        assert_eq!(rerun.skipped, 1);
+        assert_eq!(
+            get_conversation(&pool, "legacy-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            "Legacy one"
+        );
 
         delete_all_conversations(&pool).await.unwrap();
         assert!(list_conversations(&pool).await.unwrap().is_empty());
