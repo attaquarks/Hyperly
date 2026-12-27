@@ -533,6 +533,15 @@ mod tests {
         assert!(rerun.already_imported);
         assert!(rerun.imported.is_empty());
 
+        // No raw STT secret appears in the report or Rust settings snapshot.
+        let report_wire = serde_json::to_string(&report).unwrap();
+        assert!(!report_wire.contains("legacy-batch-key"));
+        assert!(!report_wire.contains("legacy-byok-key"));
+        let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+        let snapshot_wire = serde_json::to_string(&snapshot).unwrap();
+        assert!(!snapshot_wire.contains("legacy-batch-key"));
+        assert!(!snapshot_wire.contains("legacy-byok-key"));
+
         cleanup(pool, path).await;
     }
 }
