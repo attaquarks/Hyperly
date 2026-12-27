@@ -96,12 +96,6 @@ export function processUserMessageTemplate(
   const escapeForJson = (value: string) =>
     JSON.stringify(value ?? "").slice(1, -1);
 
-  const templateStr = JSON.stringify(template).replace(
-    /\{\{TEXT\}\}/g,
-    escapeForJson(userMessage)
-  );
-  const result = JSON.parse(templateStr);
-
   const imageReplacer = (node: any): any => {
     if (Array.isArray(node)) {
       const imageTemplateIndex = node.findIndex((item) =>
@@ -115,7 +109,7 @@ export function processUserMessageTemplate(
             ? imagesBase64.map((img) => {
                 const partStr = JSON.stringify(imageTemplate).replace(
                   /\{\{IMAGE\}\}/g,
-                  img
+                  () => img
                 );
                 return JSON.parse(partStr);
               })
@@ -139,7 +133,15 @@ export function processUserMessageTemplate(
     return node;
   };
 
-  return imageReplacer(result);
+  // Expand the template's own {{IMAGE}} slot BEFORE inserting user text, then
+  // insert {{TEXT}} last as escaped data (literal replacement, no `$`
+  // semantics). User text containing `{{IMAGE}}`/`{{TEXT}}` is never rescanned.
+  const withImages = imageReplacer(template);
+  const templateStr = JSON.stringify(withImages).replace(
+    /\{\{TEXT\}\}/g,
+    () => escapeForJson(userMessage)
+  );
+  return JSON.parse(templateStr);
 }
 
 /**
@@ -154,11 +156,15 @@ export function buildDynamicMessages(
   messagesTemplate: any[],
   history: Message[],
   userMessage: string,
-  imagesBase64: string[] = []
+  imagesBase64: string[] = [],
+  precomputedUserTemplateIndex?: number
 ): any[] {
-  const userMessageTemplateIndex = messagesTemplate.findIndex((m) =>
-    JSON.stringify(m).includes("{{TEXT}}")
-  );
+  const userMessageTemplateIndex =
+    typeof precomputedUserTemplateIndex === "number"
+      ? precomputedUserTemplateIndex
+      : messagesTemplate.findIndex((m) =>
+          JSON.stringify(m).includes("{{TEXT}}")
+        );
 
   if (userMessageTemplateIndex === -1) {
     return [...history, { role: "user", content: userMessage }]; // Fallback
@@ -188,11 +194,19 @@ export function deepVariableReplacer(
   variables: Record<string, string>
 ): any {
   if (typeof node === "string") {
-    let result = node;
-    for (const [key, value] of Object.entries(variables)) {
-      result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, "g"), value);
-    }
-    return result;
+    // Single pass with a replacement callback: values are inserted literally
+    // (no `$&`/`$'/`$1` replacement semantics), and inserted values are never
+    // rescanned for another placeholder.
+    return node.replace(/\{\{([^{}]+)\}\}/g, (match, key) => {
+      if (
+        Object.prototype.hasOwnProperty.call(variables, key) &&
+        variables[key] !== undefined &&
+        variables[key] !== null
+      ) {
+        return String(variables[key]);
+      }
+      return match;
+    });
   }
   if (Array.isArray(node)) {
     return node.map((item) => deepVariableReplacer(item, variables));
