@@ -30,10 +30,10 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- Integration tip c2714c0 (pushed): F05 merged 873c58d (CI 52178367780 green); H01 slice 2 merged 8dda384 (CI 52178185559 green); SEC01 opener slice m/25 merged 90776b8 (CI 52181305640 green); integration rerun 52181770598 green (confirms earlier rust-persistence reloadApp timeout was a flake); fresh integration CI 52182399224 both jobs green at c2714c0. Integration CI run 52179493806 failed only on a flaky `reloadApp` timeout in F04 rust-persistence (app-build job, both branch runs green); re-run 52181770598 at 56706f6 in progress, fresh run on 90776b8 to dispatch.
+- Integration tip ebd9997 (pushed): CI run 52182399224 green at c2714c0; AI01 merged at ebd9997 after branch CI 52182800703 green. Fresh integration CI dispatched after AI01 merge.
 - OC1 m/25 merged; next H01 slices: provider-secrets after AI01, ai-gateway after AI02, stt-service after STT01, F07 cross-window sync after F07; OC1 prepared F07 follow-up plan (screenshot_config via AppProvider; flagged PersonalContext staleness + bootstrapSettings not awaited to OC2, OC2 adding fixes + boot-hydration-check guard).
 - OC2 F07 (`m/13-switch-settings`): 5 commits through 5615c54 + fixes in progress (main.tsx await bootstrap, PersonalContext settings-changed subscription, boot-hydration-check).
-- RUST1 AI01 merged integration into `m/15-ai-provider-secrets` (bf4a84c; clean merge, 121 core tests, 44 guards); pushed, CI run 52182800703 in progress; on green coordinator merges into integration, then OC1 adds H01 provider-secrets spec and FE2 starts STT01; RUST1 starts AI02 (`m/16-ai-gateway`).
+- AI01 MERGED at ebd9997. Active: RUST1 starts AI02 (`m/16-ai-gateway`), FE2 starts STT01 (`m/19-stt-service`), OC1 adds H01 provider-secrets spec on `m/24` (merge integration first), OC2 merging integration into F07 (`m/13-switch-settings`) for final report, OC3 (5th worker, surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\\oc3`) on SEC01 per-window command authorization slice `m/26-window-authz`.
 - Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (evening)
@@ -79,3 +79,4 @@
 - `byom-scope-check.ts` currently asserts `http:default` capability + tauriFetch; update only at AI/STT cutover (AI04/STT03/SEC01), not earlier.
 - `npm ci` reports 3 dev vulnerabilities (1 moderate/1 high/1 critical); CI's `npm audit --level=high --omit=dev` passes baseline; recheck at V01.
 - `main` repo has untracked agent directories and graphify-out; leave alone.
+- 5th worker OC3 launched by user 2026-12-28: surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\oc3`, branch `m/26-window-authz` (SEC01 per-window command authz slice). User directive: continue autonomously through the night; at end merge all task branches into `migration/rust-native`; DO NOT touch `main` until explicit user approval; every feature must remain intact (V01 verifies full workflow).

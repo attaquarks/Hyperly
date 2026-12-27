@@ -431,7 +431,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
-- Status: `[~]` AI01 branch `m/15-ai-provider-secrets` @ bf4a84c (merged integration; 121 core tests, 44 guards); pushed, CI E2E run 52182800703 in progress
+- Status: `[x]` merged at ebd9997 after CI E2E run 52182800703 both jobs green (secret store OS keychain fail-closed, provider repo with origin binding, provider_list/get/save/delete/copy_secret/import_legacy, legacy AI import scrub; 121 core tests, 44 guards)
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
@@ -566,7 +566,7 @@ Rules:
 ## Phase 4 — Security lockdown and cleanup
 
 ### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
-- Status: `[~]` opener slice merged at 90776b8 after CI E2E run 52181305640 both jobs green (Rust `open_external_url` allowlist + sender-window check, plugin-opener JS dep + opener/shell-open capability removed, security-hygiene spec initial slice, open-url-security-check guard); remainder after AI03/STT02
+- Status: `[~]` opener slice merged at 90776b8 after CI E2E run 52181305640 both jobs green; per-window command authorization slice in progress by OC3 (5th worker, branch `m/26-window-authz` @ ebd9997), rest after AI03/STT02
 - Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
   · Depends: F05, AI03, STT02
 - Scope:
