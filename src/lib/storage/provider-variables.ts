@@ -1,34 +1,32 @@
-import { STORAGE_KEYS } from "@/config";
-import { safeLocalStorage } from "./helper";
+import {
+  getSetting,
+  setSetting,
+  SETTINGS_KEYS,
+  SettingsKey,
+} from "@/lib/rust/settings";
 
 type ProviderKind = "ai" | "stt";
 type VariableMap = Record<string, Record<string, string>>;
 
-const storageKey = (kind: ProviderKind): string =>
+const settingsKey = (kind: ProviderKind): SettingsKey =>
   kind === "ai"
-    ? STORAGE_KEYS.AI_PROVIDER_VARIABLES
-    : STORAGE_KEYS.STT_PROVIDER_VARIABLES;
+    ? SETTINGS_KEYS.AI_PROVIDER_VARIABLES
+    : SETTINGS_KEYS.STT_PROVIDER_VARIABLES;
 
+/** Read the Rust map, keeping only provider ids mapped to string maps. */
 const readMap = (kind: ProviderKind): VariableMap => {
-  const raw = safeLocalStorage.getItem(storageKey(kind));
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const map: VariableMap = {};
-    for (const [id, vars] of Object.entries(parsed)) {
-      if (vars && typeof vars === "object" && !Array.isArray(vars)) {
-        map[id] = Object.fromEntries(
-          Object.entries(vars as Record<string, unknown>).filter(
-            ([, value]) => typeof value === "string"
-          )
-        ) as Record<string, string>;
-      }
-    }
-    return map;
-  } catch {
-    return {};
+  const raw = getSetting<unknown>(settingsKey(kind), {});
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const map: VariableMap = {};
+  for (const [id, vars] of Object.entries(raw as Record<string, unknown>)) {
+    if (!vars || typeof vars !== "object" || Array.isArray(vars)) continue;
+    map[id] = Object.fromEntries(
+      Object.entries(vars as Record<string, unknown>).filter(
+        ([, value]) => typeof value === "string"
+      )
+    ) as Record<string, string>;
   }
+  return map;
 };
 
 export const getProviderVariables = (
@@ -47,12 +45,12 @@ export const setProviderVariables = (
   if (!providerId) return;
   const map = readMap(kind);
   map[providerId] = { ...variables };
-  safeLocalStorage.setItem(storageKey(kind), JSON.stringify(map));
+  void setSetting(settingsKey(kind), map);
 };
 
 /**
  * Drop a deleted provider's saved variables so its (often secret) values never
- * linger as an orphan in localStorage.
+ * linger as an orphan in the Rust settings store.
  */
 export const removeProviderVariables = (
   kind: ProviderKind,
@@ -62,5 +60,5 @@ export const removeProviderVariables = (
   const map = readMap(kind);
   if (!(providerId in map)) return;
   delete map[providerId];
-  safeLocalStorage.setItem(storageKey(kind), JSON.stringify(map));
+  void setSetting(settingsKey(kind), map);
 };

@@ -93,6 +93,7 @@ export const requestMicConsent = (): Promise<boolean> => {
 export const answerMicConsent = async (granted: boolean): Promise<void> => {
   promptOpen = false;
   if (granted) safeLocalStorage.setItem(MIC_CONSENT_STORAGE_KEY, GRANTED);
+  else safeLocalStorage.removeItem(MIC_CONSENT_STORAGE_KEY);
   await invokeTauri("settings_set", {
     key: MIC_CONSENT_STORAGE_KEY,
     value: granted,

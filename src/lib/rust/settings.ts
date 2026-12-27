@@ -72,6 +72,14 @@ export const openConversationInOverlay = (
 /** Local cache of the last Rust snapshot (defaults filled in). */
 let snapshot: SettingsSnapshot = { values: {} };
 
+/**
+ * Sync callers read-modify-write the cache (e.g. provider-variables), so a
+ * write updates the cache immediately and invokes are serialized. A queued
+ * write's returned snapshot must not clobber a newer optimistic value.
+ */
+let writeQueue: Promise<void> = Promise.resolve();
+const pendingWrites = new Map<string, number>();
+
 export const getSettingsSnapshot = (): SettingsSnapshot => snapshot;
 
 export const getSetting = <T>(key: SettingsKey, fallback: T): T => {
@@ -79,26 +87,58 @@ export const getSetting = <T>(key: SettingsKey, fallback: T): T => {
   return (value === undefined ? fallback : value) as T;
 };
 
+/** Merge a Rust snapshot, keeping values that still have queued optimistic writes. */
+const applySnapshot = (incoming: SettingsSnapshot): void => {
+  const values = { ...incoming.values };
+  for (const [key, count] of pendingWrites) {
+    if (count > 0) values[key] = snapshot.values[key];
+  }
+  snapshot = { values };
+};
+
 /** Refresh the cache; no-op on failure so the UI keeps its last known values. */
 export const refreshSettings = async (): Promise<SettingsSnapshot> => {
   try {
-    snapshot = await settingsGetAll();
+    applySnapshot(await settingsGetAll());
   } catch (error) {
     console.error("Failed to read Rust settings:", error);
   }
   return snapshot;
 };
 
-/** Write one setting and update the cache from the returned snapshot. */
-export const setSetting = async (
+/** Optimistically write one setting, serialized through the write queue. */
+export const setSetting = (
   key: SettingsKey,
   value: unknown
 ): Promise<void> => {
-  try {
-    snapshot = await settingsSet(key, value);
-  } catch (error) {
-    console.error(`Failed to persist setting '${key}':`, error);
-  }
+  const hadPrevious = key in snapshot.values;
+  const previous = snapshot.values[key];
+  pendingWrites.set(key, (pendingWrites.get(key) ?? 0) + 1);
+  snapshot = { values: { ...snapshot.values, [key]: value } };
+
+  const run = writeQueue.then(async () => {
+    try {
+      const incoming = await settingsSet(key, value);
+      const remaining = (pendingWrites.get(key) ?? 1) - 1;
+      if (remaining > 0) pendingWrites.set(key, remaining);
+      else pendingWrites.delete(key);
+      applySnapshot(incoming);
+    } catch (error) {
+      const remaining = (pendingWrites.get(key) ?? 1) - 1;
+      if (remaining > 0) {
+        pendingWrites.set(key, remaining);
+      } else {
+        pendingWrites.delete(key);
+        const values = { ...snapshot.values };
+        if (hadPrevious) values[key] = previous;
+        else delete values[key];
+        snapshot = { values };
+      }
+      console.error(`Failed to persist setting '${key}':`, error);
+    }
+  });
+  writeQueue = run;
+  return run;
 };
 
 /**

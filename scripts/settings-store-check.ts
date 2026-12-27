@@ -21,6 +21,10 @@ const read = (rel: string): string => {
   }
 };
 
+/** Compare code, not prose: comments legitimately describe old behavior. */
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
 const expect = (cond: boolean, label: string): void => {
   if (!cond) failures.push(label);
 };
@@ -70,6 +74,7 @@ const seams = [
   ["src/lib/storage/response-settings.storage.ts", /getSetting\(|setSetting\(/],
   ["src/lib/storage/personal-context.storage.ts", /getSetting\(|setSetting\(/],
   ["src/lib/mic-consent.ts", /syncMicConsent|settings_set/],
+  ["src/lib/storage/provider-variables.ts", /getSetting\(|setSetting\(/],
   ["src/hooks/useHistory.ts", /openConversationInOverlay/],
   ["src/hooks/useCompletion.ts", /conversation-open/],
 ];
@@ -91,6 +96,8 @@ const migratedStorageKeys = [
   "SYSTEM_AUDIO_QUICK_ACTIONS",
   "SHORTCUTS",
   "AI_PROVIDER_VISION_OVERRIDES",
+  "AI_PROVIDER_VARIABLES",
+  "STT_PROVIDER_VARIABLES",
   "listen_mic_with_system",
   "vad_config",
 ];
@@ -105,6 +112,7 @@ const uiFiles = [
   "src/lib/storage/response-settings.storage.ts",
   "src/lib/storage/personal-context.storage.ts",
   "src/lib/storage/ai-providers.ts",
+  "src/lib/storage/provider-variables.ts",
   "src/pages/audio/components/AudioSelection.tsx",
 ];
 for (const file of uiFiles) {
@@ -131,6 +139,63 @@ expect(
     read("src/lib/storage/customizable.storage.ts")
   ),
   "customizable (transparency/overlay size/cursor) stays local"
+);
+
+// 6. Provider variables live in the Rust settings store, never localStorage.
+const providerVariables = stripComments(
+  read("src/lib/storage/provider-variables.ts")
+);
+expect(
+  !/(?:localStorage|safeLocalStorage)/.test(providerVariables),
+  "provider-variables.ts does not touch localStorage"
+);
+expect(
+  /getSetting<unknown>\(\s*settingsKey\(kind\)/.test(providerVariables) &&
+    /void setSetting\(settingsKey\(kind\), map\)/.test(providerVariables),
+  "provider-variables.ts reads/writes ai_provider_variables and stt_provider_variables through Rust settings"
+);
+
+// 7. Selected AI/STT provider settings persist string ids only (F06 expects
+// a string), and the sync effects cannot loop on settings-changed reloads.
+const appContextCode = stripComments(read("src/contexts/app.context.tsx"));
+expect(
+  /setSetting\(\s*SETTINGS_KEYS\.SELECTED_AI_PROVIDER,\s*selectedAIProvider\.provider\s*\)/.test(
+    appContextCode
+  ) &&
+    /setSetting\(\s*SETTINGS_KEYS\.SELECTED_STT_PROVIDER,\s*selectedSttProvider\.provider\s*\)/.test(
+      appContextCode
+    ),
+  "selected-provider sync effects write string ids"
+);
+expect(
+  !/setSetting\(\s*SETTINGS_KEYS\.SELECTED_(?:AI|STT)_PROVIDER,\s*(?:selectedAIProvider|selectedSttProvider|resolved\w*\.selection|saved\w*Selection)\s*[,)]/.test(
+    appContextCode
+  ),
+  "selected-provider settings never persist provider/selection objects"
+);
+expect(
+  /getSetting<string>\(\s*SETTINGS_KEYS\.SELECTED_AI_PROVIDER,\s*""\s*\)\s*!==\s*selectedAIProvider\.provider/.test(
+    appContextCode
+  ) &&
+    /getSetting<string>\(\s*SETTINGS_KEYS\.SELECTED_STT_PROVIDER,\s*""\s*\)\s*!==\s*selectedSttProvider\.provider/.test(
+      appContextCode
+    ) &&
+    /\},\s*\[selectedAIProvider\.provider\]\s*\);/.test(appContextCode) &&
+    /\},\s*\[selectedSttProvider\.provider\]\s*\);/.test(appContextCode),
+  "selected-provider sync effects depend on .provider and only write when the cache differs"
+);
+const { parseSelectedProviderId } = await import(
+  "file://" + join(ROOT, "src/lib/provider-state.ts")
+);
+expect(
+  parseSelectedProviderId("groq") === "groq" &&
+    parseSelectedProviderId(
+      '{"provider":"groq","variables":{"api_key":"x"}}'
+    ) === "groq" &&
+    parseSelectedProviderId("") === "" &&
+    parseSelectedProviderId(null) === "" &&
+    parseSelectedProviderId("{bad json") === "",
+  "parseSelectedProviderId accepts a string id or a legacy JSON-object string"
 );
 
 if (failures.length > 0) {

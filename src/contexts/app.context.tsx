@@ -8,6 +8,7 @@ import {
   getPlatform,
   safeLocalStorage,
   updateCustomAiProvider,
+  parseSelectedProviderId,
   resolveSavedAiSelection,
   resolveSavedSttSelection,
 } from "@/lib";
@@ -232,62 +233,50 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
     setCustomSttProviders(sttList);
 
-    // Load selected AI provider. Resolve against the freshly loaded list — a
-    // saved id that no longer exists (deleted custom provider, or a stale
-    // selection from a previous run) is cleared, never resurrected.
-    const savedSelectedAi = getSetting<unknown>(
-      SETTINGS_KEYS.SELECTED_AI_PROVIDER,
-      null
+    // Load selected AI provider. Rust stores only the id string; variables
+    // live in the separate ai_provider_variables map. Resolve against the
+    // freshly loaded list — a saved id that no longer exists is cleared, never
+    // resurrected.
+    const savedAiId = parseSelectedProviderId(
+      getSetting<unknown>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "")
     );
-    if (savedSelectedAi && typeof savedSelectedAi === "object") {
-      const parsed = savedSelectedAi as Record<string, unknown>;
-      const savedSelection = {
-        provider: (parsed.provider as string) ?? "",
-        variables: (parsed.variables as Record<string, string>) ?? {},
-      };
-      const resolved = resolveSavedAiSelection(savedSelection, [
-        ...AI_PROVIDERS,
-        ...aiList,
-      ]);
-      setSelectedAIProvider(resolved.selection);
-      if (resolved.changed) {
-        void setSetting(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "");
-        if (savedSelection.provider) {
-          removeProviderVariables("ai", savedSelection.provider);
-        }
-      }
+    const savedAiSelection = {
+      provider: savedAiId,
+      variables: savedAiId ? getProviderVariables("ai", savedAiId) : {},
+    };
+    const resolvedAi = resolveSavedAiSelection(savedAiSelection, [
+      ...AI_PROVIDERS,
+      ...aiList,
+    ]);
+    setSelectedAIProvider(resolvedAi.selection);
+    if (resolvedAi.changed) {
+      if (savedAiId) removeProviderVariables("ai", savedAiId);
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_AI_PROVIDER,
+        resolvedAi.selection.provider || ""
+      );
     }
 
-    const savedSelectedStt = getSetting<unknown>(
-      SETTINGS_KEYS.SELECTED_STT_PROVIDER,
-      null
+    const savedSttId = parseSelectedProviderId(
+      getSetting<unknown>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "")
     );
-    if (savedSelectedStt && typeof savedSelectedStt === "object") {
-      const parsed = savedSelectedStt as Record<string, unknown>;
-      const savedSelection = {
-        provider: (parsed.provider as string) ?? "",
-        variables: (parsed.variables as Record<string, string>) ?? {},
-      };
-      const knownStt = [...SPEECH_TO_TEXT_PROVIDERS, ...sttList];
-      const resolved = resolveSavedSttSelection(
-        savedSelection,
-        knownStt,
-        SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
+    const savedSttSelection = {
+      provider: savedSttId,
+      variables: savedSttId ? getProviderVariables("stt", savedSttId) : {},
+    };
+    const knownStt = [...SPEECH_TO_TEXT_PROVIDERS, ...sttList];
+    const resolvedStt = resolveSavedSttSelection(
+      savedSttSelection,
+      knownStt,
+      SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
+    );
+    setSelectedSttProvider(resolvedStt.selection);
+    if (resolvedStt.changed) {
+      if (savedSttId) removeProviderVariables("stt", savedSttId);
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_STT_PROVIDER,
+        resolvedStt.selection.provider || ""
       );
-      setSelectedSttProvider(resolved.selection);
-      if (resolved.changed) {
-        if (savedSelection.provider) {
-          removeProviderVariables("stt", savedSelection.provider);
-        }
-        if (resolved.selection.provider) {
-          void setSetting(
-            SETTINGS_KEYS.SELECTED_STT_PROVIDER,
-            resolved.selection
-          );
-        } else {
-          void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "");
-        }
-      }
     }
 
     // Load customizable state (local cosmetic pref)
@@ -440,25 +429,35 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     visionOverrides,
   ]);
 
-  // Sync selected AI to the Rust settings store
+  // Sync the selected AI id (string only) to the Rust settings store. Depend
+  // on the id and skip when the cache already matches, so a settings-changed
+  // reload cannot write the same value back in a loop.
   useEffect(() => {
-    if (selectedAIProvider.provider) {
+    if (
+      selectedAIProvider.provider &&
+      getSetting<string>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "") !==
+        selectedAIProvider.provider
+    ) {
       void setSetting(
         SETTINGS_KEYS.SELECTED_AI_PROVIDER,
-        selectedAIProvider
+        selectedAIProvider.provider
       );
     }
-  }, [selectedAIProvider]);
+  }, [selectedAIProvider.provider]);
 
-  // Sync selected STT to the Rust settings store
+  // Sync the selected STT id (string only) to the Rust settings store.
   useEffect(() => {
-    if (selectedSttProvider.provider) {
+    if (
+      selectedSttProvider.provider &&
+      getSetting<string>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "") !==
+        selectedSttProvider.provider
+    ) {
       void setSetting(
         SETTINGS_KEYS.SELECTED_STT_PROVIDER,
-        selectedSttProvider
+        selectedSttProvider.provider
       );
     }
-  }, [selectedSttProvider]);
+  }, [selectedSttProvider.provider]);
 
   // Computed all AI providers
   const allAiProviders: TYPE_PROVIDER[] = [

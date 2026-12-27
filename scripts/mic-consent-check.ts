@@ -65,6 +65,11 @@ must("src/lib/mic-consent.ts", /"mic_consent"/, "persisted consent key");
 must("src/main.tsx", /MicConsentDialog/, "dialog mounted at the app root");
 must("src/main.tsx", /bootstrapSettings\(\)\.then\(\(\) => syncMicConsent\(\)\)/, "boot-time backend sync");
 must("src/lib/mic-consent.ts", /"settings_set"/, "Rust settings_set consent persistence");
+must(
+  "src/lib/mic-consent.ts",
+  /else safeLocalStorage\.removeItem\(MIC_CONSENT_STORAGE_KEY\)/,
+  "a denied answer clears the transition localStorage consent copy"
+);
 
 const micSrc = read("src/lib/microphone.ts");
 // Compare code, not prose: comments legitimately mention getUserMedia.
