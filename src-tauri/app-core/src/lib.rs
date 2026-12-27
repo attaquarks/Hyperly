@@ -17,6 +17,7 @@ pub mod config;
 pub mod error;
 pub mod json_path;
 pub mod net;
+pub mod registry;
 pub mod sse;
 pub mod template;
 
@@ -26,6 +27,11 @@ pub use json_path::{get_path, get_path_string, parse_path, Segment};
 pub use net::redact::{body_snippet, mask_secret, redact_secrets, redact_url, Redactor, REDACTED};
 pub use net::url_policy::{
     check_redirect, is_allowed_scheme, is_same_origin, validate_url, UrlPolicy,
+};
+pub use registry::{
+    AiProvider, ModelListFilter, ModelListOverride, ModelListResolution, Registry,
+    ResolvedModelList, SttAdvancedParam, SttCapability, SttCapabilityStatus, SttModelCapabilities,
+    SttModelDefinition, SttProvider, SttProviderDefinition, SttRegistry,
 };
 pub use sse::{SseEvent, SseParser};
 pub use template::{
