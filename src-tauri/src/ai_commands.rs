@@ -73,7 +73,7 @@ struct ResolvedProvider {
     registry_id: String,
     template: ProviderTemplate,
     variables: BTreeMap<String, String>,
-    api_key: Option<String>,
+    api_key: String,
 }
 
 fn read_stored_secret(provider_id: &str) -> Result<String, AppError> {
@@ -144,7 +144,7 @@ fn resolve_draft(input: ProviderTestInput) -> Result<ResolvedProvider, AppError>
         registry_id: provider_id,
         template,
         variables: input.variables,
-        api_key: input.api_key,
+        api_key: input.api_key.unwrap_or_default(),
     })
 }
 
