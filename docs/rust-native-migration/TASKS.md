@@ -9,8 +9,14 @@ Rules:
   dependency branch if explicitly told) in the worker's own worktree.
 - TDD: add failing test/guard/E2E assertion first where practical. Never weaken a
   guard; port the invariant and assert the old path is gone.
-- Coordinator runs local checks, pushes the task branch, dispatches the real-app
-  E2E workflow, then merges `--no-ff`.
+- Coordinator reviews the diff, pushes the task branch, dispatches the real-app
+  E2E workflow on **GitHub CI only** (never runs the desktop E2E harness locally),
+  then merges `--no-ff`. Keep local heavy builds to a minimum (low RAM); branch
+  CI is the verification gate.
+- Every task that changes persisted state, Rust commands/DTOs, secrets,
+  AI/STT networking, or cross-window sync MUST update the E2E harness/specs
+  (or land together with H01 coverage) so the real-app harness exercises the new
+  path — unit guards alone are not sufficient.
 - No task touches `main`.
 
 ---
@@ -215,6 +221,53 @@ Rules:
   - Move bare `hyperly.aec.enabled` to a named storage key constant (update
     guards deliberately if source-string pinned).
 - Exit: guards (updated deliberately where contract was superseded), tsc, E2E.
+
+### H01 - E2E harness evolution for the Rust-owned migration
+- Priority: high (keep the real-app harness able to exercise every Rust-owned
+  change; a harness that does not know about a migration path silently tests
+  nothing)
+- Status: `[ ]` queued (OC1, starts after F02; works alongside F03-F07/AI/STT)
+- Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
+- Scope:
+  - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
+    surfaces from PLAN §2: `settings_get_all`/`settings_set`/
+    `state_import_legacy`, `system_prompts_*`, `conversation_*`/`messages_*`,
+    `transcript_*`, `provider_list`/`provider_get`/`provider_save`/
+    `provider_delete`/`provider_copy_secret`, `models_list`, `ai_chat*`,
+    `stt_transcribe_batch`/`stt_test_*` (use names that actually ship; keep
+    helpers small and typed).
+  - Add real-app E2E specs that prove the new Rust paths end to end (run on
+    GitHub CI in both desktop jobs; no external network):
+    - `rust-persistence.spec.ts`: after F04/F05 — system prompts, conversations/
+      messages, and transcript events persist across reload via Rust commands;
+      legacy localStorage import (`state_import_legacy`) is idempotent; clearing
+      legacy keys after import does not lose data; no SQL plugin call from JS.
+    - `rust-settings.spec.ts`: after F06/F07 — `settings_get_all`/`settings_set`
+      round-trip, schema validation, `settings-changed` cross-window sync, and
+      UI reflects Rust-backed settings after reload; legacy settings import.
+    - `ai-gateway.spec.ts`: after AI01-AI03 — configure a provider to point at
+      `mock-provider-server` through Rust commands, assert `models_list`, JSON +
+      SSE chat streaming, connection/vision probe outcomes, and that the API key
+      never appears in localStorage/DOM/recorded requests other than the
+      provider's auth header; secret write-only/replace/masked UI.
+    - `stt-service.spec.ts`: after STT01-STT02 — batch transcription through the
+      Rust STT service using `mock-provider-server` `/v1/audio/transcriptions`
+      (multipart capture assert), streaming config builder/protocol checks, and
+      no `http:default`/SQL JS path left for those flows.
+    - `security-hygiene.spec.ts`: after SEC01/SEC02 — verify capabilities/CSP
+      lockdown and secret retention/clipboard invariants through the real app
+      where observable.
+  - Each spec must be self-contained (unique ids, resets mock server, restores
+    settings/localStorage, leaves dashboard on /chats) so specs do not interfere
+    when WDIO runs them sequentially. Keep the shared mock server + app helpers
+    the single source for all specs.
+  - Ensure `.github/workflows/desktop-e2e.yml` runs the new specs automatically
+    (glob already picks up `e2e/test/**/*.spec.ts`); add any needed env/logging.
+  - If a target task is still landing, land the harness helpers and the spec
+    assertions in the same sync window as that task's branch (coordinate names
+    with the task owner) so no Rust-owned behavior merges without E2E coverage.
+- Exit: all existing + new E2E specs green in both desktop jobs on CI; no
+  external network; guards/tsc/cargo tests green.
 
 ---
 
