@@ -63,11 +63,9 @@ const validateAndProcessCurlProviders = (
         try {
           curl2Json(p.curl);
           return true;
-        } catch (e) {
+        } catch {
           return false;
         }
-
-        return true;
       })
       .map((p) => {
         const provider = { ...p, isCustom: true };

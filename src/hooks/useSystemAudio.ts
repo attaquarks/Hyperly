@@ -448,10 +448,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     updatedAt: 0,
   });
 
-  // Context management states
-  const [useSystemPrompt, setUseSystemPrompt] = useState<boolean>(true);
-  const [contextContent, setContextContent] = useState<string>("");
-
   const {
     selectedSttProvider,
     allSttProviders,
@@ -520,21 +516,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   );
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
-  // Load context settings and VAD config from localStorage on mount
+  // Load VAD config on mount (the legacy SYSTEM_AUDIO_CONTEXT override is
+  // retired and no longer read or written).
   useEffect(() => {
-    const savedContext = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_AUDIO_CONTEXT
-    );
-    if (savedContext) {
-      try {
-        const parsed = JSON.parse(savedContext);
-        setUseSystemPrompt(parsed.useSystemPrompt ?? true);
-        setContextContent(parsed.contextContent ?? "");
-      } catch (error) {
-        console.error("Failed to load system audio context:", error);
-      }
-    }
-
     // Load VAD config. `readStoredVadConfig` merges what is stored over the
     // defaults, so a config written before a field existed — everyone
     // upgrading past `peak_threshold` becoming `voice_sensitivity` — cannot
@@ -1752,41 +1736,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     };
   }, []);
 
-  // Context management functions
-  const saveContextSettings = useCallback(
-    (usePrompt: boolean, content: string) => {
-      try {
-        const contextSettings = {
-          useSystemPrompt: usePrompt,
-          contextContent: content,
-        };
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SYSTEM_AUDIO_CONTEXT,
-          JSON.stringify(contextSettings)
-        );
-      } catch (error) {
-        console.error("Failed to save context settings:", error);
-      }
-    },
-    []
-  );
-
-  const updateUseSystemPrompt = useCallback(
-    (value: boolean) => {
-      setUseSystemPrompt(value);
-      saveContextSettings(value, contextContent);
-    },
-    [contextContent, saveContextSettings]
-  );
-
-  const updateContextContent = useCallback(
-    (content: string) => {
-      setContextContent(content);
-      saveContextSettings(useSystemPrompt, content);
-    },
-    [useSystemPrompt, saveContextSettings]
-  );
-
   // Quick actions management
   const saveQuickActions = useCallback((actions: string[]) => {
     try {
@@ -2210,7 +2159,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         composite
       );
     },
-    [systemPrompt, contextContent, conversation.messages, processWithAI, stopReferenceTap]
+    [systemPrompt, conversation.messages, processWithAI, stopReferenceTap]
   );
 
   // A finalized microphone utterance. It is shown in the transcript under the
@@ -2281,12 +2230,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       );
     },
     [
-      contextContent,
       conversation.messages,
       processWithAI,
       stopAndSend,
       systemPrompt,
-      useSystemPrompt,
     ]
   );
 
@@ -2701,7 +2648,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     setIsProcessing(false);
     setIsAIProcessing(false);
     setIsPopoverOpen(false);
-    setUseSystemPrompt(true);
     setLivePartial("");    setSuggestedFollowUps([]);
     // D1b: a new conversation starts from an empty thread — the same wipe
     // `startCapture` performs. Without this the previous transcript stayed on
@@ -2920,11 +2866,6 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     setConversation,
     // AI processing
     processWithAI,
-    // Context management
-    useSystemPrompt,
-    setUseSystemPrompt: updateUseSystemPrompt,
-    contextContent,
-    setContextContent: updateContextContent,
     startNewConversation,
     loadConversation,
     quickActions,

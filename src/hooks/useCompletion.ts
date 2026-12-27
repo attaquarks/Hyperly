@@ -1168,15 +1168,12 @@ export const useCompletion = (capturing: boolean = false) => {
   // register callbacks for global shortcuts
   useEffect(() => {
     globalShortcuts.registerAudioCallback(toggleRecording);
-    globalShortcuts.registerInputRef(inputRef.current);
     globalShortcuts.registerScreenshotCallback(captureScreenshot);
   }, [
     globalShortcuts.registerAudioCallback,
-    globalShortcuts.registerInputRef,
     globalShortcuts.registerScreenshotCallback,
     toggleRecording,
     captureScreenshot,
-    inputRef,
   ]);
 
   return {

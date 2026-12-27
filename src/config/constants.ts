@@ -16,7 +16,6 @@ export const STORAGE_KEYS = {
   // id, so switching providers never erases credentials already entered.
   AI_PROVIDER_VARIABLES: "ai_provider_variables",
   STT_PROVIDER_VARIABLES: "stt_provider_variables",
-  SYSTEM_AUDIO_CONTEXT: "system_audio_context",
   SYSTEM_AUDIO_QUICK_ACTIONS: "system_audio_quick_actions",
   SYSTEM_AUDIO_LISTEN_MODE: "system_audio_listen_mode",
   SYSTEM_AUDIO_CAPTURE_BEHAVIOR: "system_audio_capture_behavior",
@@ -28,6 +27,7 @@ export const STORAGE_KEYS = {
   OVERLAY_SIZE: "overlay_size",
 
   SELECTED_AUDIO_DEVICES: "selected_audio_devices",
+  AEC_ENABLED: "hyperly.aec.enabled",
   RESPONSE_SETTINGS: "response_settings",
   SUPPORTS_IMAGES: "supports_images",
   // Per-provider/model vision checks from the dashboard (providerId::model ->

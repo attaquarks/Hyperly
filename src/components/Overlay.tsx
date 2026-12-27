@@ -32,7 +32,7 @@ const Overlay: React.FC<OverlayProps> = ({ monitorIndex }) => {
   const handleCancel = async () => {
     setIsSelecting(false);
     try {
-      await invoke("close_overlay_window", { reason: "User cancelled" });
+      await invoke("close_overlay_window");
     } catch {
       // Error ignored
     }

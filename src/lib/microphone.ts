@@ -3,23 +3,21 @@
  *
  * # Why this file exists
  *
- * The Audio settings page lists microphones by asking the Rust backend for
- * them (`get_input_devices`). On Windows that command returns
- * `wasapi::Device::get_id()` — a raw endpoint id shaped like
- * `{0.0.0.00000000}.{2b1f...}`. It is the correct id for the *native* loopback
- * code, and the system-audio path depends on it staying that way.
+ * The Audio settings page lists microphones through the WebView's own
+ * `navigator.mediaDevices.enumerateDevices()` (see `enumerateMicrophoneInputs`
+ * below). There is no Rust device-enumeration command anymore — device
+ * enumeration and acquisition both belong to the WebView.
  *
- * It is not, however, an id `getUserMedia` understands. WebView2 reports its
- * inputs through `navigator.mediaDevices.enumerateDevices()`, and those
- * `MediaDeviceInfo.deviceId` values are opaque, per-WebView strings. Handing a
- * WASAPI endpoint id to `getUserMedia` as `deviceId: { exact: ... }` therefore
- * fails with `OverconstrainedError`, and the microphone silently never records:
- * the mic indicator may light up, but no frames reach the VAD and no transcript
- * is ever produced.
+ * WebView2 reports its inputs with opaque, per-WebView
+ * `MediaDeviceInfo.deviceId` values. Passing an id that is not from this
+ * WebView's own list (for example a stored id from another session) to
+ * `getUserMedia` as `deviceId: { exact: ... }` fails with `OverconstrainedError`,
+ * and the microphone silently never records: the mic indicator may light up,
+ * but no frames reach the VAD and no transcript is ever produced.
  *
- * The two id spaces are bridged by *name*, which both sides do agree on. This
- * module owns that translation, plus the fallbacks that keep voice input alive
- * when even the name is unknown.
+ * This module bridges a stored/saved device reference to the WebView's live id
+ * list by *id* first and *name* as a fallback, plus the fallbacks that keep
+ * voice input alive when even the name is unknown.
  *
  * Consent (Phase 4 R7): every path here sits behind the in-app consent gate in
  * `@/lib/mic-consent`. Nothing reaches `getUserMedia` before an explicit,
@@ -192,9 +190,9 @@ export const enumerateMicrophoneInputs = async (): Promise<
 /**
  * Open the user's microphone.
  *
- * `deviceId` may be a native id, a WebView id, or absent. Rather than trusting
- * it, the id is verified against the WebView's own device list and, when it
- * does not match, the device is recovered by name. Only if both fail do we fall
+ * `deviceId` is a WebView device id (or absent). Rather than trusting a saved
+ * id, it is verified against the WebView's live device list and, when it does
+ * not match, the device is recovered by name. Only if both fail do we fall
  * back to the system default, which keeps voice input working instead of
  * failing outright on a stale id.
  *

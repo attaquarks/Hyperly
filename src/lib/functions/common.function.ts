@@ -9,17 +9,6 @@ export function getByPath(obj: any, path: string): any {
     .reduce((o, k) => (o || {})[k], obj);
 }
 
-export function setByPath(obj: any, path: string, value: any): void {
-  const keys = path.split(".");
-  let current = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const key = keys[i].replace(/\[(\d+)\]/g, ".$1");
-    if (!current[key]) current[key] = /^\d+$/.test(keys[i + 1]) ? [] : {};
-    current = current[key];
-  }
-  current[keys[keys.length - 1].replace(/\[(\d+)\]/g, ".$1")] = value;
-}
-
 export async function blobToBase64(blob: Blob): Promise<string> {
   // Node has no FileReader; the browser/Tauri WebView may have no Buffer.
   // Prefer FileReader (event-driven, available in every webview) and fall
@@ -76,7 +65,7 @@ export function extractVariables(
   );
 
   return filteredVariables.map((variable) => ({
-    key: variable?.toLowerCase()?.replace(/_/g, "_") || "",
+    key: variable?.toLowerCase() || "",
     value: variable,
   }));
 }
