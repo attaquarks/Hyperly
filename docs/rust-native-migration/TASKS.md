@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` slice 1 merged at 2d5cc2e (CI 52177181437 green); slice 2 rust-settings.spec.ts merged at 8dda384 (CI 52178185559 green); security-hygiene initial spec merged at 90776b8 (CI 52181305640 green). Next H01 slices: provider-secrets (after AI01 merge), ai-gateway (after AI02), stt-service (after STT01), security-hygiene final (after SEC)
+- Status: `[~]` slices merged: rust-transcripts + invoke fix 2d5cc2e (CI 52177181437 green), rust-settings 8dda384 (CI 52178185559 green), security-hygiene initial spec 90776b8 (CI 52181305640 green); provider-secrets spec @ 25d62b3 pushed, CI 52186414321 in progress. Next H01 slices: F07 cross-window sync, ai-gateway (after AI02), stt-service (after STT01), security-hygiene final (after SEC)
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -393,7 +393,7 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### F07 — Switch settings/prompts/context UI and cross-window sync to Rust
-- Status: `[~]` in progress (OC2, new opencode worker, branch `m/13-switch-settings` @ 7fe4384 cut from integration incl. F06; reassigned from FE2 to keep 4 workers busy)
+- Status: `[~]` review in progress (OC2, branch `m/13-switch-settings` @ a8abacb; review blockers being fixed: selected-provider string-id persistence, provider-variables to Rust settings, anti-loop effects, mic-consent denied cleanup; integration merge pending)
 - Owner: OC2 (new opencode worker 2) - Branch: `m/13-switch-settings` - Depends: F06 (reassigned from FE2)
 - Scope:
   - `src/lib/rust/settings.ts` + bootstrap hook; replace direct localStorage
