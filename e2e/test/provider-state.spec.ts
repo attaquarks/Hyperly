@@ -88,6 +88,23 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
   const providerId = uniqueId("custom-stt-e2e");
   const providerName = `E2E State ${providerId}`;
 
+  after(async () => {
+    // Leave the dashboard on /chats so later specs (providers/smoke) can still
+    // identify the main overlay window by URL.
+    try {
+      await focusDashboardWindow();
+      const chatsNav = await $(
+        '//button[contains(normalize-space(.), "Chats")]'
+      );
+      if (await chatsNav.isExisting()) {
+        await chatsNav.click();
+        await browser.pause(400);
+      }
+    } catch {
+      // Best-effort cleanup; a failure here is reported by the failing test.
+    }
+  });
+
   it("keeps a selected custom STT provider across reload, then cleans up on delete", async () => {
     await focusDashboardWindow();
 

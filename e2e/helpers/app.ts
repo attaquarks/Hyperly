@@ -150,19 +150,42 @@ export const lsClear = async (): Promise<void> => {
  */
 export const reloadApp = async (): Promise<void> => {
   const browser = getBrowser();
+  const tokenKey = "__hyperlyE2eReloadToken";
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   try {
-    await browser.execute(() => window.location.reload());
+    // Mark the OLD document and schedule the reload on a later task. Calling
+    // window.location.reload() inline inside execute() hangs the WebDriver
+    // script command until the navigation tears the context down (the 60s
+    // "script execution timed out" failure); setTimeout lets execute() return
+    // first, then the reload runs as a fresh navigation.
+    await browser.execute(
+      (key: string, value: string) => {
+        (window as unknown as Record<string, unknown>)[key] = value;
+        setTimeout(() => window.location.reload(), 0);
+      },
+      tokenKey,
+      token
+    );
   } catch {
-    // Expected: the navigation tears down the execution context.
+    // Expected: the navigation may tear down the execution context first.
   }
   await browser.waitUntil(
     async () => {
       try {
-        const ready = await browser.execute(
-          () => document.readyState === "complete"
+        // A fresh document never carries the token. Require both the token to
+        // be gone and the new document to be complete.
+        const state = await browser.execute(
+          (key: string, expected: string) => ({
+            tokenGone:
+              (window as unknown as Record<string, unknown>)[key] !== expected,
+            ready: document.readyState === "complete",
+          }),
+          tokenKey,
+          token
         );
-        return ready === true;
+        return state?.tokenGone === true && state?.ready === true;
       } catch {
+        // Mid-navigation: the execution context is being replaced.
         return false;
       }
     },
