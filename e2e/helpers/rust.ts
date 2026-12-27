@@ -248,3 +248,6 @@ export const openConversationInOverlay = (
   conversationId: string
 ): Promise<void> =>
   invoke<void>("open_conversation_in_overlay", { conversationId });
+
+export const openExternalUrl = (url: string): Promise<void> =>
+  invoke<void>("open_external_url", { url });
