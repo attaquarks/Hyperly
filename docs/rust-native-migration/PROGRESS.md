@@ -1,10 +1,13 @@
 # Coordination Progress Log
 
 ## Fixed endpoints / commands
-- Coordinator pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d`
-- RUST1 pane surface: `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\rust1`)
-- FE2 pane surface: `surf-ed4a7b1d-17e0-496e-89f8-1940af77a83d` (freepi, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\fe2`; previous surface `surf-4e3f8325-548e-4d0c-ac22-43c4b97951be` closed)
-- OC1 pane surface: `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` (opencode worker, worktree `C:\Users\Atta\Documents\Projects\Hyperly-wt\oc1`; `npm ci` in progress there)
+- Coordinator pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d` (coord worktree `Hyperly-wt\coord`, branch `migration/rust-native`)
+- freepi worker 1 (RUST1): `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` — worktree `Hyperly-wt\rust1`, branch `m/16-ai-gateway` (AI02)
+- freepi worker 2 (FE2): `surf-ed4a7b1d-17e0-496e-89f8-1940af77a83d` — worktree `Hyperly-wt\fe2`, branch `m/19-stt-service` (STT01)
+- oc worker 1 (OC1): `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` — worktree `Hyperly-wt\oc1` (H01 m/24 + SEC01 m/25; now SEC02 slice `m/23-retention-security`)
+- oc worker 2 (OC2): `surf-ce4dc1ac-ab81-43a7-90d5-ac1ff4dfaf1d` — worktree `Hyperly-wt\oc2`, branch `m/13-switch-settings` (F07)
+- oc worker 3 (OC3): `surf-007042c3-2d3a-47e9-8492-b6fd9d842846` — worktree `Hyperly-wt\oc3`, branch `m/26-window-authz` (SEC01 per-window authz)
+- User renamed workers 2026-12-28: freepi worker 1/2, oc worker 1/2/3; always match the surface + worktree + branch above.
 - Coordinator worktree: `C:\Users\Atta\Documents\Projects\Hyperly-wt\coord` (branch `migration/rust-native`)
 - Integration remote: `origin/migration/rust-native`
 - User's running checkout: `C:\Users\Atta\Documents\Projects\Hyperly` on `main` — NEVER switch branches or edit files there.
@@ -30,7 +33,7 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- Integration tip 80bf60a (pushed; code ebd9997): AI01 merged at ebd9997 after branch CI 52182800703 green; integration CI 52184838531 both jobs green at ebd9997. H01 provider-secrets spec @ 25d62b3 pushed, CI 52186414321 in progress.
+- Integration tip 6465795 (pushed): H01 provider-secrets spec merged 6465795 (CI 52186414321 green). Active branches: RUST1 AI02 m/16 (fixes pending), FE2 STT01 m/19 pushed CI 52187846834, OC1 SEC02 m/23, OC2 F07 m/13 fixes+E2E, OC3 SEC01 window-authz m/26 pushed CI 52187623028; coordinator to review/push AI02 after fixes and F07 after fixes.
 - OC1 m/25 merged; next H01 slices: provider-secrets after AI01, ai-gateway after AI02, stt-service after STT01, F07 cross-window sync after F07; OC1 prepared F07 follow-up plan (screenshot_config via AppProvider; flagged PersonalContext staleness + bootstrapSettings not awaited to OC2, OC2 adding fixes + boot-hydration-check guard).
 - OC2 F07 (`m/13-switch-settings`): 5 commits through 5615c54 + fixes in progress (main.tsx await bootstrap, PersonalContext settings-changed subscription, boot-hydration-check).
 - AI01 MERGED at ebd9997. Active: RUST1 starts AI02 (`m/16-ai-gateway`), FE2 starts STT01 (`m/19-stt-service`), OC1 adds H01 provider-secrets spec on `m/24` (merge integration first), OC2 merging integration into F07 (`m/13-switch-settings`) for final report, OC3 (5th worker, surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\\oc3`) on SEC01 per-window command authorization slice `m/26-window-authz`.
@@ -79,4 +82,4 @@
 - `byom-scope-check.ts` currently asserts `http:default` capability + tauriFetch; update only at AI/STT cutover (AI04/STT03/SEC01), not earlier.
 - `npm ci` reports 3 dev vulnerabilities (1 moderate/1 high/1 critical); CI's `npm audit --level=high --omit=dev` passes baseline; recheck at V01.
 - `main` repo has untracked agent directories and graphify-out; leave alone.
-- 5th worker OC3 launched by user 2026-12-28: surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\oc3`, branch `m/26-window-authz` (SEC01 per-window command authz slice). User directive: continue autonomously through the night; at end merge all task branches into `migration/rust-native`; DO NOT touch `main` until explicit user approval; every feature must remain intact (V01 verifies full workflow).- F07 review found blockers: selected AI/STT provider keys must be string ids (Rust F06 expect_string) not {provider,variables} objects; provider-variables.ts still localStorage while boot import imports and deletes those keys; OC2 fixing + guards. H01 provider-secrets spec (OC1 @ 25d62b3) pushed, CI 52186414321 running. RUST1 on AI02 m/16 (gateway/http/models WIP), FE2 on STT01 m/19 (stt/ WIP), OC3 on m/26 command_auth WIP.
+- 5th worker OC3 launched by user 2026-12-28: surface `surf-007042c3-2d3a-47e9-8492-b6fd9d842846`, worktree `Hyperly-wt\oc3`, branch `m/26-window-authz` (SEC01 per-window command authz slice). User directive: continue autonomously through the night; at end merge all task branches into `migration/rust-native`; DO NOT touch `main` until explicit user approval; every feature must remain intact (V01 verifies full workflow).- F07 review found blockers: selected AI/STT provider keys must be string ids (Rust F06 expect_string) not {provider,variables} objects; provider-variables.ts still localStorage while boot import imports and deletes those keys; OC2 fixing + guards. H01 provider-secrets spec (OC1 @ 25d62b3) pushed, CI 52186414321 running. RUST1 on AI02 m/16 (gateway/http/models WIP), FE2 on STT01 m/19 (stt/ WIP), OC3 on m/26 command_auth WIP.- Worker assignments updated: freepi worker 1=RUST1 (AI02 m/16), freepi worker 2=FE2 (STT01 m/19), oc worker 1=OC1 (SEC02 m/23), oc worker 2=OC2 (F07 m/13 -> AI03 next), oc worker 3=OC3 (SEC01 window authz m/26 -> H01 ai-gateway E2E spec m/28 next). User reminder: instruct all oc workers to report at each turn and never sit idle after completing.

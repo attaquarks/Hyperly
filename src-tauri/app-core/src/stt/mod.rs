@@ -1,0 +1,144 @@
+//! STT domain (STT01): provider profiles, batch HTTP transcription, streaming
+//! config builder and legacy STT import.
+//!
+//! Tauri-free so every behaviour is unit-tested against local loopback mocks
+//! (`cargo test -p hyperly-core`). The Tauri command layer only resolves
+//! credentials/providers and delegates here.
+
+pub mod batch;
+pub mod legacy;
+pub mod stream;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub use batch::{
+    builtin_batch_config, execute_batch, parse_stt_curl, SttBatchBody, SttBatchConfig,
+    SttBatchProfileInput, SttResponseSpec, MAX_AUDIO_BYTES, MAX_RESPONSE_BYTES,
+    REQUEST_TIMEOUT_SECS,
+};
+pub use legacy::{import_legacy_stt, LegacySttImport, LegacySttReport, LEGACY_STT_IMPORT_VERSION};
+pub use stream::{
+    build_builtin_stream_config, build_custom_stream_config, validate_stream_url,
+    SttCustomStreamConfig, SttStreamDraft, SttStreamSessionConfig,
+};
+
+use crate::error::{AppError, ErrorCode};
+
+/// Typed transcription outcome (wire shape matches the existing TS union:
+/// `{status:"ok",text}` | `{status:"empty"}` | `{status:"error",message}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SttResult {
+    Ok { text: String },
+    Empty,
+    Error { message: String },
+}
+
+impl SttResult {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self::Ok { text: text.into() }
+    }
+
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+        }
+    }
+}
+
+/// Non-secret keys reserved inside a provider row's `variables_json` to store
+/// structured STT profiles (secrets always live in the OS credential store).
+pub const STT_BATCH_VAR_KEY: &str = "__stt_batch";
+pub const STT_STREAM_VAR_KEY: &str = "__stt_stream";
+
+/// One batch transcription request accepted by `stt_transcribe_batch`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SttBatchRequest {
+    /// Caller-chosen id used by `stt_cancel_batch`.
+    pub request_id: Option<String>,
+    /// Built-in (`groq`) or saved STT provider id.
+    pub provider_id: Option<String>,
+    /// Variables for built-in providers (`model`, `stt_language_mode`,
+    /// `stt_language`, `prompt`, `api_key`, ...).
+    pub variables: BTreeMap<String, String>,
+    /// Optional transient key for drafts (never persisted).
+    pub api_key: Option<String>,
+    /// Inline custom batch profile (draft form) instead of a saved provider.
+    pub custom: Option<SttBatchProfileInput>,
+    pub audio_base64: String,
+    pub file_name: Option<String>,
+}
+
+/// Outcome of a draft/saved batch connection test (includes latency).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SttBatchOutcome {
+    pub result: SttResult,
+    pub latency_ms: u64,
+}
+
+/// Draft/saved streaming test request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SttStreamTestRequest {
+    pub provider_id: Option<String>,
+    pub variables: BTreeMap<String, String>,
+    pub api_key: Option<String>,
+    pub draft: Option<SttStreamDraft>,
+}
+
+pub fn invalid_input(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::InvalidInput, message)
+}
+
+pub fn missing_secret(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::MissingSecret, message)
+}
+
+/// Extract a provider profile's API key for storage/credential operations.
+pub fn profile_origin(profile: &SttBatchProfileInput) -> Option<String> {
+    crate::secrets::origin_from_url(&profile.url)
+}
+
+/// Parse a stored STT batch profile from provider-row variables.
+pub fn batch_profile_from_variables(
+    variables: &BTreeMap<String, String>,
+) -> Result<SttBatchProfileInput, AppError> {
+    let raw = variables
+        .get(STT_BATCH_VAR_KEY)
+        .map(String::as_str)
+        .filter(|raw| !raw.trim().is_empty())
+        .ok_or_else(|| invalid_input("Provider has no saved STT batch profile"))?;
+    serde_json::from_str::<SttBatchProfileInput>(raw)
+        .map_err(|error| invalid_input(format!("Saved STT batch profile is invalid: {error}")))
+}
+
+/// Build the non-secret variables map for an STT provider row. The API key is
+/// deliberately stripped before serialisation.
+pub fn stt_profile_variables(
+    profile: &SttBatchProfileInput,
+    stream: Option<&SttStreamDraft>,
+) -> BTreeMap<String, String> {
+    let mut clean = profile.clone();
+    clean.api_key = String::new();
+    let mut vars = BTreeMap::new();
+    if let Ok(raw) = serde_json::to_string(&clean) {
+        vars.insert(STT_BATCH_VAR_KEY.to_string(), raw);
+    }
+    if let Some(stream) = stream {
+        let mut stream_clean = stream.clone();
+        stream_clean.api_key = None;
+        if let Ok(raw) = serde_json::to_string(&stream_clean) {
+            vars.insert(STT_STREAM_VAR_KEY.to_string(), raw);
+        }
+    }
+    vars
+}
+
+pub fn stream_draft_from_variables(variables: &BTreeMap<String, String>) -> Option<SttStreamDraft> {
+    let raw = variables.get(STT_STREAM_VAR_KEY)?;
+    serde_json::from_str::<SttStreamDraft>(raw).ok()
+}

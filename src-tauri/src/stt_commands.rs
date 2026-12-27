@@ -1,0 +1,485 @@
+//! STT Tauri command adapters (STT01).
+//!
+//! Thin command layer over `hyperly_core::stt`: resolves provider rows +
+//! credential-store secrets, wires cancellation, maps core streaming configs
+//! onto the existing `streaming-stt` engine config.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use hyperly_core::db::providers::{self, ProviderRow};
+use hyperly_core::secrets::{
+    origin_binding, read_provider_secret, write_provider_secret, KeyringSecretStore, SecretState,
+    SecretStore,
+};
+use hyperly_core::stt::batch::saved_provider_batch_config;
+use hyperly_core::stt::stream::resolve_stream_config;
+use hyperly_core::stt::{
+    batch_profile_from_variables, builtin_batch_config, execute_batch, import_legacy_stt,
+    profile_origin, stream_draft_from_variables, stt_profile_variables, LegacySttImport,
+    LegacySttReport, SttBatchOutcome, SttBatchProfileInput, SttBatchRequest, SttResult,
+    SttStreamDraft,
+};
+use hyperly_core::{AppError, ErrorCode, Registry};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::db::commands::app_pool;
+use crate::stt_stream::SttStreamConfig;
+
+static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+pub struct SttCancelState {
+    cancels: Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<bool>>>,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn secret_store() -> KeyringSecretStore {
+    KeyringSecretStore
+}
+
+fn next_request_id() -> String {
+    let seq = REQUEST_SEQ.fetch_add(1, Ordering::SeqCst);
+    format!("stt-{}-{seq}", now_ms())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SttBatchTestDraft {
+    pub profile: SttBatchProfileInput,
+    pub audio_base64: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamTestOutcome {
+    pub supported: bool,
+    pub message: String,
+}
+
+fn decode_audio(audio_base64: &str) -> Result<Vec<u8>, AppError> {
+    let trimmed = audio_base64.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::new(ErrorCode::InvalidInput, "Audio is empty"));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(trimmed.as_bytes())
+        .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Audio is not valid base64"))
+}
+
+fn stored_secret(provider_id: &str, profile: Option<&SttBatchProfileInput>) -> Option<String> {
+    let store = secret_store();
+    let state = read_provider_secret(&store, provider_id).ok()?;
+    match state {
+        SecretState::Bound { secret, origin } => {
+            if let Some(profile) = profile {
+                if let Some(url) = profile_origin(profile) {
+                    let expected = origin_binding(&url);
+                    if origin != expected {
+                        return None;
+                    }
+                }
+            }
+            Some(secret)
+        }
+        _ => None,
+    }
+}
+
+async fn resolve_saved_batch_config(
+    app: &AppHandle,
+    provider_id: &str,
+) -> Result<hyperly_core::stt::SttBatchConfig, AppError> {
+    let pool = app_pool(app).await?;
+    let row = providers::get_provider_row(&pool, provider_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!("STT provider '{provider_id}' not found"),
+            )
+        })?;
+    if row.kind != "stt" {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            format!("Provider '{provider_id}' is not an STT provider"),
+        ));
+    }
+    let profile = batch_profile_from_variables(&row.variables)?;
+    let secret = stored_secret(provider_id, Some(&profile));
+    saved_provider_batch_config(&profile, secret.as_deref())
+}
+
+async fn resolve_batch_request(
+    app: &AppHandle,
+    request: &SttBatchRequest,
+) -> Result<(hyperly_core::stt::SttBatchConfig, Vec<u8>, String), AppError> {
+    let audio = decode_audio(&request.audio_base64)?;
+    let file_name = request
+        .file_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "audio.wav".to_string());
+
+    if let Some(custom) = request.custom.as_ref() {
+        let mut profile = custom.clone();
+        if profile.api_key.trim().is_empty() {
+            if let Some(key) = request
+                .api_key
+                .as_deref()
+                .filter(|key| !key.trim().is_empty())
+            {
+                profile.api_key = key.to_string();
+            }
+        }
+        let config = hyperly_core::stt::SttBatchConfig::from_profile(&profile)?;
+        return Ok((config, audio, file_name));
+    }
+
+    let provider_id = request
+        .provider_id
+        .clone()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::InvalidInput,
+                "providerId or custom profile is required",
+            )
+        })?;
+    let registry = Registry::load().map_err(|error| AppError::new(ErrorCode::Internal, error))?;
+    let is_builtin = registry.stt.provider_definition(&provider_id).is_some();
+
+    if is_builtin {
+        let mut variables = request.variables.clone();
+        if let Some(key) = request
+            .api_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+        {
+            variables.insert("api_key".to_string(), key.to_string());
+        }
+        if !variables
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case("api_key"))
+        {
+            if let Some(secret) = stored_secret(&provider_id, None) {
+                variables.insert("api_key".to_string(), secret);
+            }
+        }
+        let key = variables
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("api_key"))
+            .map(|(_, value)| value.clone());
+        let config = builtin_batch_config(&provider_id, &variables, key.as_deref())?;
+        return Ok((config, audio, file_name));
+    }
+
+    let config = resolve_saved_batch_config(app, &provider_id).await?;
+    Ok((config, audio, file_name))
+}
+
+async fn run_batch_with_cancel(
+    state: &SttCancelState,
+    request_id: String,
+    config: &hyperly_core::stt::SttBatchConfig,
+    audio: &[u8],
+    file_name: &str,
+) -> Result<SttResult, AppError> {
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    state
+        .cancels
+        .lock()
+        .map_err(|_| AppError::new(ErrorCode::Internal, "STT cancel registry poisoned"))?
+        .insert(request_id.clone(), tx);
+    let result = execute_batch(config, audio, file_name, Some(rx)).await;
+    if let Ok(mut map) = state.cancels.lock() {
+        map.remove(&request_id);
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn stt_transcribe_batch(
+    app: AppHandle,
+    request: SttBatchRequest,
+    state: State<'_, SttCancelState>,
+) -> Result<SttResult, AppError> {
+    let (config, audio, file_name) = resolve_batch_request(&app, &request).await?;
+    let request_id = request
+        .request_id
+        .clone()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(next_request_id);
+    run_batch_with_cancel(&state, request_id, &config, &audio, &file_name).await
+}
+
+#[tauri::command]
+pub async fn stt_cancel_batch(
+    state: State<'_, SttCancelState>,
+    request_id: String,
+) -> Result<bool, AppError> {
+    let map = state
+        .cancels
+        .lock()
+        .map_err(|_| AppError::new(ErrorCode::Internal, "STT cancel registry poisoned"))?;
+    if let Some(sender) = map.get(&request_id) {
+        let _ = sender.send(true);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn stt_test_batch_draft(input: SttBatchTestDraft) -> Result<SttBatchOutcome, AppError> {
+    let audio = decode_audio(&input.audio_base64)?;
+    let config = hyperly_core::stt::SttBatchConfig::from_profile(&input.profile)?;
+    let file_name = input
+        .file_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "audio.wav".to_string());
+    let started = Instant::now();
+    let result = execute_batch(&config, &audio, &file_name, None).await?;
+    Ok(SttBatchOutcome {
+        result,
+        latency_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+#[tauri::command]
+pub async fn stt_test_batch_saved(
+    app: AppHandle,
+    provider_id: String,
+    audio_base64: String,
+    file_name: Option<String>,
+) -> Result<SttBatchOutcome, AppError> {
+    let config = resolve_saved_batch_config(&app, &provider_id).await?;
+    let audio = decode_audio(&audio_base64)?;
+    let file_name = file_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "audio.wav".to_string());
+    let started = Instant::now();
+    let result = execute_batch(&config, &audio, &file_name, None).await?;
+    Ok(SttBatchOutcome {
+        result,
+        latency_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+fn map_stream_config(config: hyperly_core::stt::SttStreamSessionConfig) -> SttStreamConfig {
+    let custom = config
+        .custom
+        .map(|custom| streaming_stt::CustomStreamConfig {
+            url: String::new(),
+            auth_type: custom.auth_type,
+            auth_header: custom.auth_header,
+            auth_prefix: custom.auth_prefix,
+            query_params: custom.query_params,
+            extra_headers: custom.extra_headers,
+            audio_encoding: custom.audio_encoding,
+            sample_rate: custom.sample_rate,
+            frame_type: custom.frame_type,
+            audio_template: custom.audio_template,
+            init_message: custom.init_message,
+            init_after_marker: custom.init_after_marker,
+            start_message: custom.start_message,
+            commit_message: custom.commit_message,
+            wait_for_ready: custom.wait_for_ready,
+            ready_marker: custom.ready_marker,
+            partial_accumulate: custom.partial_accumulate,
+            partial_event_field: custom.partial_event_field,
+            partial_event_value: custom.partial_event_value,
+            partial_text_path: custom.partial_text_path,
+            final_event_field: custom.final_event_field,
+            final_event_value: custom.final_event_value,
+            final_text_path: custom.final_text_path,
+            error_text_path: custom.error_text_path,
+        });
+    SttStreamConfig {
+        base_url: config.base_url,
+        api_key: config.api_key,
+        model: config.model,
+        protocol: config.protocol,
+        language: config.language,
+        language_hints: vec![],
+        multilingual_mode: false,
+        prompt: config.prompt,
+        keywords: config.keywords,
+        custom,
+    }
+}
+
+async fn resolve_saved_stream_config(
+    app: &AppHandle,
+    provider_id: &str,
+) -> Result<hyperly_core::stt::SttStreamSessionConfig, AppError> {
+    let pool = app_pool(app).await?;
+    let row = providers::get_provider_row(&pool, provider_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!("STT provider '{provider_id}' not found"),
+            )
+        })?;
+    let secret = stored_secret(provider_id, None);
+    let draft = stream_draft_from_variables(&row.variables);
+    if draft.is_some() || row.is_custom {
+        let mut variables = row.variables.clone();
+        if let Some(key) = secret.as_deref() {
+            variables.insert("api_key".to_string(), key.to_string());
+        }
+        resolve_stream_config(
+            Some(provider_id),
+            &variables,
+            secret.as_deref(),
+            draft.as_ref(),
+        )
+    } else {
+        resolve_stream_config(Some(provider_id), &row.variables, secret.as_deref(), None)
+    }
+}
+
+#[tauri::command]
+pub async fn stt_test_stream_draft(draft: SttStreamDraft) -> Result<StreamTestOutcome, AppError> {
+    let config = hyperly_core::stt::stream::build_custom_stream_config(&draft)?;
+    let mapped = map_stream_config(config);
+    let support = streaming_stt::detect_streaming_support(&mapped).await;
+    Ok(StreamTestOutcome {
+        supported: support.supported,
+        message: support.message,
+    })
+}
+
+#[tauri::command]
+pub async fn stt_test_stream_saved(
+    app: AppHandle,
+    provider_id: String,
+) -> Result<StreamTestOutcome, AppError> {
+    let config = resolve_saved_stream_config(&app, &provider_id).await?;
+    let mapped = map_stream_config(config);
+    let support = streaming_stt::detect_streaming_support(&mapped).await;
+    Ok(StreamTestOutcome {
+        supported: support.supported,
+        message: support.message,
+    })
+}
+
+#[tauri::command]
+pub async fn stt_import_legacy(
+    app: AppHandle,
+    payload: LegacySttImport,
+) -> Result<LegacySttReport, AppError> {
+    let pool = app_pool(&app).await?;
+    let report = import_legacy_stt(&pool, &secret_store(), &payload).await?;
+    if !report.already_imported {
+        let _ = app.emit("settings-changed", serde_json::json!({ "key": "*" }));
+    }
+    Ok(report)
+}
+
+/// Resolve a streaming session config for the legacy `configure_stt_streaming`
+/// command from provider id/variables/draft.
+pub fn build_stream_config_for_command(
+    provider_id: Option<&str>,
+    variables: &BTreeMap<String, String>,
+    api_key_override: Option<&str>,
+    draft: Option<&SttStreamDraft>,
+) -> Result<SttStreamConfig, AppError> {
+    let mut vars = variables.clone();
+    let mut key = api_key_override
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string);
+    if key.is_none() {
+        if let Some(provider_id) = provider_id {
+            key = stored_secret(provider_id, None);
+        }
+    }
+    if let Some(key) = key.as_deref() {
+        vars.insert("api_key".to_string(), key.to_string());
+    }
+    let config = resolve_stream_config(provider_id, &vars, None, draft)?;
+    Ok(map_stream_config(config))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SttProviderSaveInput {
+    pub id: String,
+    pub name: String,
+    pub profile: SttBatchProfileInput,
+    #[serde(default)]
+    pub stream: Option<SttStreamDraft>,
+}
+
+/// Save a custom/BYOK STT provider profile (non-secret profile snapshot in the
+/// provider row; API key origin-bound in the OS credential store).
+#[tauri::command]
+pub async fn stt_provider_save(
+    app: AppHandle,
+    input: SttProviderSaveInput,
+) -> Result<(), AppError> {
+    let id = input.id.trim().to_string();
+    if id.is_empty() || input.name.trim().is_empty() {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "STT provider id and name are required",
+        ));
+    }
+    let pool = app_pool(&app).await?;
+    let existing = providers::get_provider_row(&pool, &id).await?;
+    let mut profile = input.profile;
+    let mut stream = input.stream;
+    let key = if !profile.api_key.trim().is_empty() {
+        Some(profile.api_key.trim().to_string())
+    } else {
+        stream
+            .as_ref()
+            .and_then(|draft| draft.api_key.as_deref())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let origin = profile_origin(&profile).or_else(|| {
+        stream
+            .as_ref()
+            .and_then(|draft| hyperly_core::secrets::origin_from_url(&draft.base_url))
+    });
+    if let (Some(key), Some(origin)) = (key.as_deref(), origin.as_deref()) {
+        let binding = origin_binding(origin);
+        write_provider_secret(&secret_store(), &id, key, &binding)?;
+    }
+    profile.api_key.clear();
+    if let Some(draft) = stream.as_mut() {
+        draft.api_key = None;
+    }
+    let variables = stt_profile_variables(&profile, stream.as_ref());
+    let now = now_ms();
+    let row = ProviderRow {
+        id: id.clone(),
+        kind: "stt".to_string(),
+        name: input.name.trim().to_string(),
+        is_custom: true,
+        template: None,
+        variables,
+        supports_images: None,
+        streaming: stream.is_some(),
+        needs_reentry: false,
+        created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
+        updated_at: now,
+    };
+    providers::upsert_provider_row(&pool, &row, true).await?;
+    Ok(())
+}

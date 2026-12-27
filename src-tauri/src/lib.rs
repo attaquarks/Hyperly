@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod capture;
+mod command_auth;
 mod db;
 mod external_url;
 mod mic_permission;
@@ -20,6 +21,7 @@ mod byok;
 mod custom_stt;
 mod http_guard;
 mod speaker;
+mod stt_commands;
 mod stt_stream;
 #[cfg(test)]
 mod test_support;
@@ -124,8 +126,30 @@ async fn configure_stt_streaming(
     app: tauri::AppHandle,
     config: Option<stt_stream::SttStreamConfig>,
     channel: String,
+    provider_id: Option<String>,
+    variables: Option<std::collections::BTreeMap<String, String>>,
+    draft: Option<hyperly_core::stt::SttStreamDraft>,
 ) -> Result<(), String> {
     validate_stt_channel(&channel)?;
+    // STT01: when no prebuilt config is passed (new frontend path), build the
+    // streaming session in Rust from the shared registry / provider row /
+    // draft-variables instead of trusting a WebView-supplied secret blob.
+    let config = match config {
+        Some(config) => Some(config),
+        None if provider_id.is_some() || draft.is_some() => {
+            let variables = variables.unwrap_or_default();
+            Some(
+                stt_commands::build_stream_config_for_command(
+                    provider_id.as_deref(),
+                    &variables,
+                    None,
+                    draft.as_ref(),
+                )
+                .map_err(|error| error.message)?,
+            )
+        }
+        None => None,
+    };
     let state = app.state::<AudioState>();
     let mut sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
     // Tear down THIS channel's previous session only.
@@ -293,6 +317,7 @@ pub fn run() {
         )
         .manage(AudioState::default())
         .manage(CaptureState::default())
+        .manage(stt_commands::SttCancelState::default())
         .manage(shortcuts::WindowVisibility {
             is_hidden: Mutex::new(false),
         })
@@ -379,6 +404,14 @@ pub fn run() {
             custom_stt::custom_stt_stream_test,
             custom_stt::stt_test_sample_base64,
             custom_stt::transliterate_hinglish,
+            stt_commands::stt_transcribe_batch,
+            stt_commands::stt_cancel_batch,
+            stt_commands::stt_test_batch_draft,
+            stt_commands::stt_test_batch_saved,
+            stt_commands::stt_test_stream_draft,
+            stt_commands::stt_test_stream_saved,
+            stt_commands::stt_import_legacy,
+            stt_commands::stt_provider_save,
             window::set_window_size,
             window::open_dashboard,
             window::open_history_wing,

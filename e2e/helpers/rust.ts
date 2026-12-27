@@ -251,3 +251,80 @@ export const openConversationInOverlay = (
 
 export const openExternalUrl = (url: string): Promise<void> =>
   invoke<void>("open_external_url", { url });
+
+// ---------------------------------------------------------------------------
+// Provider store + secrets (AI01)
+// ---------------------------------------------------------------------------
+
+export interface ProviderTemplate {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  responseContentPath?: string | null;
+  streaming?: boolean;
+}
+
+export interface ProviderSummary {
+  id: string;
+  kind: string;
+  name: string;
+  isCustom: boolean;
+  supportsImages: boolean | null;
+  streaming: boolean;
+  needsReentry: boolean;
+  hasSecret: boolean;
+  secretMask: string | null;
+}
+
+export interface ProviderDetail extends ProviderSummary {
+  template: ProviderTemplate | null;
+  variables: Record<string, string>;
+}
+
+export interface ProviderSaveInput {
+  id: string;
+  kind: string;
+  name: string;
+  template?: ProviderTemplate | null;
+  variables: Record<string, string>;
+  supportsImages?: boolean | null;
+  streaming: boolean;
+  apiKey?: string | null;
+}
+
+export interface LegacyAiImport {
+  customAiProviders?: string | null;
+  aiProviderVariables?: string | null;
+  selectedAiProvider?: string | null;
+}
+
+export interface LegacyAiReport {
+  version: number;
+  alreadyImported: boolean;
+  imported: string[];
+  skipped: string[];
+  needsReentry: string[];
+}
+
+export const providerList = (): Promise<ProviderSummary[]> =>
+  invoke<ProviderSummary[]>("provider_list");
+
+export const providerGet = (id: string): Promise<ProviderDetail | null> =>
+  invoke<ProviderDetail | null>("provider_get", { id });
+
+export const providerSave = (
+  input: ProviderSaveInput
+): Promise<ProviderSummary> =>
+  invoke<ProviderSummary>("provider_save", { input });
+
+export const providerDelete = (id: string): Promise<void> =>
+  invoke<void>("provider_delete", { id });
+
+export const providerCopySecret = (id: string): Promise<boolean> =>
+  invoke<boolean>("provider_copy_secret", { id });
+
+export const providerImportLegacy = (
+  payload: LegacyAiImport
+): Promise<LegacyAiReport> =>
+  invoke<LegacyAiReport>("provider_import_legacy", { payload });
