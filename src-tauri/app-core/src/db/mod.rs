@@ -8,6 +8,7 @@
 
 pub mod conversations;
 pub mod models;
+pub mod providers;
 pub mod settings;
 pub mod system_prompts;
 pub mod transcripts;

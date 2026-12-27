@@ -1,0 +1,538 @@
+//! Legacy STT provider import (STT01). Secrets move to the OS credential store;
+//! provider rows keep only non-secret profile JSON. Idempotent via app_settings.
+
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Row, SqlitePool};
+
+use super::batch::{parse_stt_curl, SttBatchProfileInput};
+use super::stream::{SttCustomStreamConfig, SttStreamDraft};
+use super::{profile_origin, stt_profile_variables};
+use crate::db::providers::{self, ProviderRow};
+use crate::error::AppError;
+use crate::secrets::{self, SecretStore};
+
+pub const LEGACY_STT_IMPORT_VERSION: i64 = 1;
+const IMPORT_VERSION_KEY: &str = "legacy_stt_import_version";
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LegacySttImport {
+    pub custom_speech_providers: Option<String>,
+    pub stt_provider_variables: Option<String>,
+    pub selected_stt_provider: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacySttReport {
+    pub version: i64,
+    pub already_imported: bool,
+    pub imported: Vec<String>,
+    pub skipped: Vec<String>,
+    pub needs_reentry: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacySttProvider {
+    id: Option<String>,
+    name: Option<String>,
+    curl: String,
+    response_content_path: Option<String>,
+    byok: Option<LegacySttByok>,
+    custom_stt: Option<LegacyCustomStt>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacySttByok {
+    base_url: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    protocol: Option<String>,
+    auto_detect_language: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacyCustomStt {
+    streaming: Option<LegacyStreamSettings>,
+    batch: Option<LegacyBatchSettings>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacyBatchSettings {
+    enabled: bool,
+    url: String,
+    api_key: String,
+    model: String,
+    auth_type: String,
+    auth_header: String,
+    auth_prefix: String,
+    query_params: String,
+    extra_headers: String,
+    body_type: String,
+    audio_field: String,
+    extra_fields: String,
+    json_template: String,
+    response_type: String,
+    response_text_path: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacyStreamSettings {
+    enabled: bool,
+    url: String,
+    api_key: String,
+    model: String,
+    auth_type: String,
+    auth_header: String,
+    auth_prefix: String,
+    query_params: String,
+    extra_headers: String,
+    audio_encoding: String,
+    sample_rate: u32,
+    frame_type: String,
+    audio_template: String,
+    init_message: String,
+    init_after_marker: String,
+    start_message: String,
+    commit_message: String,
+    wait_for_ready: bool,
+    ready_marker: String,
+    partial_accumulate: bool,
+    partial_event_field: String,
+    partial_event_value: String,
+    partial_text_path: String,
+    final_event_field: String,
+    final_event_value: String,
+    final_text_path: String,
+    error_text_path: String,
+}
+
+impl LegacyStreamSettings {
+    fn into_draft(self, id: &str, key: Option<String>) -> SttStreamDraft {
+        SttStreamDraft {
+            provider_id: Some(id.to_string()),
+            protocol: Some("custom".to_string()),
+            base_url: self.url,
+            api_key: key,
+            model: self.model,
+            custom: Some(SttCustomStreamConfig {
+                auth_type: self.auth_type,
+                auth_header: self.auth_header,
+                auth_prefix: self.auth_prefix,
+                query_params: self.query_params,
+                extra_headers: self.extra_headers,
+                audio_encoding: self.audio_encoding,
+                sample_rate: self.sample_rate,
+                frame_type: self.frame_type,
+                audio_template: self.audio_template,
+                init_message: self.init_message,
+                init_after_marker: self.init_after_marker,
+                start_message: self.start_message,
+                commit_message: self.commit_message,
+                wait_for_ready: self.wait_for_ready,
+                ready_marker: self.ready_marker,
+                partial_accumulate: self.partial_accumulate,
+                partial_event_field: self.partial_event_field,
+                partial_event_value: self.partial_event_value,
+                partial_text_path: self.partial_text_path,
+                final_event_field: self.final_event_field,
+                final_event_value: self.final_event_value,
+                final_text_path: self.final_text_path,
+                error_text_path: self.error_text_path,
+            }),
+            ..Default::default()
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+async fn read_import_version(pool: &SqlitePool) -> Result<i64, AppError> {
+    let row = sqlx::query("SELECT value_json FROM app_settings WHERE key = ?")
+        .bind(IMPORT_VERSION_KEY)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| crate::db::map_storage_error("read STT import version", e))?;
+    let Some(row) = row else {
+        return Ok(0);
+    };
+    let raw: String = row
+        .try_get("value_json")
+        .map_err(|e| crate::db::map_storage_error("read STT import version", e))?;
+    Ok(serde_json::from_str::<i64>(&raw).unwrap_or(0))
+}
+
+async fn write_import_version(pool: &SqlitePool, version: i64) -> Result<(), AppError> {
+    let value = serde_json::to_string(&version).unwrap_or_else(|_| version.to_string());
+    sqlx::query(
+        "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?) \
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+    )
+    .bind(IMPORT_VERSION_KEY)
+    .bind(value)
+    .bind(now_ms())
+    .execute(pool)
+    .await
+    .map_err(|e| crate::db::map_storage_error("write STT import version", e))?;
+    Ok(())
+}
+
+fn parse_variables(raw: Option<&str>) -> BTreeMap<String, BTreeMap<String, String>> {
+    let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_str::<BTreeMap<String, BTreeMap<String, String>>>(raw).unwrap_or_default()
+}
+
+fn var_for(map: &BTreeMap<String, String>, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = map
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value.trim())
+            .filter(|value| !value.is_empty())
+        {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+fn clean_secret_candidate(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("{{") {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn batch_profile_from_draft(
+    legacy: &LegacySttProvider,
+    vars: &BTreeMap<String, String>,
+) -> Result<Option<SttBatchProfileInput>, AppError> {
+    if let Some(batch) = legacy.custom_stt.as_ref().and_then(|c| c.batch.as_ref()) {
+        if batch.enabled || !batch.url.trim().is_empty() || !batch.json_template.trim().is_empty() {
+            let mut profile = SttBatchProfileInput {
+                url: batch.url.clone(),
+                api_key: batch.api_key.clone(),
+                model: batch.model.clone(),
+                auth_type: batch.auth_type.clone(),
+                auth_header: batch.auth_header.clone(),
+                auth_prefix: batch.auth_prefix.clone(),
+                query_params: batch.query_params.clone(),
+                extra_headers: batch.extra_headers.clone(),
+                body_type: batch.body_type.clone(),
+                audio_field: batch.audio_field.clone(),
+                extra_fields: batch.extra_fields.clone(),
+                json_template: batch.json_template.clone(),
+                response_type: batch.response_type.clone(),
+                response_text_path: batch.response_text_path.clone(),
+                language: var_for(vars, &["stt_language", "language"]).unwrap_or_default(),
+                prompt: var_for(vars, &["prompt"]).unwrap_or_default(),
+            };
+            if profile.model.is_empty() {
+                profile.model = var_for(vars, &["model"]).unwrap_or_default();
+            }
+            if profile.api_key.is_empty() {
+                profile.api_key = var_for(vars, &["api_key", "apikey", "key"]).unwrap_or_default();
+            }
+            return Ok(Some(profile));
+        }
+    }
+
+    if !legacy.curl.trim().is_empty() {
+        let mut profile = parse_stt_curl(&legacy.curl)?;
+        if profile.model.is_empty() {
+            profile.model = var_for(vars, &["model"]).unwrap_or_default();
+        }
+        if profile.language.is_empty() {
+            profile.language = var_for(vars, &["stt_language", "language"]).unwrap_or_default();
+        }
+        if profile.api_key.is_empty() || profile.api_key.contains("{{") {
+            profile.api_key = var_for(vars, &["api_key", "apikey", "key"]).unwrap_or_default();
+        }
+        if profile.response_text_path.is_empty() {
+            if let Some(path) = legacy.response_content_path.as_deref() {
+                profile.response_text_path = path.to_string();
+            }
+        }
+        return Ok(Some(profile));
+    }
+
+    if let Some(byok) = legacy.byok.as_ref() {
+        if let Some(base) = byok
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|base| !base.is_empty())
+        {
+            let trimmed_base = base.trim_end_matches('/');
+            let url = if trimmed_base.ends_with("/audio/transcriptions") {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}/audio/transcriptions")
+            };
+            let profile = SttBatchProfileInput {
+                url,
+                api_key: byok
+                    .api_key
+                    .clone()
+                    .or_else(|| var_for(vars, &["api_key"]))
+                    .unwrap_or_default(),
+                model: byok
+                    .model
+                    .clone()
+                    .or_else(|| var_for(vars, &["model"]))
+                    .unwrap_or_default(),
+                auth_type: "header".to_string(),
+                auth_header: "Authorization".to_string(),
+                auth_prefix: "Bearer".to_string(),
+                body_type: "multipart".to_string(),
+                audio_field: "file".to_string(),
+                extra_fields: "model={{MODEL}}".to_string(),
+                response_type: "json".to_string(),
+                response_text_path: legacy
+                    .response_content_path
+                    .clone()
+                    .unwrap_or_else(|| "text".to_string()),
+                ..Default::default()
+            };
+            return Ok(Some(profile));
+        }
+    }
+
+    Ok(None)
+}
+
+pub async fn import_legacy_stt(
+    pool: &SqlitePool,
+    store: &dyn SecretStore,
+    payload: &LegacySttImport,
+) -> Result<LegacySttReport, AppError> {
+    let current = read_import_version(pool).await?;
+    if current >= LEGACY_STT_IMPORT_VERSION {
+        return Ok(LegacySttReport {
+            version: current,
+            already_imported: true,
+            imported: vec![],
+            skipped: vec![],
+            needs_reentry: vec![],
+        });
+    }
+
+    let raw_providers: Vec<Value> = payload
+        .custom_speech_providers
+        .as_deref()
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())
+        .unwrap_or_default();
+    let legacy_vars = parse_variables(payload.stt_provider_variables.as_deref());
+
+    let mut imported = Vec::new();
+    let mut skipped = Vec::new();
+    let mut needs_reentry = Vec::new();
+
+    for (index, value) in raw_providers.iter().enumerate() {
+        let legacy: LegacySttProvider = match serde_json::from_value(value.clone()) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                skipped.push(format!("legacy-stt-{index}"));
+                continue;
+            }
+        };
+        let raw_id = legacy
+            .id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| format!("legacy-stt-{index}"));
+        if providers::get_provider_row(pool, &raw_id).await?.is_some() {
+            skipped.push(raw_id);
+            continue;
+        }
+        let vars = legacy_vars.get(&raw_id).cloned().unwrap_or_default();
+        let mut profile = batch_profile_from_draft(&legacy, &vars)?;
+
+        let stream_settings = legacy
+            .custom_stt
+            .as_ref()
+            .and_then(|c| c.streaming.as_ref())
+            .filter(|s| s.enabled && !s.url.trim().is_empty())
+            .cloned();
+
+        if profile.is_none() && stream_settings.is_none() {
+            skipped.push(raw_id);
+            continue;
+        }
+
+        let mut key: Option<String> = None;
+        if let Some(profile) = profile.as_ref() {
+            key = clean_secret_candidate(&profile.api_key);
+        }
+        if key.is_none() {
+            if let Some(stream) = stream_settings.as_ref() {
+                key = clean_secret_candidate(&stream.api_key);
+            }
+        }
+        if key.is_none() {
+            key = var_for(&vars, &["api_key", "apikey", "key"]);
+        }
+
+        let stream_draft = stream_settings.map(|stream| {
+            let stream_key = if key.is_some() {
+                None
+            } else {
+                clean_secret_candidate(&stream.api_key)
+            };
+            stream.into_draft(&raw_id, stream_key)
+        });
+
+        let origin = profile.as_ref().and_then(profile_origin).or_else(|| {
+            stream_draft
+                .as_ref()
+                .and_then(|draft| crate::secrets::origin_from_url(&draft.base_url))
+        });
+        if let Some(origin) = origin {
+            let binding = secrets::origin_binding(&origin);
+            if let Some(secret) = key.as_deref() {
+                secrets::write_provider_secret(store, &raw_id, secret, &binding)?;
+            }
+        } else if key.is_some() {
+            needs_reentry.push(raw_id.clone());
+        }
+
+        let mut clean_profile = profile.take().unwrap_or_default();
+        clean_profile.api_key.clear();
+        let variables = stt_profile_variables(&clean_profile, stream_draft.as_ref());
+        let row = ProviderRow {
+            id: raw_id.clone(),
+            kind: "stt".to_string(),
+            name: legacy
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| raw_id.clone()),
+            is_custom: true,
+            template: None,
+            variables,
+            supports_images: None,
+            streaming: stream_draft.is_some(),
+            needs_reentry: false,
+            created_at: now_ms(),
+            updated_at: now_ms(),
+        };
+        providers::upsert_provider_row(pool, &row, false).await?;
+        imported.push(raw_id);
+    }
+
+    write_import_version(pool, LEGACY_STT_IMPORT_VERSION).await?;
+    Ok(LegacySttReport {
+        version: LEGACY_STT_IMPORT_VERSION,
+        already_imported: false,
+        imported,
+        skipped,
+        needs_reentry,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{cleanup, test_pool};
+    use crate::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+
+    #[tokio::test]
+    async fn legacy_stt_import_moves_secret_and_is_idempotent() {
+        let (pool, path) = test_pool().await;
+        let store = MemorySecretStore::new();
+        let providers_json = serde_json::json!([
+            {
+                "id": "legacy-stt-1",
+                "name": "Legacy STT",
+                "curl": "",
+                "customStt": {
+                    "batch": {
+                        "enabled": true,
+                        "url": "https://api.example.com/audio/transcriptions",
+                        "apiKey": "legacy-batch-key",
+                        "model": "legacy-model",
+                        "authType": "header",
+                        "authHeader": "Authorization",
+                        "authPrefix": "Bearer",
+                        "bodyType": "multipart",
+                        "audioField": "file",
+                        "extraFields": "model={{MODEL}}",
+                        "responseType": "text",
+                        "responseTextPath": ""
+                    }
+                }
+            },
+            {
+                "id": "legacy-stt-2",
+                "name": "Legacy BYOK",
+                "curl": "",
+                "byok": {
+                    "baseUrl": "https://api.example.com/v1",
+                    "apiKey": "legacy-byok-key",
+                    "model": "byok-model"
+                }
+            }
+        ]);
+        let payload = LegacySttImport {
+            custom_speech_providers: Some(providers_json.to_string()),
+            stt_provider_variables: None,
+            selected_stt_provider: None,
+        };
+
+        let report = import_legacy_stt(&pool, &store, &payload).await.unwrap();
+        assert!(!report.already_imported);
+        assert_eq!(report.imported, vec!["legacy-stt-1", "legacy-stt-2"]);
+
+        let row1 = providers::get_provider_row(&pool, "legacy-stt-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row1.kind, "stt");
+        let serialized = serde_json::to_string(&row1.variables).unwrap();
+        assert!(!serialized.contains("legacy-batch-key"));
+        let profile = super::super::batch_profile_from_variables(&row1.variables).unwrap();
+        assert_eq!(profile.model, "legacy-model");
+        assert_eq!(profile.api_key, "");
+        match read_provider_secret(&store, "legacy-stt-1").unwrap() {
+            SecretState::Bound { secret, .. } => assert_eq!(secret, "legacy-batch-key"),
+            other => panic!("expected bound secret, got {other:?}"),
+        }
+
+        let row2 = providers::get_provider_row(&pool, "legacy-stt-2")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row2.kind, "stt");
+        let serialized2 = serde_json::to_string(&row2.variables).unwrap();
+        assert!(!serialized2.contains("legacy-byok-key"));
+        let profile2 = super::super::batch_profile_from_variables(&row2.variables).unwrap();
+        assert!(profile2.url.ends_with("/audio/transcriptions"));
+        assert_eq!(profile2.api_key, "");
+
+        let rerun = import_legacy_stt(&pool, &store, &payload).await.unwrap();
+        assert!(rerun.already_imported);
+        assert!(rerun.imported.is_empty());
+
+        cleanup(pool, path).await;
+    }
+}

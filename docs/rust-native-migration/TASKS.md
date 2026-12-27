@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter` because WebdriverIO's client treats any command response whose `value` object has truthy `error`/`stackTrace` as a WebDriver error (DeadLetterAudio has an `error` field). OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs, then next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
+- Status: `[~]` slices merged: rust-transcripts + invoke fix 2d5cc2e (CI 52177181437 green), rust-settings 8dda384 (CI 52178185559 green), security-hygiene initial spec 90776b8 (CI 52181305640 green), provider-secrets 6465795 (CI 52186414321 green). Next: F07 cross-window/UI spec (after F07), ai-gateway spec (OC3, after AI02), stt-service (after STT01), security-hygiene final (after SEC)
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -351,7 +351,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, E2E only green.
 
 ### F05 — Switch transcript store and remove SQL capability/plugin from JS
-- Status: `[~]` in progress (FE2, branch `m/11-switch-transcript-store`, cut from latest integration incl. F04)
+- Status: `[x]` merged at 873c58d after CI E2E run 52178367780 both jobs green (Rust transcript adapter over commands, plugin-sql JS dep + sql capability removed, rust-boundary-check + transcript-store parity; 44 guards)
 - Owner: FE2 · Branch: `m/11-switch-transcript-store` · Depends: F04
 - Scope:
   - Replace `transcript-adapter.ts`/`transcript-store.ts` runtime SQL with Rust
@@ -393,7 +393,8 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### F07 — Switch settings/prompts/context UI and cross-window sync to Rust
-- Owner: FE2 · Branch: `m/13-switch-settings` · Depends: F06
+- Status: `[~]` review in progress (OC2, branch `m/13-switch-settings` @ a8abacb; review blockers being fixed: selected-provider string-id persistence, provider-variables to Rust settings, anti-loop effects, mic-consent denied cleanup; integration merge pending)
+- Owner: OC2 (new opencode worker 2) - Branch: `m/13-switch-settings` - Depends: F06 (reassigned from FE2)
 - Scope:
   - `src/lib/rust/settings.ts` + bootstrap hook; replace direct localStorage
     reads/writes for migrated keys in `app.context`, `useSystemPrompts`,
@@ -430,7 +431,7 @@ Rules:
 ## Phase 2 — AI provider and gateway cutover
 
 ### AI01 — AI provider store, keychain, origin binding, legacy AI import
-- Status: `[~]` in progress (RUST1, branch `m/15-ai-provider-secrets`, cut from F06 tip `m/12-settings-store`)
+- Status: `[x]` merged at ebd9997 after CI E2E run 52182800703 both jobs green (secret store OS keychain fail-closed, provider repo with origin binding, provider_list/get/save/delete/copy_secret/import_legacy, legacy AI import scrub; 121 core tests, 44 guards)
 - Owner: RUST1 · Branch: `m/15-ai-provider-secrets` · Depends: F01, F02, F03, F06
 - Scope:
   - `hyperly-core::secrets`: `SecretStore` trait; OS keyring implementation
@@ -453,6 +454,7 @@ Rules:
 - Exit: Rust tests incl. keychain adapter unit/mock; guards, E2E green.
 
 ### AI02 — Rust AI gateway (chat stream, models, connection/vision probes)
+- Status: `[~]` implemented on branch `m/16-ai-gateway` @ 8779006 + 507a348 (RUST1; 138 core tests, 45 guards); review found compile error in ai_commands.rs resolve_saved + model-list URL policy/missing-key checks; RUST1 fixing before push/CI
 - Owner: RUST1 · Branch: `m/16-ai-gateway` · Depends: AI01, F01, F02, F08
 - Scope:
   - `chat_start` with `tauri::ipc::Channel<ChatEvent>`; `chat_cancel` registry;
@@ -510,7 +512,7 @@ Rules:
 ## Phase 3 — STT cutover
 
 ### STT01 — Rust STT service: provider store, batch HTTP, streaming config builder
-- Owner: RUST1 · Branch: `m/19-stt-service` · Depends: F02, AI01, F08
+- Status: `[~]` STT01 implemented on branch `m/19-stt-service` @ 073751c (FE2; 2 commits, 134 core tests, 45 guards); pushed, CI E2E run 52187846834 in progress\\n- Owner: FE2 (freepi worker 2) - Branch: `m/19-stt-service` - Depends: F02, AI01, F08
 - Scope:
   - Extend provider repository for STT custom profiles/BYOK/legacy curl → structured
     batch template; STT secrets keychain + legacy STT import.
@@ -565,6 +567,7 @@ Rules:
 ## Phase 4 — Security lockdown and cleanup
 
 ### SEC01 — Final capabilities/CSP/window authorization/dependency cleanup
+- Status: `[~]` opener slice merged at 90776b8 (CI 52181305640 green); OC3 per-window command authorization slice @ m/26-window-authz pushed, CI run 52187623028 in progress; remainder after AI03/STT02
 - Owner: RUST1 (+ FE2 for opener callers) · Branch: `m/22-security-lockdown`
   · Depends: F05, AI03, STT02
 - Scope:
@@ -586,7 +589,7 @@ Rules:
 - Exit: guards, tsc, Rust, both E2E jobs; manual capability audit recorded.
 
 ### SEC02 — Data retention and clipboard/secret hygiene controls
-- Owner: RUST1 · Branch: `m/23-retention-security` · Depends: F05, AI01, STT01
+- Owner: OC1 (oc worker 1, after SEC01 opener slice; RUST1 keeps AI02/SEC01) - Branch: `m/23-retention-security` - Depends: F05, AI01, STT01 (non-STT slice can land now)
 - Scope:
   - Rust startup retention task + explicit `settings_clear_dead_letter_audio`
     command; UI control in Settings/Audio for clearing dead-letter audio.

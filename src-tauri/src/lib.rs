@@ -1,6 +1,8 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod capture;
+mod command_auth;
 mod db;
+mod external_url;
 mod mic_permission;
 mod shortcuts;
 mod startup;
@@ -19,6 +21,7 @@ mod byok;
 mod custom_stt;
 mod http_guard;
 mod speaker;
+mod stt_commands;
 mod stt_stream;
 #[cfg(test)]
 mod test_support;
@@ -123,8 +126,30 @@ async fn configure_stt_streaming(
     app: tauri::AppHandle,
     config: Option<stt_stream::SttStreamConfig>,
     channel: String,
+    provider_id: Option<String>,
+    variables: Option<std::collections::BTreeMap<String, String>>,
+    draft: Option<hyperly_core::stt::SttStreamDraft>,
 ) -> Result<(), String> {
     validate_stt_channel(&channel)?;
+    // STT01: when no prebuilt config is passed (new frontend path), build the
+    // streaming session in Rust from the shared registry / provider row /
+    // draft-variables instead of trusting a WebView-supplied secret blob.
+    let config = match config {
+        Some(config) => Some(config),
+        None if provider_id.is_some() || draft.is_some() => {
+            let variables = variables.unwrap_or_default();
+            Some(
+                stt_commands::build_stream_config_for_command(
+                    provider_id.as_deref(),
+                    &variables,
+                    None,
+                    draft.as_ref(),
+                )
+                .map_err(|error| error.message)?,
+            )
+        }
+        None => None,
+    };
     let state = app.state::<AudioState>();
     let mut sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
     // Tear down THIS channel's previous session only.
@@ -292,15 +317,24 @@ pub fn run() {
         )
         .manage(AudioState::default())
         .manage(CaptureState::default())
+        .manage(stt_commands::SttCancelState::default())
         .manage(shortcuts::WindowVisibility {
             is_hidden: Mutex::new(false),
         })
         .manage(shortcuts::RegisteredShortcuts::default())
         .manage(shortcuts::MoveWindowState::default())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // Keep the opener plugin state for the Rust `open_external_url`
+            // command, but do not inject its JS anchor-click shim: external
+            // links go through the Rust allowlist command instead.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         // tauri_plugin_updater removed for the personal build.
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init()) // Shell plugin
+        .plugin(tauri_plugin_clipboard_manager::init()) // provider_copy_secret
         // Global shortcut plugin MUST be registered on the builder, BEFORE
         // .setup(): the dashboard webview invokes `update_shortcuts` as soon as
         // it loads, and any earlier global_shortcut() access panics with
@@ -370,6 +404,14 @@ pub fn run() {
             custom_stt::custom_stt_stream_test,
             custom_stt::stt_test_sample_base64,
             custom_stt::transliterate_hinglish,
+            stt_commands::stt_transcribe_batch,
+            stt_commands::stt_cancel_batch,
+            stt_commands::stt_test_batch_draft,
+            stt_commands::stt_test_batch_saved,
+            stt_commands::stt_test_stream_draft,
+            stt_commands::stt_test_stream_saved,
+            stt_commands::stt_import_legacy,
+            stt_commands::stt_provider_save,
             window::set_window_size,
             window::open_dashboard,
             window::open_history_wing,
@@ -378,6 +420,7 @@ pub fn run() {
             window::close_library_wing,
             window::move_window,
             window::log_frontend,
+            external_url::open_external_url,
             capture::capture_to_base64,
             capture::start_screen_capture,
             capture::capture_selected_area,
@@ -429,6 +472,12 @@ pub fn run() {
             db::commands::state_import_legacy,
             db::commands::sync_mic_consent,
             db::commands::open_conversation_in_overlay,
+            db::commands::provider_list,
+            db::commands::provider_get,
+            db::commands::provider_save,
+            db::commands::provider_delete,
+            db::commands::provider_copy_secret,
+            db::commands::provider_import_legacy,
         ])
         .setup(|app| {
             // Remove registrations left by releases that supported autostart.

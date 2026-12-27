@@ -1,0 +1,62 @@
+[
+  {
+    "id": "openai",
+    "curl": "curl https://api.openai.com/v1/chat/completions \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "claude",
+    "curl": "curl https://api.anthropic.com/v1/messages \\\\\n  -H \"x-api-key: {{API_KEY}}\" \\\\\n  -H \"anthropic-version: 2023-06-01\" \\\\\n  -H \"anthropic-dangerous-direct-browser-access: true\" \\\\\n  -H \"content-type: application/json\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"system\": \"{{SYSTEM_PROMPT}}\",\n    \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"{{IMAGE}}\"}}]}],\n    \"max_tokens\": 1024\n  }'",
+    "responseContentPath": "content[0].text",
+    "streaming": true
+  },
+  {
+    "id": "grok",
+    "curl": "curl https://api.x.ai/v1/chat/completions \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "gemini",
+    "curl": "curl \"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions\" \\\\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'}",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "mistral",
+    "curl": "curl https://api.mistral.ai/v1/chat/completions \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": \"data:image/png;base64,{{IMAGE}}\"}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "cohere",
+    "curl": "curl -X POST https://api.cohere.ai/v2/chat \\\\\n    -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n    -H \"Content-Type: application/json\" \\\\\n    -d '{\n      \"model\": \"{{MODEL}}\",\n      \"preamble\": \"{{SYSTEM_PROMPT}}\",\n      \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n    }'",
+    "responseContentPath": "message.content[0].text",
+    "streaming": true
+  },
+  {
+    "id": "groq",
+    "curl": "curl https://api.groq.com/openai/v1/chat/completions \\\n    -H \"Content-Type: application/json\" \\\n    -H \"Authorization: Bearer {{API_KEY}}\" \\\n    -d '{\n      \"model\": \"{{MODEL}}\",\n      \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}],\n      \"temperature\": 1,\n      \"max_completion_tokens\": 8192,\n      \"top_p\": 1,\n      \"stream\": true,\n      \"reasoning_effort\": \"medium\",\n      \"stop\": null\n    }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "perplexity",
+    "curl": "curl -X POST https://api.perplexity.ai/chat/completions \\\\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "openrouter",
+    "curl": "  curl https://openrouter.ai/api/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer {{API_KEY}}\" \\\n  -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  },
+  {
+    "id": "ollama",
+    "curl": "curl -X POST http://localhost:11434/v1/chat/completions \\\\\n    -H \"Authorization: Bearer {{API_KEY}}\" \\\\\n    -H \"Content-Type: application/json\" \\\\\n    -d '{\n    \"model\": \"{{MODEL}}\",\n    \"messages\": [{\"role\": \"system\", \"content\": \"{{SYSTEM_PROMPT}}\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"{{TEXT}}\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,{{IMAGE}}\"}}]}]\n  }'",
+    "responseContentPath": "choices[0].message.content",
+    "streaming": true
+  }
+]
