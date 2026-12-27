@@ -226,7 +226,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` first slice reviewed (e2e/helpers/rust.ts 20 typed wrappers + e2e/test/rust-transcripts.spec.ts); pushed `m/24-e2e-harness-rust-migration` @ f427d26; E2E run 52164131018 in progress; next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
+- Status: `[~]` first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter` because WebdriverIO's client treats any command response whose `value` object has truthy `error`/`stackTrace` as a WebDriver error (DeadLetterAudio has an `error` field). OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs, then next slices rust-settings/ai-gateway/stt-service/security-hygiene after F06/F07/AI/STT
 - Owner: OC1 · Branch: `m/24-e2e-harness-rust-migration` · Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -371,7 +371,7 @@ Rules:
 - Exit: guards, tsc, Rust tests, both E2E jobs.
 
 ### F06 — Rust settings store and legacy state import
-- Status: `[~]` reviewed (settings store + versioned import + commands; 86 core tests, 41 guards per RUST1); pushed `m/12-settings-store` @ 4f43cbf; E2E run 52164407309 queued/running
+- Status: `[x]` merged at 3a0337c after CI E2E run 52164407309 both jobs green (settings store + versioned import + commands; 86 core tests, 41 guards)
 - Owner: RUST1 · Branch: `m/12-settings-store` · Depends: F03
 - Scope:
   - `app_settings` typed API in `hyperly-core`: known keys + schema validation,

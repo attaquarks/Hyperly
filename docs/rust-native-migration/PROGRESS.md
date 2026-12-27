@@ -30,9 +30,10 @@
 
 ## In progress
 ### Current state 2026-12-28 (night)
-- F02 merged 1de3415; F04 merged 0212a4b. F06 reviewed/pushed (`m/12-settings-store` @ 4f43cbf), E2E run 52164407309 queued/running. H01 first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26), E2E run 52164131018 in progress.
-- FE2 assigned F05 (`m/11-switch-transcript-store`) from integration; RUST1 assigned AI01 (`m/15-ai-provider-secrets`) from F06 tip; OC1 on H01 slice 1 -> next H01 slices (rust-settings/ai-gateway/stt-service/security-hygiene) after F06/F07/AI/STT.
-- Integration tip 5a43963 (docs) includes F01-F04, F08s1, Q01-Q06, G01. Do not run local heavy builds/E2E (CI only).
+- F02 merged 1de3415; F04 merged 0212a4b; F06 merged at 3a0337c (pushed) after CI E2E run 52164407309 both jobs green; integration E2E run 52176041382 dispatched to validate merged tree. Integration includes F01-F04, F06, F08s1, Q01-Q06, G01.
+- H01 first slice pushed (`m/24-e2e-harness-rust-migration` @ f427d26); CI run 52164131018 failed only on `transcript_add_dead_letter`: WebdriverIO's client (`node_modules/webdriver` hasErrorResponse) treats any response value with truthy `error`/`stackTrace` as a WebDriver error, so DeadLetterAudio's `error` field is thrown even though Rust succeeded. OC1 fixing shared `e2e/helpers/app.ts` `invoke` to wrap/unwrap DTOs in a container object, then merging origin/migration/rust-native for the next H01 slice (`rust-settings.spec.ts`).
+- FE2 on F05 (`m/11-switch-transcript-store`) has WIP (package/capabilities/transcript-adapter, rust-boundary-check.ts, transcript-store.spec.ts), nudged after Freepi route error. RUST1 on AI01 (`m/15-ai-provider-secrets`) has WIP (secrets.rs, Cargo.toml), nudged after Freepi route error.
+- Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (evening)
 - F02 shared registry MERGED at 1de3415 (E2E run 52162864332 both jobs green).
