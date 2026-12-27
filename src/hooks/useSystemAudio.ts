@@ -305,6 +305,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const micStreamEventAllowed = (): boolean =>
     micStreamingActiveRef.current && Date.now() >= micIgnoreEventsUntilRef.current;
   const stopRequestedRef = useRef<boolean>(false);
+  // True while Stop was pressed during an in-flight STT upload: the engine is
+  // already being stopped, but held/flushed text must wait for that final to
+  // land so the round is sent once. The capture-stopped ack skips its early
+  // flush path while this is set; the landing final applies the deferred stop.
+  const stopDeferredForSttRef = useRef<boolean>(false);
   // Guards the async spawn against a concurrent start.
   const startingRef = useRef<boolean>(false);
   const aecReferenceFeedRef = useRef<AecReferenceFeed | null>(null);
@@ -322,6 +327,24 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     if (feed) setActiveAecReferenceFeed(null);
     if (feed) await feed.close();
   }, []);
+  // Regression guard for the UI/backend capture desync: if the UI is stopped
+  // (capturingRef false) but the backend still owns a capture task, release it
+  // before starting again. The backend's "Capture already running" guard stays
+  // intact for genuine duplicate starts while the UI is capturing.
+  const releaseStaleBackendCapture = useCallback(async () => {
+    try {
+      const backendCapturing = await invoke<boolean>("get_capture_status");
+      if (backendCapturing) {
+        console.warn(
+          "[listen] UI is stopped but backend capture is still active — releasing stale capture"
+        );
+        await stopReferenceTap();
+        await invoke<string>("stop_system_audio_capture");
+      }
+    } catch (err) {
+      console.warn("Stale capture release check failed:", err);
+    }
+  }, [stopReferenceTap]);
 
   // AI-suggested follow-ups, regenerated after each answer.
   const [suggestedFollowUps, setSuggestedFollowUps] = useState<string[]>([]);
@@ -881,6 +904,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           language: config.language ?? null,
           prompt: config.prompt ?? null,
           keywords: config.keywords ?? [],
+          custom: config.custom ?? null,
         },
         channel: "microphone",
       });
@@ -969,6 +993,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             language: streamSessionConfig.language ?? null,
             prompt: streamSessionConfig.prompt ?? null,
             keywords: streamSessionConfig.keywords ?? [],
+            custom: streamSessionConfig.custom ?? null,
           },
           channel: "system",
         });
@@ -1103,6 +1128,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         "system"
       );
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
       pendingSystemRef.current = plan.pending;
 
       if (plan.kind === "hold") {
@@ -1315,8 +1341,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // the dead-letter store, but no text will ever land) or a stop was
           // requested with nothing left in flight. Whatever held text remains
           // must go out now — the session is over.
-          if (stopRequestedRef.current && !engineActiveRef.current) {
+          if (stopRequestedRef.current) {
             stopRequestedRef.current = false;
+            stopDeferredForSttRef.current = false;
             stopFlushSeenRef.current = false;
             const held = pendingSystemRef.current;
             pendingSystemRef.current = "";
@@ -1511,14 +1538,39 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         // for a backend that never emits the event.
         const stopAckUnlisten = await listen("capture-stopped", () => {
           if (disposed) return;
-          if (stopRequestedRef.current && !stopFlushSeenRef.current) {
+          if (
+            stopRequestedRef.current &&
+            !stopDeferredForSttRef.current &&
+            !stopFlushSeenRef.current
+          ) {
             stopRequestedRef.current = false;
-            stopFlushSeenRef.current = false;
+            stopDeferredForSttRef.current = false;
             // Round model: flush BOTH channels' held text — stopAndSend
             // composes the one System block + one User block trip.
             const held = pendingSystemRef.current;
             pendingSystemRef.current = "";
             void stopAndSendRef.current?.(held, "system");
+          }
+          // Backend ended the capture while the UI still thinks it is running
+          // (natural stream end, device loss, or an external stop): sync the
+          // UI to stopped so the next Start can never hit "Capture already
+          // running" against a capture the UI no longer shows.
+          if (capturingRef.current && !stopRequestedRef.current) {
+            console.warn(
+              "[listen] backend capture stopped while UI was capturing — syncing stopped state"
+            );
+            capturingRef.current = false;
+            setCapturing(false);
+            setIsProcessing(false);
+            setLivePartial("");
+            livePartialRef.current = "";
+            partialTrackerRef.current.stop();
+            resetSystemStreamState();
+            engineActiveRef.current = false;
+            stopDeferredForSttRef.current = false;
+            stopFlushSeenRef.current = false;
+            if (micStreamingActiveRef.current) teardownMicStream();
+            void stopReferenceTap();
           }
         });
         if (disposed) {
@@ -2091,8 +2143,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           console.error("Failed to stop capture:", err);
         }
         engineActiveRef.current = false;
+        capturingRef.current = false;
         partialTrackerRef.current.stop();
         stopRequestedRef.current = false;
+        stopDeferredForSttRef.current = false;
         setCapturing(false);
         setIsProcessing(false);
         setLivePartial("");
@@ -2112,8 +2166,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // The engine is stopped (and has flushed); events after this point are
       // stale by definition.
       engineActiveRef.current = false;
+      capturingRef.current = false;
       partialTrackerRef.current.stop();
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
       stopFlushSeenRef.current = false;
 
       setCapturing(false);
@@ -2240,6 +2296,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   }, [submitUserUtterance]);
 
   const startCapture = useCallback(async () => {
+    if (startingRef.current || capturingRef.current) return;
+    startingRef.current = true;
+    let backendStarted = false;
     try {
       setError("");
 
@@ -2269,6 +2328,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       pendingSystemRef.current = "";
       pendingUserRef.current = "";
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
+      stopFlushSeenRef.current = false;
       micConfirmedRef.current = null;
       roundRef.current = 1;
       sessionStartRef.current = Date.now();
@@ -2296,6 +2357,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         vadConfig: currentSpawnVadConfig(),
         deviceId: deviceId,
       });
+      backendStarted = true;
       await startReferenceTap();
       // Open the streaming sessions (system + independent microphone channel)
       // for a streaming provider. Streaming providers never fall back to batch;
@@ -2307,12 +2369,26 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       engineActiveRef.current = true;
       partialTrackerRef.current.stop();
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
       stopFlushSeenRef.current = false;
+      capturingRef.current = true;
       setCapturing(true);
     } catch (err) {
+      if (backendStarted) {
+        try {
+          await stopReferenceTap();
+          await invoke<string>("stop_system_audio_capture");
+        } catch (cleanupErr) {
+          console.warn("Failed to release partially-started capture:", cleanupErr);
+        }
+        engineActiveRef.current = false;
+        capturingRef.current = false;
+      }
       const errorMessage = err instanceof Error ? err.message : String(err);
       setError(errorMessage);
       setIsPopoverOpen(true);
+    } finally {
+      startingRef.current = false;
     }
   }, [vadConfig, selectedAudioDevices.output?.id, startReferenceTap, stopReferenceTap]);
 
@@ -2321,8 +2397,9 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // from explicit gestures: the Start button, the spacebar in Manual /
   // "Auto · On questions", and the global hotkey.
   const startSessionCapture = useCallback(async () => {
-    if (startingRef.current) return;
+    if (startingRef.current || capturingRef.current) return;
     startingRef.current = true;
+    let backendStarted = false;
     try {
       setError("");
 
@@ -2349,10 +2426,18 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           ? selectedAudioDevices.output.id
           : null;
 
+      // A stopped UI must not inherit a backend capture left over from a
+      // deferred/interrupted stop; release it before starting a fresh task.
+      stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
+      stopFlushSeenRef.current = false;
+      await releaseStaleBackendCapture();
+
       await invoke<string>("start_system_audio_capture", {
         vadConfig: currentSpawnVadConfig(),
         deviceId: deviceId,
       });
+      backendStarted = true;
       await startReferenceTap();
       // Open the streaming sessions (system + independent microphone channel)
       // for a streaming provider. Streaming providers never fall back to batch;
@@ -2364,16 +2449,34 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       engineActiveRef.current = true;
       partialTrackerRef.current.stop();
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
       stopFlushSeenRef.current = false;
+      capturingRef.current = true;
       setCapturing(true);
     } catch (err) {
+      if (backendStarted) {
+        try {
+          await stopReferenceTap();
+          await invoke<string>("stop_system_audio_capture");
+        } catch (cleanupErr) {
+          console.warn("Failed to release partially-started capture:", cleanupErr);
+        }
+        engineActiveRef.current = false;
+        capturingRef.current = false;
+      }
       const errorMessage = err instanceof Error ? err.message : String(err);
       setError(errorMessage);
       setIsPopoverOpen(true);
     } finally {
       startingRef.current = false;
     }
-  }, [vadConfig, selectedAudioDevices.output?.id, startReferenceTap]);
+  }, [
+    vadConfig,
+    selectedAudioDevices.output?.id,
+    startReferenceTap,
+    stopReferenceTap,
+    releaseStaleBackendCapture,
+  ]);
 
   const stopCapture = useCallback(async () => {
     try {
@@ -2391,8 +2494,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       await stopReferenceTap();
       await invoke<string>("stop_system_audio_capture");
       engineActiveRef.current = false;
+      capturingRef.current = false;
       partialTrackerRef.current.stop();
       stopRequestedRef.current = false;
+      stopDeferredForSttRef.current = false;
       stopFlushSeenRef.current = false;
 
       // Reset ALL states
@@ -2426,75 +2531,73 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // covers the case where the VAD was NOT mid-utterance: no flush will ever
   // arrive, so the held text is sent directly instead of stranding.
   const manualStopAndSend = useCallback(async () => {
-    if (!capturingRef.current) return;
-
-    if (sttInFlightRef.current) {
-      // A finalized utterance is mid-STT. Its landing applies the stop
-      // (planUtterance's stop-and-send), which stops the engine — whose
-      // flush then lands and is sent by the late-final rule. The UI unlocks
-      // here (capturing=false); the transcript's processing state stays
-      // honest about the STT round that is running.
-      stopRequestedRef.current = true;
-      setCapturing(false);
-      return;
-    }
-
-    // Nothing is mid-STT. Freeze partials FIRST: from here every partial
-    // response describes audio the engine is about to flush as a final, so
-    // applying one would resurface words the final will also carry.
-    // Streaming mode: the WS is torn down at stop, so the provider's final
-    // for the unfinalized tail will NEVER arrive — fold the live tail into
-    // the held text instead of losing it.
-    if (streamingActiveRef.current) {
-      const tail = partialTrackerRef.current.current();
-      if (tail.trim()) {
-        // The live tail is room audio — it folds into the System block.
-        pendingSystemRef.current = pendingSystemRef.current
-          ? `${pendingSystemRef.current} ${tail}`
-          : tail;
-      }
-    }
-    partialTrackerRef.current.stop();
-    resetSystemStreamState();
-    // Cancel the in-flight delta-partial upload: its audio is flushed as a
-    // final anyway, and aborting frees the connection for the flush.
-    partialAbortRef.current?.abort();
-    partialAbortRef.current = null;
-    setLivePartial("");
-    livePartialRef.current = "";
-    stopRequestedRef.current = true;
-    stopFlushSeenRef.current = false;
-
-    // LIVE MIC: flush assembled words into the round composite (held, not
-    // dispatched) and close the mic channel with the capture.
-    if (micStreamingActiveRef.current) {
-      flushMicUtterance(true);
-      teardownMicStream();
-    }
-
-    await stopReferenceTap();
+    if (!capturingRef.current || startingRef.current) return;
+    startingRef.current = true;
+    const deferredForStt = sttInFlightRef.current;
     try {
-      await invoke<string>("stop_system_audio_capture");
-    } catch (err) {
-      console.error("Failed to stop capture:", err);
-    }
-    // The engine is stopped; any flush was emitted before the invoke
-    // resolved. Only now does the UI state flip — the flush event can never
-    // be dropped by a render race.
-    setCapturing(false);
-    setIsProcessing(false);
-
-    // Grace window for the flushed final to arrive. If none did, the VAD was
-    // not mid-utterance and nothing more will come: send the held text.
-    window.setTimeout(() => {
-      if (stopRequestedRef.current && !stopFlushSeenRef.current) {
-        stopRequestedRef.current = false;
-        stopFlushSeenRef.current = false;
-        const held = pendingSystemRef.current;
-        pendingSystemRef.current = "";
-        void stopAndSendRef.current?.(held, "system");
+      // Freeze partials FIRST: from here every partial response describes
+      // audio the engine is about to flush as a final, so applying one would
+      // resurface words the final will also carry. Streaming mode: the WS is
+      // torn down at stop, so fold the live tail into the held text instead.
+      if (streamingActiveRef.current) {
+        const tail = partialTrackerRef.current.current();
+        if (tail.trim()) {
+          pendingSystemRef.current = pendingSystemRef.current
+            ? `${pendingSystemRef.current} ${tail}`
+            : tail;
+        }
       }
-    }, 600);
+      partialTrackerRef.current.stop();
+      resetSystemStreamState();
+      // Cancel the in-flight delta-partial upload: its audio is flushed as a
+      // final anyway, and aborting frees the connection for the flush.
+      partialAbortRef.current?.abort();
+      partialAbortRef.current = null;
+      setLivePartial("");
+      livePartialRef.current = "";
+      stopRequestedRef.current = true;
+      stopFlushSeenRef.current = false;
+      stopDeferredForSttRef.current = deferredForStt;
+
+      // LIVE MIC: flush assembled words into the round composite (held, not
+      // dispatched) and close the mic channel with the capture.
+      if (micStreamingActiveRef.current) {
+        flushMicUtterance(true);
+        teardownMicStream();
+      }
+
+      // Stop the engine IMMEDIATELY in both cases. When a final is mid-STT we
+      // still release the backend capture here; the deferred send waits for
+      // that final (stopDeferredForSttRef) instead of leaving the backend
+      // capturing while the UI already shows stopped — the old desync that
+      // made the next Start fail with "Capture already running".
+      await stopReferenceTap();
+      try {
+        await invoke<string>("stop_system_audio_capture");
+      } catch (err) {
+        console.error("Failed to stop capture:", err);
+      }
+      capturingRef.current = false;
+      setCapturing(false);
+      setIsProcessing(false);
+
+      if (!deferredForStt) {
+        // Grace window for the flushed final to arrive. If none did, the VAD
+        // was not mid-utterance and nothing more will come: send the held text.
+        window.setTimeout(() => {
+          if (stopRequestedRef.current && !stopFlushSeenRef.current) {
+            stopRequestedRef.current = false;
+            stopDeferredForSttRef.current = false;
+            stopFlushSeenRef.current = false;
+            const held = pendingSystemRef.current;
+            pendingSystemRef.current = "";
+            void stopAndSendRef.current?.(held, "system");
+          }
+        }, 600);
+      }
+    } finally {
+      startingRef.current = false;
+    }
   }, [stopAndSend, stopReferenceTap]);
 
   const handleSetup = useCallback(async () => {

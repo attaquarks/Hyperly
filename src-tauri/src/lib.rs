@@ -6,6 +6,7 @@ mod shortcuts;
 mod startup;
 mod window;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicU64;
 use tauri::{Emitter, Manager};
 #[cfg(target_os = "macos")]
 use tauri::{AppHandle, WebviewWindow};
@@ -36,6 +37,12 @@ pub struct AudioState {
     /// which is what truncated the transcript the LLM received. Aborting
     /// remains the backstop for a stalled stream.
     stop_requested: Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes start/stop so a stop that is waiting for the old task can
+    /// never let a new start slip in and then clear the new task's state.
+    capture_lifecycle: Arc<tokio::sync::Mutex<()>>,
+    /// Monotonic id for the active capture task; a stale task's cleanup only
+    /// clears backend state when its generation still owns the capture.
+    capture_generation: Arc<AtomicU64>,
     /// The live streaming-STT sessions (Tier 2), keyed by CHANNEL
     /// ("system" | "microphone"). Each channel owns an independent
     /// WebSocket/task/forwarder: starting, stopping or failing one must never

@@ -70,6 +70,7 @@ export const useMicSttStream = ({
         config.language ?? "",
         config.prompt ?? "",
         (config.keywords ?? []).join(","),
+        JSON.stringify(config.custom ?? null),
       ].join("|")
     : "";
 
@@ -167,6 +168,7 @@ export const useMicSttStream = ({
             language: config.language ?? null,
             prompt: config.prompt ?? null,
             keywords: config.keywords ?? [],
+            custom: config.custom ?? null,
           },
           channel: "microphone",
         });

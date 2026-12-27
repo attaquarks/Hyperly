@@ -64,17 +64,30 @@ pub async fn start_system_audio_capture(
     device_id: Option<String>,
 ) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
+    let _lifecycle = state.capture_lifecycle.lock().await;
 
-    // Check if already capturing (atomic check)
+    // Check if already capturing. Keep this guard: it is the duplicate-capture
+    // safety net; the frontend never starts twice, and a stale capture is
+    // released before start instead of bypassing this check.
     {
-        let guard = state
+        let task_running = state
             .stream_task
             .lock()
-            .map_err(|e| format!("Failed to acquire lock: {}", e))?;
-
-        if guard.is_some() {
+            .map_err(|e| format!("Failed to acquire lock: {}", e))?
+            .is_some();
+        if task_running {
             warn!("Capture already running");
             return Err("Capture already running".to_string());
+        }
+        // No live task owns the flag: clear a stale flag left by an old task
+        // instead of refusing the new start. The duplicate guard above stays
+        // authoritative while a task is genuinely running.
+        let mut flag = state
+            .is_capturing
+            .lock()
+            .map_err(|e| format!("Failed to read capturing state: {}", e))?;
+        if *flag {
+            *flag = false;
         }
     }
 
@@ -124,6 +137,13 @@ pub async fn start_system_audio_capture(
         .capture_sample_rate
         .lock()
         .map_err(|e| format!("Failed to store capture sample rate: {}", e))? = Some(sr);
+    state
+        .stop_requested
+        .store(false, std::sync::atomic::Ordering::Release);
+    let generation = state
+        .capture_generation
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
 
     // Emit capture started event
     let _ = app_clone.emit("capture-started", sr);
@@ -138,14 +158,22 @@ pub async fn start_system_audio_capture(
         }
 
         let state = app_clone.state::<crate::AudioState>();
-        stop_reference_tap(&state);
-        if let Ok(mut sample_rate) = state.capture_sample_rate.lock() {
-            *sample_rate = None;
-        }
+        // A stale task must never clear the state of a newer capture.
+        if state
+            .capture_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            == generation
         {
+            stop_reference_tap(&state);
+            if let Ok(mut sample_rate) = state.capture_sample_rate.lock() {
+                *sample_rate = None;
+            }
             if let Ok(mut guard) = state.stream_task.lock() {
                 *guard = None;
-            };
+            }
+            if let Ok(mut capturing) = state.is_capturing.lock() {
+                *capturing = false;
+            }
         }
     });
 
@@ -976,6 +1004,9 @@ fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, Stri
 #[tauri::command]
 pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
+    // Serialize with start: a new start waits until this stop has fully
+    // released the old task and state, so it can never be cleared by it.
+    let _lifecycle = state.capture_lifecycle.lock().await;
 
     // Cooperative stop FIRST: the VAD loop checks the flag per chunk and
     // flushes the in-flight utterance before exiting, so the tail the user
@@ -1171,11 +1202,17 @@ pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), 
 #[tauri::command]
 pub async fn get_capture_status(app: AppHandle) -> Result<bool, String> {
     let state = app.state::<crate::AudioState>();
-    let is_capturing = *state
+    let _lifecycle = state.capture_lifecycle.lock().await;
+    let task_running = state
+        .stream_task
+        .lock()
+        .map_err(|e| format!("Failed to get capture status: {}", e))?
+        .is_some();
+    let flag_set = *state
         .is_capturing
         .lock()
         .map_err(|e| format!("Failed to get capture status: {}", e))?;
-    Ok(is_capturing)
+    Ok(task_running || flag_set)
 }
 
 #[tauri::command]
