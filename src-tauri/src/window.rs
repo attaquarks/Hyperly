@@ -159,50 +159,6 @@ pub async fn open_dashboard(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn toggle_dashboard(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(dashboard_window) = app.get_webview_window("dashboard") {
-        match dashboard_window.is_visible() {
-            Ok(true) => {
-                // Window is visible, hide it
-                #[cfg(target_os = "windows")]
-                if let Some(w) = app.get_webview_window("dashboard") {
-                    crate::win_activation::set_capture_protection(&w, false);
-                }
-                dashboard_window
-                    .hide()
-                    .map_err(|e| format!("Failed to hide dashboard window: {}", e))?;
-            }
-            Ok(false) => {
-                // Window is hidden, show and focus it. `unminimize` is what
-                // actually raises a minimized window: `show()` alone leaves a
-                // minimized dashboard behind the overlay, unfocused, so the
-                // user has to click it (D6).
-                dashboard_window
-                    .show()
-                    .map_err(|e| format!("Failed to show dashboard window: {}", e))?;
-                dashboard_window.unminimize().map_err(|e| {
-                    format!("Failed to unminimize dashboard window: {}", e)
-                })?;
-                dashboard_window
-                    .set_focus()
-                    .map_err(|e| format!("Failed to focus dashboard window: {}", e))?;
-                // Protection ON while visible (stealth rule).
-                #[cfg(target_os = "windows")]
-                crate::win_activation::set_capture_protection(&dashboard_window, true);
-            }
-            Err(e) => {
-                return Err(format!("Failed to check dashboard visibility: {}", e));
-            }
-        }
-    } else {
-        // Window doesn't exist, create and show it
-        show_dashboard_window(&app)?;
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
 pub fn move_window(app: tauri::AppHandle, direction: String, step: i32) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         let current_pos = window

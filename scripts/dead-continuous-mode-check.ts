@@ -191,13 +191,16 @@ check(
   () => "the one-second/ two-second gate around the partial emit was removed too"
 );
 
+// Q05 deliberately removed the dead manual-stop path: the `manual_stop_continuous`
+// command had no caller and its event/listener existed only for that command.
+// The capture stop signal is the shared cooperative `stop_requested` flag now.
 const manualStopListened = rust.includes('"manual-stop-continuous"');
 const manualStopCommand = /fn manual_stop_continuous/.test(rust);
 check(
-  "`manual-stop-continuous` still has both its listener and its command",
-  manualStopListened && manualStopCommand,
+  "`manual-stop-continuous` command and event are absent (dead path removed)",
+  !manualStopListened && !manualStopCommand,
   () =>
-    `manual stop wiring broke (listen=${manualStopListened}, command=${manualStopCommand})`
+    `dead manual stop path is back (listen=${manualStopListened}, command=${manualStopCommand})`
 );
 
 check(
@@ -241,8 +244,8 @@ if (failures.length === 0) {
   console.log(
     "PASS - vestigial continuous mode is gone: the dead states, callbacks,\n" +
       "       listeners and panel are removed, the three orphaned events are no\n" +
-      "       longer emitted, and the partial-transcript, manual-stop and\n" +
-      "       capture start/stop paths that shared that code are still wired."
+      "       longer emitted, the dead manual-stop command/event is absent, and\n" +
+      "       the partial-transcript and capture start/stop paths are still wired."
   );
   process.exit(0);
 }

@@ -207,10 +207,12 @@ const assert = (condition: boolean, message: string): void => {
     );
   }
   const windowRust = code(readRel("src-tauri/src/window.rs"));
+  // NOTE: the unused `toggle_dashboard` Tauri command was removed in Q05; the
+  // live dashboard toggle is `handle_toggle_dashboard` in shortcuts.rs (checked
+  // in the hideSites loop above).
   for (const fnName of [
     "hide_history_wing_with_main",
     "close_history_wing",
-    "toggle_dashboard",
     "setup_dashboard_close_handler",
     "show_dashboard_window",
     "restore_history_wing_with_main",
