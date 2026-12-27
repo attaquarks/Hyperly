@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { subscribeSettingsChanged } from "@/lib/rust/settings-sync";
 import {
   Button,
   Card,
@@ -35,9 +36,14 @@ export const PersonalContext = () => {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [preview, setPreview] = useState<string>("");
 
-  // Load on mount
+  // Load on mount, and refresh whenever another window changes settings.
   useEffect(() => {
-    setText(getPersonalContext());
+    const reload = () => {
+      setText(getPersonalContext());
+      setEnabled(isInterviewContextEnabled());
+    };
+    reload();
+    return subscribeSettingsChanged(reload);
   }, []);
 
   // Keep the preview in sync so the user can see what the AI actually
