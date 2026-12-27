@@ -1,4 +1,5 @@
 import { safeLocalStorage } from "../storage/helper.ts";
+import { STORAGE_KEYS } from "../../config/constants.ts";
 
 export type AecStatus =
   | { state: "off" }
@@ -20,7 +21,7 @@ export interface MicAecSession {
   dispose: () => void;
 }
 
-export const AEC_ENABLED_STORAGE_KEY = "hyperly.aec.enabled";
+export const AEC_ENABLED_STORAGE_KEY = STORAGE_KEYS.AEC_ENABLED;
 export const DEFAULT_AEC_ENABLED = true;
 
 export const readAecEnabled = (): boolean => {
