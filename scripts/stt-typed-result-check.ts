@@ -671,7 +671,7 @@ const readSource = (relPath: string) => readFileSync(join(ROOT, relPath), "utf8"
 const sttSource = readSource("src/lib/functions/stt.function.ts");
 const aiSource = readSource("src/lib/functions/ai-response.function.ts");
 const modelsSource = readSource("src/lib/functions/fetch-models.function.ts");
-const constantsSource = readSource("src/config/stt.constants.ts");
+const constantsSource = readSource("src-tauri/shared/stt-providers.json");
 
 const bannedYields: Array<[string, RegExp]> = [
   ["network error", /yield\s+`Network error/],
@@ -746,8 +746,13 @@ check(
 
 check(
   "the job APIs no longer declare a job id as a transcript path",
-  !/responseContentPath:\s*"job\.id"/.test(constantsSource) &&
-    !/responseContentPath:\s*"id"/.test(constantsSource),
+  !/"responseContentPath"\s*:\s*"job\.id"/.test(constantsSource) &&
+    !/"responseContentPath"\s*:\s*"id"/.test(constantsSource) &&
+    providers.every(
+      (provider) =>
+        provider.responseContentPath !== "job.id" &&
+        provider.responseContentPath !== "id"
+    ),
   () => "a job id is still configured as a transcript path"
 );
 

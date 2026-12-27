@@ -1,3 +1,5 @@
+import sttRegistryData from "../../src-tauri/shared/stt-providers.json" with { type: "json" };
+
 /**
  * Built-in speech-to-text providers.
  *
@@ -9,68 +11,18 @@
  * Groq Whisper is the only batch provider: its single multipart POST
  * (`response_format=text`) is its only endpoint, and it has no streaming
  * adapter.
+ *
+ * Data lives in `src-tauri/shared/stt-providers.json` so Rust and TypeScript
+ * read the same registry.
  */
-export const SPEECH_TO_TEXT_PROVIDERS = [
-  {
-    id: "deepgram-stt",
-    name: "Deepgram",
-    curl: "",
-    streamingBaseUrl: "https://api.deepgram.com",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "elevenlabs-stt",
-    name: "ElevenLabs",
-    curl: "",
-    streamingBaseUrl: "https://api.elevenlabs.io",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "openai-whisper",
-    name: "OpenAI",
-    curl: "",
-    streamingBaseUrl: "https://api.openai.com",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "assemblyai-stt",
-    name: "AssemblyAI",
-    curl: "",
-    streamingBaseUrl: "https://streaming.assemblyai.com",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "gemini-stt",
-    name: "Gemini Live",
-    curl: "",
-    streamingBaseUrl: "https://generativelanguage.googleapis.com",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "sarvam-stt",
-    name: "Sarvam AI",
-    curl: "",
-    streamingBaseUrl: "https://api.sarvam.ai",
-    responseContentPath: "",
-    streaming: true,
-  },
-  {
-    id: "groq",
-    name: "Groq Whisper",
-    curl: `curl -X POST https://api.groq.com/openai/v1/audio/transcriptions \\
-      -H "Authorization: bearer {{API_KEY}}" \\
-      -F "file={{AUDIO}}" \\
-      -F model={{MODEL}} \\
-      -F "language={{LANGUAGE}}" \\
-      -F "prompt={{PROMPT}}" \\
-      -F temperature=0 \\
-      -F response_format=text`,
-    responseContentPath: "text",
-    streaming: false,
-  },
-];
+export interface SpeechToTextProvider {
+  id: string;
+  name: string;
+  curl: string;
+  streamingBaseUrl?: string;
+  responseContentPath: string;
+  streaming: boolean;
+}
+
+export const SPEECH_TO_TEXT_PROVIDERS: SpeechToTextProvider[] =
+  sttRegistryData.providers as SpeechToTextProvider[];
