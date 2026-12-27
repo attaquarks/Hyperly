@@ -34,17 +34,40 @@ const focusDashboardWindow = async (): Promise<void> => {
     async () => {
       for (const handle of await browser.getWindowHandles()) {
         await browser.switchToWindow(handle);
+        const title = await browser.getTitle();
         const url = await browser.getUrl();
-        if (url.includes("/chats")) return true;
+        if (
+          title.includes("Dashboard") ||
+          url.includes("/chats") ||
+          url.includes("/dev-space") ||
+          url.includes("/dashboard")
+        ) {
+          return true;
+        }
       }
       return false;
     },
     {
       timeout: 20_000,
-      timeoutMsg: "dashboard window (loading /chats) was not available",
+      timeoutMsg: "dashboard window (title 'Hyperly - Dashboard') was not available",
     }
   );
 };
+
+after(async () => {
+  // Leave the dashboard on its default /chats route so later specs (smoke)
+  // can still identify the main overlay window by URL.
+  try {
+    await focusDashboardWindow();
+    const chatsNav = await $('//button[contains(normalize-space(.), "Chats")]');
+    if (await chatsNav.isExisting()) {
+      await chatsNav.click();
+      await browser.pause(400);
+    }
+  } catch {
+    // Best-effort cleanup; a failure here is reported by the failing test.
+  }
+});
 
 const openAiProviderPage = async (): Promise<void> => {
   await focusDashboardWindow();
