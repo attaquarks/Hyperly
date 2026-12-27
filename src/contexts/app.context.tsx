@@ -407,12 +407,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   // Cosmetic prefs left local by F06 still use the storage-event bridge.
-  useEffect(() => {
-    return watchCosmeticStorageEvents(
+  // STORAGE_KEYS.CUSTOMIZABLE / SUPPORTS_IMAGES are intentionally local.
+  useEffect(() =>
+    watchCosmeticStorageEvents(
       () => loadDataRef.current(),
       (value) => setSupportsImagesState(value)
-    );
-  }, []);
+    ), []);
 
   // Check if the current AI provider/model supports images: an explicit
   // provider capability wins, then a per-model override from the dashboard's

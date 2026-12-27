@@ -208,10 +208,10 @@ expect(
 );
 expect(
   /resolveSavedAiSelection\(/.test(appContext) &&
-    /safeLocalStorage\.removeItem\(STORAGE_KEYS\.SELECTED_AI_PROVIDER\)/.test(
+    /void setSetting\(SETTINGS_KEYS\.SELECTED_AI_PROVIDER, ""\)/.test(
       appContext
     ) &&
-    /safeLocalStorage\.removeItem\(STORAGE_KEYS\.SELECTED_STT_PROVIDER\)/.test(
+    /void setSetting\(SETTINGS_KEYS\.SELECTED_STT_PROVIDER, ""\)/.test(
       appContext
     ),
   "app.context",

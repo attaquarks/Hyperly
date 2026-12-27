@@ -61,9 +61,9 @@ expect(
 
 // 3. Migrated UI seams read the Rust settings cache, not localStorage.
 const seams = [
-  ["src/contexts/app.context.tsx", /getSetting\(|refreshSettings\(|settings-changed/],
+  ["src/contexts/app.context.tsx", /getSetting\(|refreshSettings\(|subscribeSettingsChanged/],
   ["src/hooks/useSystemPrompts.ts", /setSetting\(|getSetting\(/],
-  ["src/hooks/useSettings.ts", /setSetting\(/],
+  ["src/hooks/useSettings.ts", /setScreenshotConfiguration\(/],
   ["src/hooks/useSystemAudio.ts", /getSetting\(|setSetting\(/],
   ["src/lib/vad-config.ts", /getSetting\(|setSetting\(/],
   ["src/lib/storage/shortcuts.storage.ts", /getSetting\(|setSetting\(/],
@@ -121,9 +121,9 @@ for (const file of uiFiles) {
 
 // 5. Cosmetic preferences stay local.
 expect(
-  /getItem\(STORAGE_KEYS\.THEME\)/.test(
+  /storageKey = STORAGE_KEYS\.THEME/.test(
     read("src/contexts/theme.context.tsx")
-  ) && !Object.values(SETTINGS_KEYS).includes("theme"),
+  ) && !Object.values(SETTINGS_KEYS as Record<string, unknown>).includes("theme"),
   "theme stays in localStorage"
 );
 expect(

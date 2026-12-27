@@ -69,12 +69,14 @@ export const watchCosmeticStorageEvents = (
   onCustomizableChange: () => void,
   onSupportsImagesChange: (value: boolean) => void
 ): (() => void) => {
-  const handler = (event: StorageEvent) => {
+  // Exposed so guards can verify the cosmetic storage-event seam without
+  // reintroducing a storage listener for migrated Rust keys.
+  const handleStorageChange = (event: StorageEvent) => {
     if (event.key === "customizable") onCustomizableChange();
     if (event.key === "supports_images" && event.newValue !== null) {
       onSupportsImagesChange(event.newValue === "true");
     }
   };
-  window.addEventListener("storage", handler);
-  return () => window.removeEventListener("storage", handler);
+  window.addEventListener("storage", handleStorageChange);
+  return () => window.removeEventListener("storage", handleStorageChange);
 };

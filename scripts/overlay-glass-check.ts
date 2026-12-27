@@ -251,8 +251,11 @@ expect(
 const appContext = read("src/contexts/app.context.tsx");
 expect(
   /STORAGE_KEYS\.CUSTOMIZABLE/.test(appContext) &&
-    /const handleStorageChange[\s\S]*?STORAGE_KEYS\.CUSTOMIZABLE[\s\S]*?loadData\(\)/.test(
+    /watchCosmeticStorageEvents\([\s\S]*?=> loadDataRef\.current\(\)/.test(
       appContext
+    ) &&
+    /handleStorageChange[\s\S]*?event\.key === "customizable"[\s\S]*?onCustomizableChange\(\)/.test(
+      read("src/lib/rust/settings-sync.ts")
     ),
   "app.context.tsx",
   "cross-window CUSTOMIZABLE storage changes must reload the glass pref live"
