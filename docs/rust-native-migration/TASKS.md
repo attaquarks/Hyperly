@@ -172,7 +172,8 @@ Rules:
     only if signatures change.
 - Exit: all guards including new ones, tsc, cargo tests, E2E green.
 
-### Q05 — Rust dead code, panic removal, log/capture/icon event fixes
+### Q05 - Rust dead code, panic removal, log/capture/icon event fixes
+- Status: `[~]` reviewed locally (cargo 37/30/71 pass; guards 34/35 with only env aec timing flake; guard changes deliberate); pushed `m/05-rust-cleanup` @ 4792216; E2E run 52151426867 in progress
 - Owner: RUST1 · Branch: `m/05-rust-cleanup` · Depends: Q03
 - Scope:
   - Remove registered unused commands `manual_stop_continuous`,
@@ -355,6 +356,7 @@ Rules:
 - Exit: guards incl. updated, tsc, Rust tests, E2E both jobs.
 
 ### F08 — Rust prompt composer
+- Status: `[~]` started (RUST1, branch `m/14-rust-prompt-composer`, pure `hyperly-core::ai::prompt` composer only; settings wiring waits for F06)
 - Owner: RUST1 · Branch: `m/14-rust-prompt-composer` · Depends: F06
 - Scope:
   - Move `composeEnhancedSystemPrompt` order into `hyperly-core::ai::prompt`:
