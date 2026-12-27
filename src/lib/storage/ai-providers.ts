@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "@/config";
+import { getSetting, setSetting, SETTINGS_KEYS } from "@/lib/rust/settings";
 import { TYPE_PROVIDER } from "@/types";
 import { visionOverrideKey, type VisionOverrides } from "../provider-vision";
 
@@ -70,25 +70,15 @@ export function updateCustomAiProvider(
 }
 
 export function getVisionOverrides(): VisionOverrides {
-  try {
-    if (typeof window === "undefined") return {};
-    const saved = localStorage.getItem(
-      STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES
-    );
-    if (!saved) return {};
-    const parsed = JSON.parse(saved);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
-    }
-    const overrides: VisionOverrides = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === "boolean") overrides[key] = value;
-    }
-    return overrides;
-  } catch (error) {
-    console.error("Error retrieving vision overrides:", error);
+  const saved = getSetting<unknown>(SETTINGS_KEYS.VISION_OVERRIDES, {});
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
     return {};
   }
+  const overrides: VisionOverrides = {};
+  for (const [key, value] of Object.entries(saved)) {
+    if (typeof value === "boolean") overrides[key] = value;
+  }
+  return overrides;
 }
 
 export function setVisionOverride(
@@ -101,16 +91,7 @@ export function setVisionOverride(
     ...overrides,
     [visionOverrideKey(providerId, model)]: supported,
   };
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(
-        STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES,
-        JSON.stringify(next)
-      );
-    }
-  } catch (error) {
-    console.error("Error saving vision override:", error);
-  }
+  void setSetting(SETTINGS_KEYS.VISION_OVERRIDES, next);
   return next;
 }
 
@@ -134,18 +115,7 @@ export function removeVisionOverridesForProvider(
     }
     next[key] = value;
   }
-  if (changed) {
-    try {
-      if (typeof window !== "undefined") {
-        localStorage.setItem(
-          STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES,
-          JSON.stringify(next)
-        );
-      }
-    } catch (error) {
-      console.error("Error removing vision overrides:", error);
-    }
-  }
+  if (changed) void setSetting(SETTINGS_KEYS.VISION_OVERRIDES, next);
   return next;
 }
 

@@ -1,5 +1,5 @@
-import { safeLocalStorage } from "../storage/helper.ts";
 import { STORAGE_KEYS } from "../../config/constants.ts";
+import { getSetting, setSetting, SETTINGS_KEYS } from "../rust/settings.ts";
 
 export type AecStatus =
   | { state: "off" }
@@ -24,14 +24,11 @@ export interface MicAecSession {
 export const AEC_ENABLED_STORAGE_KEY = STORAGE_KEYS.AEC_ENABLED;
 export const DEFAULT_AEC_ENABLED = true;
 
-export const readAecEnabled = (): boolean => {
-  const stored = safeLocalStorage.getItem(AEC_ENABLED_STORAGE_KEY);
-  if (stored === null) return DEFAULT_AEC_ENABLED;
-  return stored === "true";
-};
+export const readAecEnabled = (): boolean =>
+  getSetting(SETTINGS_KEYS.AEC_ENABLED, DEFAULT_AEC_ENABLED);
 
 export const writeAecEnabled = (enabled: boolean): void => {
-  safeLocalStorage.setItem(AEC_ENABLED_STORAGE_KEY, String(enabled));
+  void setSetting(SETTINGS_KEYS.AEC_ENABLED, enabled);
 };
 
 export { createMicAec } from "./mic-aec.ts";

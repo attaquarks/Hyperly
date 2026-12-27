@@ -1,58 +1,32 @@
-import { STORAGE_KEYS, DEFAULT_PERSONAL_CONTEXT } from "@/config";
+import { DEFAULT_PERSONAL_CONTEXT } from "@/config";
+import {
+  getSetting,
+  setSetting,
+  SETTINGS_KEYS,
+} from "@/lib/rust/settings";
 
 /**
- * Get the personal context from localStorage.
+ * Get the personal context from the Rust settings store.
  * Returns the default template if no context is set yet.
  */
-export const getPersonalContext = (): string => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEYS.PERSONAL_CONTEXT);
-    if (stored !== null) {
-      return stored;
-    }
-    return DEFAULT_PERSONAL_CONTEXT;
-  } catch (error) {
-    console.error("Failed to read personal context:", error);
-    return DEFAULT_PERSONAL_CONTEXT;
-  }
-};
+export const getPersonalContext = (): string =>
+  getSetting<string>(SETTINGS_KEYS.PERSONAL_CONTEXT, DEFAULT_PERSONAL_CONTEXT);
 
 /**
- * Persist the personal context to localStorage.
+ * Persist the personal context to the Rust settings store.
  */
 export const setPersonalContext = (text: string): void => {
-  try {
-    localStorage.setItem(STORAGE_KEYS.PERSONAL_CONTEXT, text);
-  } catch (error) {
-    console.error("Failed to save personal context:", error);
-  }
+  void setSetting(SETTINGS_KEYS.PERSONAL_CONTEXT, text);
 };
 
 /**
  * Whether the personal context should be prepended to every AI request.
  */
-export const isInterviewContextEnabled = (): boolean => {
-  try {
-    const stored = localStorage.getItem(
-      STORAGE_KEYS.INTERVIEW_CONTEXT_ENABLED
-    );
-    // Default to true so the feature "just works" out of the box.
-    if (stored === null) return true;
-    return stored === "true";
-  } catch (error) {
-    return true;
-  }
-};
+export const isInterviewContextEnabled = (): boolean =>
+  getSetting<boolean>(SETTINGS_KEYS.INTERVIEW_CONTEXT_ENABLED, true);
 
 export const setInterviewContextEnabled = (enabled: boolean): void => {
-  try {
-    localStorage.setItem(
-      STORAGE_KEYS.INTERVIEW_CONTEXT_ENABLED,
-      String(enabled)
-    );
-  } catch (error) {
-    console.error("Failed to save interview context toggle:", error);
-  }
+  void setSetting(SETTINGS_KEYS.INTERVIEW_CONTEXT_ENABLED, enabled);
 };
 
 /**

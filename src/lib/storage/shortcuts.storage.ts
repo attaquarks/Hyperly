@@ -6,6 +6,7 @@ import {
   ShortcutAction,
 } from "@/types";
 import { getPlatform } from "@/lib";
+import { getSetting, setSetting, SETTINGS_KEYS } from "@/lib/rust/settings";
 
 /**
  * Get platform-specific default key for a shortcut action
@@ -44,21 +45,20 @@ export const getDefaultShortcutsConfig = (): ShortcutsConfig => {
 };
 
 /**
- * Get shortcuts configuration from localStorage
+ * Get shortcuts configuration from the Rust settings store
  */
 export const getShortcutsConfig = (): ShortcutsConfig => {
   try {
-    const stored = localStorage.getItem(STORAGE_KEYS.SHORTCUTS);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      // Merge with defaults to ensure all default actions are present
-      const defaults = getDefaultShortcutsConfig();
-      return {
-        bindings: { ...defaults.bindings, ...parsed.bindings },
-        customActions: parsed.customActions || [],
-      };
-    }
-    return getDefaultShortcutsConfig();
+    const parsed = getSetting<Partial<ShortcutsConfig>>(
+      SETTINGS_KEYS.SHORTCUTS,
+      {}
+    );
+    // Merge with defaults to ensure all default actions are present
+    const defaults = getDefaultShortcutsConfig();
+    return {
+      bindings: { ...defaults.bindings, ...(parsed.bindings ?? {}) },
+      customActions: parsed.customActions || [],
+    };
   } catch (error) {
     console.error("Failed to get shortcuts config:", error);
     return getDefaultShortcutsConfig();
@@ -66,14 +66,10 @@ export const getShortcutsConfig = (): ShortcutsConfig => {
 };
 
 /**
- * Save shortcuts configuration to localStorage
+ * Save shortcuts configuration to the Rust settings store
  */
 export const setShortcutsConfig = (config: ShortcutsConfig): void => {
-  try {
-    localStorage.setItem(STORAGE_KEYS.SHORTCUTS, JSON.stringify(config));
-  } catch (error) {
-    console.error("Failed to save shortcuts config:", error);
-  }
+  void setSetting(SETTINGS_KEYS.SHORTCUTS, config);
 };
 
 /**

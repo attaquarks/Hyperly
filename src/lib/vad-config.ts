@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { safeLocalStorage } from "@/lib/storage";
+import { getSetting, setSetting, SETTINGS_KEYS } from "@/lib/rust/settings";
 
 /**
  * Voice-activity-detector configuration, mirrored field-for-field by the
@@ -27,7 +27,7 @@ export interface VadConfig {
   max_recording_duration_secs: number;
 }
 
-export const VAD_CONFIG_STORAGE_KEY = "vad_config";
+export const VAD_CONFIG_STORAGE_KEY = SETTINGS_KEYS.VAD_CONFIG;
 
 /**
  * Tuned defaults — matches the backend (`VadConfig::default()` in
@@ -68,22 +68,21 @@ export const DEFAULT_VAD_CONFIG: VadConfig = {
  * new key.
  */
 export const readStoredVadConfig = (): VadConfig => {
-  const raw = safeLocalStorage.getItem(VAD_CONFIG_STORAGE_KEY);
-  if (!raw) return { ...DEFAULT_VAD_CONFIG };
-  try {
-    return { ...DEFAULT_VAD_CONFIG, ...JSON.parse(raw) };
-  } catch {
-    return { ...DEFAULT_VAD_CONFIG };
-  }
+  const stored = getSetting<Partial<VadConfig>>(
+    SETTINGS_KEYS.VAD_CONFIG,
+    DEFAULT_VAD_CONFIG
+  );
+  return { ...DEFAULT_VAD_CONFIG, ...stored };
 };
 
 /**
- * Write the config to both stores: localStorage, so the UI reloads with it,
- * and the Rust engine, so the running loop picks it up on the next capture
- * start. Both are needed — the engine reads the spawn payload, not storage.
+ * Write the config to both stores: the Rust settings store, so the UI reloads
+ * with it, and the Rust engine, so the running loop picks it up on the next
+ * capture start. Both are needed — the engine reads the spawn payload, not
+ * settings.
  */
 export const persistVadConfig = async (config: VadConfig): Promise<void> => {
-  safeLocalStorage.setItem(VAD_CONFIG_STORAGE_KEY, JSON.stringify(config));
+  await setSetting(SETTINGS_KEYS.VAD_CONFIG, config);
   await invoke("update_vad_config", { config });
 };
 
