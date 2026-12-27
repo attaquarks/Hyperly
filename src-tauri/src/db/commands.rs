@@ -4,6 +4,7 @@
 //! `sqlite:hyperly.db` (never a second connection), then delegates to the
 //! Tauri-free repositories in `hyperly-core`.
 
+use hyperly_core::db::settings::{self, LegacyImportReport, LegacyStateImport, SettingsSnapshot};
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
     LegacyImportReport, PruneOrphansResult, SystemPrompt, SystemPromptInput, TranscriptEvent,
@@ -12,7 +13,7 @@ use hyperly_core::db::{
 use hyperly_core::{AppError, ErrorCode};
 use sqlx::SqlitePool;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_sql::{DbInstances, DbPool};
 
 const DB_URL: &str = "sqlite:hyperly.db";
@@ -208,4 +209,98 @@ pub async fn transcript_prune_orphans(app: AppHandle) -> Result<PruneOrphansResu
 pub async fn transcript_count_events(app: AppHandle) -> Result<i64, AppError> {
     let pool = app_pool(&app).await?;
     db::transcripts::count_transcript_events(&pool).await
+}
+
+// ---------------------------------------------------------------------------
+// Settings store (F06)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn settings_get_all(app: AppHandle) -> Result<SettingsSnapshot, AppError> {
+    let pool = app_pool(&app).await?;
+    settings::settings_snapshot(&pool).await
+}
+
+/// Validate and store one setting. Emits `settings-changed` `{ key }` so other
+/// windows refetch; the `mic_consent` key also updates the in-process gate.
+#[tauri::command]
+pub async fn settings_set(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<SettingsSnapshot, AppError> {
+    let pool = app_pool(&app).await?;
+    settings::set_setting(&pool, &key, &value).await?;
+    if key == settings::keys::MIC_CONSENT {
+        if let Some(granted) = value.as_bool() {
+            crate::mic_permission::apply_mic_consent(granted);
+        }
+    }
+    let snapshot = settings::settings_snapshot(&pool).await?;
+    let _ = app.emit("settings-changed", serde_json::json!({ "key": key }));
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn settings_reset(app: AppHandle, key: String) -> Result<SettingsSnapshot, AppError> {
+    let pool = app_pool(&app).await?;
+    settings::reset_setting(&pool, &key).await?;
+    let snapshot = settings::settings_snapshot(&pool).await?;
+    let _ = app.emit("settings-changed", serde_json::json!({ "key": key }));
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn settings_clear_dead_letter_audio(app: AppHandle) -> Result<u64, AppError> {
+    let pool = app_pool(&app).await?;
+    settings::clear_dead_letter_audio(&pool).await
+}
+
+/// One-time, versioned import of the legacy localStorage state.
+#[tauri::command]
+pub async fn state_import_legacy(
+    app: AppHandle,
+    payload: LegacyStateImport,
+) -> Result<LegacyImportReport, AppError> {
+    let pool = app_pool(&app).await?;
+    let report = settings::import_legacy_state(&pool, &payload).await?;
+    if !report.already_imported {
+        let _ = app.emit("settings-changed", serde_json::json!({ "key": "*" }));
+    }
+    Ok(report)
+}
+
+/// Boot sync: read the persisted mic consent decision and apply it to the
+/// in-process permission gate. Returns the stored decision.
+#[tauri::command]
+pub async fn sync_mic_consent(app: AppHandle) -> Result<bool, AppError> {
+    let pool = app_pool(&app).await?;
+    let granted = settings::get_setting(&pool, settings::keys::MIC_CONSENT)
+        .await?
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    crate::mic_permission::apply_mic_consent(granted);
+    Ok(granted)
+}
+
+/// Open a saved conversation in the overlay (targeted event to the main
+/// window; replaces the localStorage storage-event hack).
+#[tauri::command]
+pub async fn open_conversation_in_overlay(
+    app: AppHandle,
+    conversation_id: String,
+) -> Result<(), AppError> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err(AppError::new(
+            ErrorCode::NotFound,
+            "the main overlay window is not available",
+        ));
+    };
+    window
+        .emit(
+            "conversation-open",
+            serde_json::json!({ "conversationId": conversation_id }),
+        )
+        .map_err(|e| AppError::new(ErrorCode::Internal, format!("conversation-open emit failed: {e}")))?;
+    Ok(())
 }
