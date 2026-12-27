@@ -182,7 +182,20 @@ async fn resolve_batch_request(
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case("api_key"))
             .map(|(_, value)| value.clone());
-        let config = builtin_batch_config(&provider_id, &variables, key.as_deref())?;
+        let mut config = builtin_batch_config(&provider_id, &variables, key.as_deref())?;
+        if let Some(endpoint) = request
+            .endpoint_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            hyperly_core::net::url_policy::validate_url(
+                endpoint,
+                hyperly_core::net::url_policy::UrlPolicy::strict(),
+            )
+            .map_err(|error| AppError::new(ErrorCode::InvalidInput, error.message))?;
+            config.url = endpoint.to_string();
+        }
         return Ok((config, audio, file_name));
     }
 

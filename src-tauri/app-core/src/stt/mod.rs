@@ -70,6 +70,10 @@ pub struct SttBatchRequest {
     pub custom: Option<SttBatchProfileInput>,
     pub audio_base64: String,
     pub file_name: Option<String>,
+    /// Optional full endpoint URL (e.g. a loopback mock in E2E); overrides the
+    /// built-in provider endpoint after strict URL validation.
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
 }
 
 /// Outcome of a draft/saved batch connection test (includes latency).
