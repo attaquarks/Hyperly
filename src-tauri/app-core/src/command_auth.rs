@@ -72,6 +72,33 @@ pub const PROVIDER_COMMANDS: [&str; 6] = [
     "provider_import_legacy",
 ];
 
+/// AI gateway commands (`ai_commands.rs`).
+pub const AI_COMMANDS: [&str; 8] = [
+    "chat_start",
+    "chat_cancel",
+    "models_list",
+    "models_list_draft",
+    "provider_test_draft",
+    "provider_test_saved",
+    "provider_test_vision_draft",
+    "provider_test_vision_saved",
+];
+
+/// STT batch/streaming/import/save commands (`stt_commands.rs`).
+pub const STT_COMMANDS: [&str; 8] = [
+    "stt_transcribe_batch",
+    "stt_cancel_batch",
+    "stt_test_batch_draft",
+    "stt_test_batch_saved",
+    "stt_test_stream_draft",
+    "stt_test_stream_saved",
+    "stt_import_legacy",
+    "stt_provider_save",
+];
+
+/// Shared streaming session command (`lib.rs::configure_stt_streaming`).
+pub const STREAM_SESSION_COMMANDS: [&str; 1] = ["configure_stt_streaming"];
+
 /// Rust-owned external-link opener command.
 pub const OPEN_EXTERNAL_URL_COMMAND: &str = "open_external_url";
 
@@ -86,6 +113,9 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
         || TRANSCRIPT_COMMANDS.contains(&command)
         || SETTINGS_COMMANDS.contains(&command)
         || PROVIDER_COMMANDS.contains(&command)
+        || AI_COMMANDS.contains(&command)
+        || STT_COMMANDS.contains(&command)
+        || STREAM_SESSION_COMMANDS.contains(&command)
         || command == OPEN_EXTERNAL_URL_COMMAND
     {
         return Some(&APP_WINDOW_LABELS);
@@ -112,6 +142,9 @@ mod tests {
             .chain(TRANSCRIPT_COMMANDS.iter())
             .chain(SETTINGS_COMMANDS.iter())
             .chain(PROVIDER_COMMANDS.iter())
+            .chain(AI_COMMANDS.iter())
+            .chain(STT_COMMANDS.iter())
+            .chain(STREAM_SESSION_COMMANDS.iter())
             .copied()
             .chain(std::iter::once(OPEN_EXTERNAL_URL_COMMAND))
             .collect()
@@ -193,6 +226,28 @@ mod tests {
                 "expected {label} denied"
             );
         }
+    }
+
+    #[test]
+    fn ai_and_stt_commands_allow_only_main_and_dashboard() {
+        for command in AI_COMMANDS
+            .iter()
+            .chain(STT_COMMANDS.iter())
+            .chain(STREAM_SESSION_COMMANDS.iter())
+        {
+            let allowed = allowed_windows_for_command(command)
+                .unwrap_or_else(|| panic!("{command} must be part of the policy"));
+            assert_eq!(allowed, &APP_WINDOW_LABELS[..], "{command}");
+            for label in ["history-wing", "library-wing", "capture-overlay-0", ""] {
+                assert!(
+                    !is_command_allowed_for_window(label, command),
+                    "expected {label} -> {command} denied"
+                );
+            }
+        }
+        assert_eq!(AI_COMMANDS.len(), 8);
+        assert_eq!(STT_COMMANDS.len(), 8);
+        assert_eq!(STREAM_SESSION_COMMANDS, ["configure_stt_streaming"]);
     }
 
     #[test]

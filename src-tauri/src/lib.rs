@@ -124,6 +124,7 @@ fn get_app_version() -> String {
 /// INDEPENDENT: tearing down "system" never touches "microphone".
 #[tauri::command]
 async fn configure_stt_streaming(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     config: Option<stt_stream::SttStreamConfig>,
     channel: String,
@@ -131,6 +132,8 @@ async fn configure_stt_streaming(
     variables: Option<std::collections::BTreeMap<String, String>>,
     draft: Option<hyperly_core::stt::SttStreamDraft>,
 ) -> Result<(), String> {
+    crate::command_auth::require_command_window(&window, "configure_stt_streaming")
+        .map_err(|error| error.message)?;
     validate_stt_channel(&channel)?;
     // STT01: when no prebuilt config is passed (new frontend path), build the
     // streaming session in Rust from the shared registry / provider row /

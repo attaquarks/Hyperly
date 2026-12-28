@@ -20,10 +20,11 @@ use hyperly_core::template::{render_template, ProviderTemplate, TemplateContent}
 use hyperly_core::{AppError, ErrorCode, Redactor};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_sql::{DbInstances, DbPool};
 
 use crate::byok::{byok_test_connection, ByokTestResult};
+use crate::command_auth::require_command_window;
 
 const DB_URL: &str = "sqlite:hyperly.db";
 
@@ -154,10 +155,12 @@ fn resolve_draft(input: ProviderTestInput) -> Result<ResolvedProvider, AppError>
 
 #[tauri::command]
 pub async fn chat_start(
+    window: WebviewWindow,
     app: AppHandle,
     request: ChatRequest,
     on_event: tauri::ipc::Channel<ChatEvent>,
 ) -> Result<String, AppError> {
+    require_command_window(&window, "chat_start")?;
     let resolved = with_key(resolve_saved(&app, &request.provider_id).await?);
     let pool = app_pool(&app).await?;
     let snapshot = settings::settings_snapshot(&pool).await?;
@@ -279,7 +282,12 @@ pub async fn chat_start(
 }
 
 #[tauri::command]
-pub fn chat_cancel(app: AppHandle, request_id: String) -> Result<bool, AppError> {
+pub fn chat_cancel(
+    window: WebviewWindow,
+    app: AppHandle,
+    request_id: String,
+) -> Result<bool, AppError> {
+    require_command_window(&window, "chat_cancel")?;
     let state = app.state::<ChatCancels>();
     let map = state
         .tokens
@@ -319,15 +327,21 @@ async fn models_from_resolved(resolved: &ResolvedProvider) -> Result<ModelListRe
 
 #[tauri::command]
 pub async fn models_list(
+    window: WebviewWindow,
     app: AppHandle,
     provider_id: String,
 ) -> Result<ModelListResult, AppError> {
+    require_command_window(&window, "models_list")?;
     let resolved = with_key(resolve_saved(&app, &provider_id).await?);
     models_from_resolved(&resolved).await
 }
 
 #[tauri::command]
-pub async fn models_list_draft(input: ProviderTestInput) -> Result<ModelListResult, AppError> {
+pub async fn models_list_draft(
+    window: WebviewWindow,
+    input: ProviderTestInput,
+) -> Result<ModelListResult, AppError> {
+    require_command_window(&window, "models_list_draft")?;
     let resolved = with_key(resolve_draft(input)?);
     models_from_resolved(&resolved).await
 }
@@ -351,16 +365,22 @@ async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, Ap
 }
 
 #[tauri::command]
-pub async fn provider_test_draft(input: ProviderTestInput) -> Result<ByokTestResult, AppError> {
+pub async fn provider_test_draft(
+    window: WebviewWindow,
+    input: ProviderTestInput,
+) -> Result<ByokTestResult, AppError> {
+    require_command_window(&window, "provider_test_draft")?;
     let resolved = with_key(resolve_draft(input)?);
     test_resolved(&resolved).await
 }
 
 #[tauri::command]
 pub async fn provider_test_saved(
+    window: WebviewWindow,
     app: AppHandle,
     provider_id: String,
 ) -> Result<ByokTestResult, AppError> {
+    require_command_window(&window, "provider_test_saved")?;
     let resolved = with_key(resolve_saved(&app, &provider_id).await?);
     test_resolved(&resolved).await
 }
@@ -452,17 +472,21 @@ async fn vision_probe(resolved: &ResolvedProvider) -> Result<VisionProbeResult, 
 
 #[tauri::command]
 pub async fn provider_test_vision_draft(
+    window: WebviewWindow,
     input: ProviderTestInput,
 ) -> Result<VisionProbeResult, AppError> {
+    require_command_window(&window, "provider_test_vision_draft")?;
     let resolved = with_key(resolve_draft(input)?);
     vision_probe(&resolved).await
 }
 
 #[tauri::command]
 pub async fn provider_test_vision_saved(
+    window: WebviewWindow,
     app: AppHandle,
     provider_id: String,
 ) -> Result<VisionProbeResult, AppError> {
+    require_command_window(&window, "provider_test_vision_saved")?;
     let resolved = with_key(resolve_saved(&app, &provider_id).await?);
     vision_probe(&resolved).await
 }
