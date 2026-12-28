@@ -4,6 +4,7 @@ mod command_auth;
 mod db;
 mod external_url;
 mod mic_permission;
+mod ocr_commands;
 mod shortcuts;
 mod startup;
 mod window;
@@ -424,6 +425,7 @@ pub fn run() {
             window::log_frontend,
             external_url::open_external_url,
             capture::capture_to_base64,
+            ocr_commands::ocr_scan_screen,
             capture::start_screen_capture,
             capture::capture_selected_area,
             capture::close_overlay_window,
