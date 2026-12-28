@@ -62,6 +62,14 @@ used only as a map; every finding below was verified from source.
   claimed.
 - Honest transcript labels: channel is `User`/`System`; `speaker_label` remains
   `NULL` unless identity is known.
+- Listen transcript display (confirmed by user 2026-12-28): the overlay shows
+  **separate blocks** for User (microphone) and System (speaker) transcriptions;
+  each block grows as a paragraph as partials arrive until it is finalized.
+  Preserve exactly one listener per channel and the real-time partial cadence
+  (no duplicate listeners/duplicate text, no added latency). STT02/UI tasks and
+  E2E coverage must protect this behavior. The exact finalize trigger is
+  pending user clarification (user's 2026-12-28 message was cut off mid-word at
+  "until the sil..."); do not invent one.
 - One in-flight AI turn per session; Stop cancels and partial answers are never
   published.
 - Speech blocks are durable before transcription, retried, and dead-lettered
@@ -103,6 +111,19 @@ used only as a map; every finding below was verified from source.
    layered ambient-glass surface for the overlay in both themes, wired to the
    Ambient Glass toggle and Transparency slider, and removes every stale OS
    acrylic claim.
+
+### Post-migration backlog (Windows-only v1)
+
+- **OCR01 — Overlay screen OCR** (backlog, after core Rust migration): overlay
+  shortcut `Ctrl+Shift+O` plus a small overlay button captures the monitor
+  under the overlay in memory only (no screenshot file, clipboard, focus change
+  or visible window; overlay stealth unchanged), runs local English OCR
+  (prefer `Windows.Media.Ocr` via the `windows` crate, injectable engine for
+  tests), and sends the text through the same lifecycle/path as screenshots.
+  Ask mode appends it to the system prompt with the fixed instruction
+  `Analyze this from screen`; Listen mode attaches it with each transcription
+  like a txt attachment. Local-only privacy; guards for no temp file and no
+  focus change. Full task scope/exit criteria are in `TASKS.md` OCR01.
 
 ---
 
@@ -279,6 +300,8 @@ strings), the importer:
 ---
 
 ## 4. Deep inspection findings
+
+> Live branch-level review findings (R1-R12, 2026-12-28) and clearance state are tracked in [`PROGRESS.md`](./PROGRESS.md) and [`TASKS.md`](./TASKS.md). The findings below are the original planning baseline; R-items record gaps found during implementation review and must be closed or explicitly accepted before V01.
 
 ### 4.1 Feature and ownership map
 
