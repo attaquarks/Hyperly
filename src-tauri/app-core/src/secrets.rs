@@ -256,6 +256,35 @@ impl Clipboard for MemoryClipboard {
     }
 }
 
+/// Decision for a provider save with respect to the stored secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretSaveDecision {
+    /// A new key was supplied: store it bound to the new origin.
+    WriteNewKey,
+    /// No new key and the origin is unchanged: keep the existing secret.
+    KeepExisting,
+    /// No new key and the origin changed: delete the secret and require re-entry.
+    DeleteAndRequireReentry,
+}
+
+/// Pure origin-binding policy used by provider saves (AI and STT): a stored
+/// secret survives only while the rendered origin is unchanged; a new key
+/// always rebinds and clears the re-entry flag.
+pub fn decide_secret_save(
+    existing_origin: Option<&str>,
+    new_binding: &str,
+    has_new_key: bool,
+) -> SecretSaveDecision {
+    if has_new_key {
+        return SecretSaveDecision::WriteNewKey;
+    }
+    match existing_origin {
+        Some(origin) if origin == new_binding => SecretSaveDecision::KeepExisting,
+        Some(_) => SecretSaveDecision::DeleteAndRequireReentry,
+        None => SecretSaveDecision::KeepExisting,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +388,38 @@ mod tests {
         assert_eq!(clipboard.last_text(), None);
         clipboard.write_text("copied-secret").unwrap();
         assert_eq!(clipboard.last_text().as_deref(), Some("copied-secret"));
+    }
+}
+
+#[cfg(test)]
+mod binding_decision_tests {
+    use super::*;
+
+    #[test]
+    fn same_origin_draft_keeps_stored_secret_cross_origin_requires_reentry() {
+        let stored = origin_binding("wss://stt.example.com/ws");
+        let same = origin_binding("wss://stt.example.com/ws");
+        let cross = origin_binding("wss://evil.example.com/ws");
+        assert_eq!(
+            decide_secret_save(Some(&stored), &same, false),
+            SecretSaveDecision::KeepExisting
+        );
+        assert_eq!(
+            decide_secret_save(Some(&stored), &cross, false),
+            SecretSaveDecision::DeleteAndRequireReentry
+        );
+        // Same-origin stored secret is usable, a cross-origin draft is not.
+        assert_eq!(stored, same);
+        assert_ne!(stored, cross);
+    }
+
+    #[test]
+    fn a_new_key_rebinds_and_clears_needs_reentry() {
+        let stored = origin_binding("https://old.example.com");
+        let next = origin_binding("https://new.example.com");
+        assert_eq!(
+            decide_secret_save(Some(&stored), &next, true),
+            SecretSaveDecision::WriteNewKey
+        );
     }
 }

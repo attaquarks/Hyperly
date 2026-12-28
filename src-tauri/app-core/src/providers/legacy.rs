@@ -186,6 +186,16 @@ fn looks_like_secret_literal(text: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '=' | '+'))
 }
 
+fn is_credential_like_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("auth")
+        || lower.contains("credential")
+        || lower.contains("signature")
+}
+
 /// Strip userinfo and scrub sensitive URL query values into `{{API_KEY}}`.
 fn scrub_url_secrets(url: &mut String, found: &mut Vec<String>) {
     let mut out = url.clone();
@@ -194,10 +204,15 @@ fn scrub_url_secrets(url: &mut String, found: &mut Vec<String>) {
         let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         if let Some(at) = rest[..authority_end].find('@') {
             let creds = &rest[..at];
-            for part in creds.split(':') {
-                if !part.is_empty() {
-                    push_unique(found, part);
+            if let Some((username, password)) = creds.split_once(':') {
+                if !password.is_empty() {
+                    push_unique(found, password);
                 }
+                if looks_like_secret_literal(username) {
+                    push_unique(found, username);
+                }
+            } else if looks_like_secret_literal(creds) {
+                push_unique(found, creds);
             }
             out = format!("{}{}", &out[..scheme_end + 3], &rest[at + 1..]);
         }
@@ -211,7 +226,10 @@ fn scrub_url_secrets(url: &mut String, found: &mut Vec<String>) {
         let mut pairs = Vec::new();
         for pair in query.split('&') {
             if let Some((k, v)) = pair.split_once('=') {
-                if is_secret_query_name(k) && !v.contains("{{") && !v.is_empty() {
+                if (is_secret_query_name(k) || looks_like_secret_literal(v))
+                    && !v.contains("{{")
+                    && !v.is_empty()
+                {
                     push_unique(found, v);
                     pairs.push(format!("{k}={{{{API_KEY}}}}"));
                     continue;
@@ -229,7 +247,30 @@ fn scrub_url_secrets(url: &mut String, found: &mut Vec<String>) {
     *url = out;
 }
 
-/// Scrub any remaining string leaf that looks like a raw credential.
+/// Replace every already-discovered literal secret in a JSON string tree.
+fn replace_found_literals(value: &mut Value, found: &[String]) {
+    match value {
+        Value::String(text) => {
+            for secret in found {
+                if !secret.is_empty() && text.contains(secret.as_str()) {
+                    *text = text.replace(secret.as_str(), "{{API_KEY}}");
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                replace_found_literals(item, found);
+            }
+        }
+        Value::Object(map) => {
+            for val in map.values_mut() {
+                replace_found_literals(val, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn scrub_body_patterns(value: &mut Value, found: &mut Vec<String>) {
     match value {
         Value::String(text) => {
@@ -255,34 +296,46 @@ fn scrub_body_patterns(value: &mut Value, found: &mut Vec<String>) {
 fn scrub_template_secrets(template: &mut ProviderTemplate) -> Vec<String> {
     let mut found = Vec::new();
     scrub_url_secrets(&mut template.url, &mut found);
-    const SAFE_HEADERS: [&str; 7] = [
+    const SAFE_HEADERS: [&str; 14] = [
         "content-type",
         "accept",
+        "accept-language",
         "user-agent",
         "anthropic-version",
         "anthropic-dangerous-direct-browser-access",
         "openai-beta",
+        "openai-organization",
+        "openai-project",
         "api-version",
+        "http-referer",
+        "x-title",
+        "origin",
+        "referer",
     ];
     let mut new_headers = BTreeMap::new();
     for (name, value) in std::mem::take(&mut template.headers) {
-        let mut scrubbed = scrub_header_secret(&name, &value, &mut found);
-        if scrubbed == value
-            && !SAFE_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+        let lower = name.to_ascii_lowercase();
+        let mut scrubbed = value.clone();
+        if !SAFE_HEADERS.contains(&lower.as_str())
             && !value.contains("{{")
             && !value.trim().is_empty()
         {
-            // Unknown header with a literal value: treat it as a credential.
+            let is_auth_header = is_secret_header(&name) || is_credential_like_header(&name);
             let trimmed = value.trim();
-            if let Some((prefix, rest)) = trimmed.split_once(' ') {
-                if !rest.trim().is_empty() && !rest.contains(' ') {
-                    push_unique(&mut found, rest.trim());
-                    scrubbed = format!("{prefix} {{{{API_KEY}}}}");
-                } else {
-                    push_unique(&mut found, trimmed);
-                    scrubbed = "{{API_KEY}}".to_string();
-                }
-            } else {
+            let prefixed = trimmed
+                .split_once(' ')
+                .map(|(prefix, rest)| {
+                    let rest = rest.trim();
+                    !rest.is_empty()
+                        && !rest.contains(' ')
+                        && (is_auth_header || looks_like_secret_literal(rest))
+                })
+                .unwrap_or(false);
+            if prefixed {
+                let (prefix, rest) = trimmed.split_once(' ').unwrap();
+                push_unique(&mut found, rest.trim());
+                scrubbed = format!("{prefix} {{{{API_KEY}}}}");
+            } else if is_auth_header || looks_like_secret_literal(trimmed) {
                 push_unique(&mut found, trimmed);
                 scrubbed = "{{API_KEY}}".to_string();
             }
@@ -293,6 +346,8 @@ fn scrub_template_secrets(template: &mut ProviderTemplate) -> Vec<String> {
     if let Some(body) = template.body.as_mut() {
         scrub_body_secrets(body, &mut found);
         scrub_body_patterns(body, &mut found);
+        let found_snapshot = found.clone();
+        replace_found_literals(body, &found_snapshot);
     }
     found
 }

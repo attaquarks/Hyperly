@@ -95,7 +95,14 @@ fn read_bound_secret(
         return Ok(String::new());
     }
     let store = KeyringSecretStore;
-    Ok(provider_repo::bound_secret_for(&store, provider_id, &expected)?.unwrap_or_default())
+    match read_provider_secret(&store, provider_id)? {
+        SecretState::Bound { secret, origin } if origin == expected => Ok(secret),
+        SecretState::Bound { .. } => Err(AppError::new(
+            ErrorCode::MissingSecret,
+            "Stored API key is bound to a different origin; re-enter the key in settings.",
+        )),
+        _ => Ok(String::new()),
+    }
 }
 
 /// Move a legacy `API_KEY` variable into the secret slot when no stored
@@ -324,11 +331,16 @@ pub fn chat_cancel(app: AppHandle, request_id: String) -> Result<bool, AppError>
 
 async fn models_from_resolved(resolved: &ResolvedProvider) -> Result<ModelListResult, AppError> {
     let registry = Registry::builtin();
+    let mut variables = resolved.variables.clone();
+    variables.insert("API_KEY".to_string(), resolved.api_key.clone());
+    let rendered_url = provider_repo::render_template_url(&resolved.template, &resolved.variables)?;
+    let mut template_for_models = resolved.template.clone();
+    template_for_models.url = rendered_url;
     let spec = resolve_model_list_spec(
         &registry,
         &resolved.registry_id,
-        &resolved.template,
-        &resolved.variables,
+        &template_for_models,
+        &variables,
         &resolved.api_key,
     )?
     .ok_or_else(|| {
@@ -361,8 +373,18 @@ pub async fn models_list_draft(input: ProviderTestInput) -> Result<ModelListResu
 // ---------------------------------------------------------------------------
 
 async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, AppError> {
-    // Probe through the rendered template so variable-driven URLs and the
-    // provider's own auth header scheme (Bearer / x-api-key / custom) are used.
+    let redactor = Redactor::new(&[resolved.api_key.clone()]);
+    let models = match models_from_resolved(resolved).await {
+        Ok(result) => result.models,
+        Err(error) => {
+            return Ok(ByokTestResult {
+                ok: false,
+                models: vec![],
+                message: error.message,
+            });
+        }
+    };
+    // Chat probe through the rendered template (variable URL + provider auth).
     let mut variables = resolved.variables.clone();
     variables.insert("API_KEY".to_string(), resolved.api_key.clone());
     let content = TemplateContent {
@@ -371,7 +393,6 @@ async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, Ap
         history: Vec::new(),
         images: Vec::new(),
     };
-    let redactor = Redactor::new(&[resolved.api_key.clone()]);
     let model = variables.get("MODEL").cloned().unwrap_or_default();
     let token = CancelToken::new();
     match run_chat(
@@ -387,7 +408,7 @@ async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, Ap
     {
         Ok(_) => Ok(ByokTestResult {
             ok: true,
-            models: vec![],
+            models,
             message: if model.is_empty() {
                 "Connected. The model is responding.".to_string()
             } else {
@@ -396,7 +417,7 @@ async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, Ap
         }),
         Err(error) => Ok(ByokTestResult {
             ok: false,
-            models: vec![],
+            models,
             message: error.message,
         }),
     }

@@ -92,7 +92,14 @@ pub fn render_template_url(
     template: &ProviderTemplate,
     variables: &BTreeMap<String, String>,
 ) -> Result<String, AppError> {
-    let rendered = crate::template::render_string_with_vars(&template.url, variables)
+    // `{{API_KEY}}` in a URL (e.g. Gemini's `?key={{API_KEY}}`) is a credential
+    // slot, not a host control: render it with a fixed sentinel so validation
+    // and origin binding work without the secret. The sentinel is host-neutral.
+    const API_KEY_SENTINEL: &str = "API_KEY_SENTINEL";
+    let mut vars = variables.clone();
+    vars.entry("API_KEY".to_string())
+        .or_insert_with(|| API_KEY_SENTINEL.to_string());
+    let rendered = crate::template::render_string_with_vars(&template.url, &vars)
         .map_err(|error| invalid_input(format!("Provider template URL is invalid: {}", error.message)))?;
     if rendered.contains("{{") {
         return Err(invalid_input(

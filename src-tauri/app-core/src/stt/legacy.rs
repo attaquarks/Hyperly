@@ -329,49 +329,46 @@ fn is_secret_var_name(name: &str) -> bool {
         || upper.contains("PASSWORD")
 }
 
-/// Scrub literal credentials from a query-param / header / template string:
-/// replaces the known key literal and any sensitive `k=v` / `Name: value` pair
-/// with `{{API_KEY}}`, collecting the literals in `found`.
-fn scrub_stt_field(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) -> String {
+fn is_credential_param(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower == "key"
+        || lower == "api_key"
+        || lower == "apikey"
+        || lower == "api-key"
+        || lower == "auth"
+        || lower == "authorization"
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("subscription")
+}
+
+fn replace_known_key(raw: &str, known_key: Option<&str>) -> String {
+    match known_key.map(str::trim).filter(|key| !key.is_empty()) {
+        Some(key) if raw.contains(key) => raw.replace(key, "{{API_KEY}}"),
+        _ => raw.to_string(),
+    }
+}
+
+/// Scrub `key=value` query/form pairs preserving separators and structure.
+fn scrub_query_params(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) -> String {
     if raw.trim().is_empty() {
         return raw.to_string();
     }
     let mut out = String::new();
     for chunk in raw.split_inclusive(|c| c == '\n' || c == ';') {
-        let line = chunk.trim_end_matches(['\n', ';']);
+        let line = chunk.trim_end_matches(['\n', '&', ';']);
         let suffix = &chunk[line.len()..];
-        let mut scrubbed = line.to_string();
-        if let Some(key) = known_key.map(str::trim).filter(|key| !key.is_empty()) {
-            if scrubbed.contains(key) {
-                scrubbed = scrubbed.replace(key, "{{API_KEY}}");
-            }
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if !line.contains("://") {
-                let lower = name.trim().to_ascii_lowercase();
-                if (lower == "authorization"
-                    || lower.contains("key")
-                    || lower.contains("token")
-                    || lower.contains("secret"))
-                    && !value.contains("{{")
-                    && !value.trim().is_empty()
-                {
-                    found.push(value.trim().to_string());
-                    scrubbed = format!("{}: {{{{API_KEY}}}}", name.trim());
+        let mut scrubbed = replace_known_key(line, known_key);
+        if let Some((name, value)) = scrubbed.split_once('=') {
+            if is_credential_param(name) && !value.contains("{{") && !value.trim().is_empty() {
+                let raw_value = line
+                    .split_once('=')
+                    .map(|(_, v)| v.to_string())
+                    .unwrap_or_default();
+                if !raw_value.trim().is_empty() && !raw_value.contains("{{") {
+                    found.push(raw_value.trim().to_string());
                 }
-            }
-        } else if let Some((name, value)) = line.split_once('=') {
-            let lower = name.trim().to_ascii_lowercase();
-            if (lower == "key"
-                || lower == "api_key"
-                || lower == "apikey"
-                || lower == "auth"
-                || lower.contains("token")
-                || lower.contains("secret"))
-                && !value.contains("{{")
-                && !value.trim().is_empty()
-            {
-                found.push(value.trim().to_string());
                 scrubbed = format!("{}={{{{API_KEY}}}}", name.trim());
             }
         }
@@ -379,6 +376,89 @@ fn scrub_stt_field(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) 
         out.push_str(suffix);
     }
     out
+}
+
+/// Scrub header lines preserving `Name: prefix {{API_KEY}}` structure.
+fn scrub_header_lines(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) -> String {
+    if raw.trim().is_empty() {
+        return raw.to_string();
+    }
+    let mut out = String::new();
+    for chunk in raw.split_inclusive(|c| c == '\n' || c == ';') {
+        let line = chunk.trim_end_matches(['\n', ';']);
+        let suffix = &chunk[line.len()..];
+        let mut scrubbed = replace_known_key(line, known_key);
+        if let Some((name, value)) = scrubbed.split_once(':') {
+            if is_credential_param(name) && !value.contains("{{") && !value.trim().is_empty() {
+                let raw_value = line
+                    .split_once(':')
+                    .map(|(_, v)| v.trim().to_string())
+                    .unwrap_or_default();
+                let trimmed = value.trim();
+                let prefix = trimmed
+                    .split_once(' ')
+                    .map(|(p, _)| p.to_string())
+                    .unwrap_or_default();
+                if let Some((_, rest)) = raw_value.split_once(' ') {
+                    if !rest.trim().is_empty() {
+                        found.push(rest.trim().to_string());
+                    }
+                } else if !trimmed.is_empty() {
+                    found.push(trimmed.to_string());
+                }
+                scrubbed = if prefix.is_empty() {
+                    format!("{}: {{{{API_KEY}}}}", name.trim())
+                } else {
+                    format!("{}: {} {{{{API_KEY}}}}", name.trim(), prefix)
+                };
+            }
+        }
+        out.push_str(&scrubbed);
+        out.push_str(suffix);
+    }
+    out
+}
+
+fn scrub_json_value(value: &mut serde_json::Value, known_key: Option<&str>, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => {
+            *text = replace_known_key(text, known_key);
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scrub_json_value(item, known_key, found);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, val) in map.iter_mut() {
+                if is_credential_param(key) {
+                    if let Some(text) = val.as_str() {
+                        if !text.contains("{{") && !text.trim().is_empty() {
+                            found.push(text.trim().to_string());
+                            *val = serde_json::Value::String("{{API_KEY}}".to_string());
+                            continue;
+                        }
+                    }
+                }
+                scrub_json_value(val, known_key, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// JSON-aware scrub; falls back to known-key replacement for plain text.
+fn scrub_json_like(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) -> String {
+    if raw.trim().is_empty() {
+        return raw.to_string();
+    }
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(mut value) => {
+            scrub_json_value(&mut value, known_key, found);
+            serde_json::to_string(&value).unwrap_or_else(|_| replace_known_key(raw, known_key))
+        }
+        Err(_) => replace_known_key(raw, known_key),
+    }
 }
 
 pub async fn import_legacy_stt(
@@ -484,33 +564,36 @@ pub async fn import_legacy_stt(
         let mut scrub_found: Vec<String> = Vec::new();
         let known_key = key.as_deref();
         clean_profile.query_params =
-            scrub_stt_field(&clean_profile.query_params, known_key, &mut scrub_found);
+            scrub_query_params(&clean_profile.query_params, known_key, &mut scrub_found);
         clean_profile.extra_headers =
-            scrub_stt_field(&clean_profile.extra_headers, known_key, &mut scrub_found);
+            scrub_header_lines(&clean_profile.extra_headers, known_key, &mut scrub_found);
         clean_profile.extra_fields =
-            scrub_stt_field(&clean_profile.extra_fields, known_key, &mut scrub_found);
+            scrub_query_params(&clean_profile.extra_fields, known_key, &mut scrub_found);
         clean_profile.json_template =
-            scrub_stt_field(&clean_profile.json_template, known_key, &mut scrub_found);
+            scrub_json_like(&clean_profile.json_template, known_key, &mut scrub_found);
         let mut stream_draft = stream_draft;
         if let Some(draft) = stream_draft.as_mut() {
             draft.api_key = None;
             if let Some(custom) = draft.custom.as_mut() {
                 custom.query_params =
-                    scrub_stt_field(&custom.query_params, known_key, &mut scrub_found);
+                    scrub_query_params(&custom.query_params, known_key, &mut scrub_found);
                 custom.extra_headers =
-                    scrub_stt_field(&custom.extra_headers, known_key, &mut scrub_found);
+                    scrub_header_lines(&custom.extra_headers, known_key, &mut scrub_found);
                 custom.audio_template =
-                    scrub_stt_field(&custom.audio_template, known_key, &mut scrub_found);
+                    scrub_json_like(&custom.audio_template, known_key, &mut scrub_found);
                 custom.init_message =
-                    scrub_stt_field(&custom.init_message, known_key, &mut scrub_found);
+                    scrub_json_like(&custom.init_message, known_key, &mut scrub_found);
                 custom.start_message =
-                    scrub_stt_field(&custom.start_message, known_key, &mut scrub_found);
+                    scrub_json_like(&custom.start_message, known_key, &mut scrub_found);
                 custom.commit_message =
-                    scrub_stt_field(&custom.commit_message, known_key, &mut scrub_found);
+                    scrub_json_like(&custom.commit_message, known_key, &mut scrub_found);
             }
         }
         for extra in scrub_found {
-            if extra.as_str() != known_key.unwrap_or("") {
+            let known = known_key.unwrap_or("");
+            let same_as_known = !known.is_empty()
+                && (extra.as_str() == known || extra.ends_with(known));
+            if !same_as_known && !extra.contains("{{API_KEY}}") {
                 // Additional literal credentials discovered: force re-entry.
                 if !needs_reentry.contains(&raw_id) {
                     needs_reentry.push(raw_id.clone());
@@ -651,6 +734,63 @@ mod tests {
         assert!(rerun.already_imported);
         assert!(rerun.imported.is_empty());
 
+        cleanup(pool, path).await;
+    }
+}
+
+#[cfg(test)]
+mod scrub_tests {
+    use super::*;
+    use crate::db::test_support::{cleanup, test_pool};
+    use crate::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+
+    #[tokio::test]
+    async fn legacy_stt_scrub_keeps_json_valid_and_removes_secrets() {
+        let (pool, path) = test_pool().await;
+        let store = MemorySecretStore::new();
+        let key = "sk-legacy-stt-key-1234";
+        let payload = LegacySttImport {
+            custom_speech_providers: Some(
+                serde_json::json!([{
+                    "id": "stt-sec", "name": "STT Sec",
+                    "customStt": {"batch": {
+                        "enabled": true,
+                        "url": "https://api.example.com/v1/audio/transcriptions",
+                        "apiKey": key, "model": "whisper",
+                        "queryParams": format!("key={key}&model=whisper"),
+                        "extraHeaders": format!("Authorization: Bearer {key}"),
+                        "bodyType": "json",
+                        "jsonTemplate": format!("{{\"token\":\"{key}\",\"model\":\"whisper\"}}")
+                    }}
+                }])
+                .to_string(),
+            ),
+            stt_provider_variables: Some(
+                serde_json::json!({"stt-sec": {"api_key": key, "model": "whisper"}}).to_string(),
+            ),
+            selected_stt_provider: None,
+        };
+        import_legacy_stt(&pool, &store, &payload).await.unwrap();
+        let row = crate::db::providers::get_provider_row(&pool, "stt-sec")
+            .await
+            .unwrap()
+            .expect("row imported");
+        assert!(!row.needs_reentry);
+        let profile = crate::stt::batch_profile_from_variables(&row.variables).unwrap();
+        assert!(profile.query_params.contains("{{API_KEY}}"), "{}", profile.query_params);
+        assert!(!profile.query_params.contains(key));
+        assert!(profile.extra_headers.contains("Bearer {{API_KEY}}"), "{}", profile.extra_headers);
+        assert!(!profile.extra_headers.contains(key));
+        let json: serde_json::Value = serde_json::from_str(&profile.json_template).expect("valid json template");
+        assert_eq!(json["token"], "{{API_KEY}}");
+        assert_eq!(json["model"], "whisper");
+        let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+        let stt_vars = snapshot
+            .values
+            .get(crate::db::settings::keys::STT_PROVIDER_VARIABLES)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        assert!(!stt_vars.to_string().contains(key));
         cleanup(pool, path).await;
     }
 }

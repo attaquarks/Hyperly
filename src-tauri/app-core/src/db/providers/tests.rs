@@ -222,7 +222,6 @@ fn origin_binding_uses_the_rendered_template_url() {
     let mut other = BTreeMap::new();
     other.insert("HOST".to_string(), "evil.example.com".to_string());
     assert_ne!(bound, template_origin_binding(Some(&template), &other));
-    assert!(render_template_url(&template, &other).is_err() /* not an error, just different */ || true);
 }
 
 #[tokio::test]
@@ -254,5 +253,71 @@ async fn unresolved_template_url_variable_is_rejected() {
     let err = save_provider(&pool, &store, bad).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert!(store.is_empty());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn url_apikey_placeholder_saves_and_binds_origin() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let mut provider = input(
+        "gem",
+        "https://generativelanguage.googleapis.com/v1beta/models/m:generate?key={{API_KEY}}",
+        Some(KEY),
+    );
+    provider.variables.clear();
+    let summary = save_provider(&pool, &store, provider).await.unwrap();
+    assert!(summary.has_secret, "URL API_KEY placeholder must be saved");
+    assert!(!summary.needs_reentry);
+    let detail = get_provider(&pool, &store, "gem").await.unwrap().unwrap();
+    let template = detail.template.as_ref().unwrap();
+    let expected = template_origin_binding(Some(template), &detail.variables);
+    let origin = crate::secrets::origin_from_url("https://generativelanguage.googleapis.com").unwrap();
+    assert_eq!(expected, crate::secrets::origin_binding(&origin));
+    assert!(expected != "");
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn url_api_key_placeholder_saves_with_valid_origin_binding() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let mut provider = input(
+        "urlkey",
+        "https://api.example.com/v1/chat/completions?key={{API_KEY}}",
+        Some(KEY),
+    );
+    let summary = save_provider(&pool, &store, provider.clone()).await.unwrap();
+    assert!(summary.has_secret);
+    assert!(!summary.needs_reentry);
+    let expected = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://api.example.com").unwrap());
+    assert_eq!(
+        template_origin_binding(provider.template.as_ref(), &provider.variables),
+        expected
+    );
+    // Re-saving without a key keeps the secret (the sentinel made the binding work).
+    let mut again = provider.clone();
+    again.api_key = None;
+    let summary = save_provider(&pool, &store, again).await.unwrap();
+    assert!(summary.has_secret);
+    provider.api_key = None;
+    let _ = provider;
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn bound_secret_for_rejects_mismatched_origin() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    save_provider(&pool, &store, input("p1", "https://api.example.com/v1/chat/completions", Some(KEY)))
+        .await
+        .unwrap();
+    let expected = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://api.example.com").unwrap());
+    assert_eq!(
+        bound_secret_for(&store, "p1", &expected).unwrap().as_deref(),
+        Some(KEY)
+    );
+    let other = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://evil.example.com").unwrap());
+    assert!(bound_secret_for(&store, "p1", &other).unwrap().is_none());
     cleanup(pool, path).await;
 }
