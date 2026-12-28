@@ -543,7 +543,7 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### STT02 â€” Switch STT UI/audio hooks to Rust + remove HTTP plugin/capability
-- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **CLEARED (Documentor, 2026-12-28)** on FE2 `m/20-switch-stt` @ `48d1621` (commits `27ccf33`, `48d1621`) pending push + CI; slice 2 (fetchSTT adapter/UI/provider switch, plugin-http/CSP removal, guards/E2E) remains.
+- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head** on FE2 `m/20-switch-stt` @ `48d1621` (commits `27ccf33`, `48d1621`); slice 2 (fetchSTT adapter/UI/provider switch, plugin-http/CSP removal, guards/E2E) remains.
 - Owner: FE2 Â· Branch: `m/20-switch-stt` Â· Depends: STT01, AI03
 - Scope:
   - `src/lib/rust/stt.ts`; `fetchSTT` adapter invokes Rust batch command and
@@ -640,7 +640,7 @@ Rules:
 ## Post-migration backlog (Windows-only v1)
 
 ### OCR01 — Overlay screen OCR (backlog, after core Rust migration)
-- Status: `[~]` OCR01 slice 1 on FE2 `m/32-ocr-screen-scan` @ `899ec01` from `0c41c21` (Rust screen-OCR core, `ocr_scan_screen` command, TS wrapper) — **CLEARED (Documentor, 2026-12-28)** pending push + CI compile of the Windows OCR path; M32-1 (WinRT MTA init) and M32-2 (i32 dimension bounds) fixed in `899ec01`. No UI/shortcut wiring yet. Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
+- Status: `[~]` OCR01 slice 1 on FE2 `m/32-ocr-screen-scan` @ `899ec01` from `0c41c21` (Rust screen-OCR core, `ocr_scan_screen` command, TS wrapper) — **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head**; M32-1 (WinRT MTA init) and M32-2 (i32 dimension bounds) fixed in `899ec01`. No UI/shortcut wiring yet. Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
 - Owner: FE2 (slice 1) · Branch: `m/32-ocr-screen-scan` · Depends: core migration complete (F/AI/STT/SEC/V01); existing screenshot lifecycle/attachment path, shortcut registration, and overlay UI.
 - Scope:
   - Add the overlay-screen-OCR action in two places: global overlay shortcut `Ctrl+Shift+O` (via existing shortcut registration; no conflict with configured shortcuts; default binding documented in shortcuts UI/config) and a small overlay button that triggers the same action. Both paths use one shared Rust/TS handler.
@@ -668,7 +668,7 @@ All open unless marked CLEARED; routed by coordinator/Orchestrator after worker 
 - RUST1 `m/31-security-hardening` from `3c1ce66`: R1/R2/R3 + R9 — review round 2 findings M31-1..M31-6 in PROGRESS; not cleared.
 - OC1 `m/23-retention-security`: R8 (+ R3 test alignment, keep harness commits) — **CLEARED** at `afb901e` pending push+CI; paused by user.
 - FE2 `m/29-stt-service-e2e`: R7 — reviewed and CLEARED on `0810548`; CI/merge awaits m/23 harness fix.
-- FE2 `m/32-ocr-screen-scan` @ `899ec01`: OCR01 slice 1 — **CLEARED (Documentor, 2026-12-28)** pending push+CI (M32-1/M32-2 fixed in `899ec01`; slice-2 items: capture-vs-overlay pixels, en-US fallback, command/capture E2E).
+- FE2 `m/32-ocr-screen-scan` @ `899ec01`: OCR01 slice 1 — code review passed, NOT final CLEARED until Reviewer runs CI/E2E green on pushed head (M32-1/M32-2 fixed in `899ec01`; slice-2 items: capture-vs-overlay pixels, en-US fallback, command/capture E2E).
 - OC3 `m/28-ai-gateway-e2e`: merge integration + review-ready — code review passed conditional on M31-5 alignment + harness cleanup; paused by user.
 
 | ID | Severity | Blocking owner(s) / branch(es) | Required follow-up |
@@ -680,7 +680,7 @@ All open unless marked CLEARED; routed by coordinator/Orchestrator after worker 
 | R5 | High | F07 OC2 `m/13` | Rehydrate mic consent UI gate after boot/reload from Rust; add reload E2E; keep denial/clear behavior. |
 | R6 | High | SEC01 RUST1 `m/30` / `m/31` / final SEC01 | Cover or explicitly hand off remaining AI/STT/network/session commands + `set_mic_consent`; add new `stt_clear_legacy_import_marker` to STT policy; add `generate_handler![]` vs policy drift guard; define per-window lifecycle command policy (wings/capture overlays). |
 | R7 | Medium | H01 FE2 `m/29` | **CLEARED (2026-12-28)** on `0810548`: stored-key endpoint override rejected before keychain lookup; transient loopback E2E; marker reset command/tests; R7 code review passed. Not merged/CI yet: awaits m/23 harness fix; new clear-marker command must join R6 policy before SEC01 final. |
-| R8 | Medium | SEC02 OC1 `m/23` | **CLEARED (Documentor, 2026-12-28)** on `afb901e` (pending push+CI; OC1 paused): orphan-only dead-letter cap; conversation/delete-all remove owned dead-letter audio in-transaction with tests; E2E seeds + asserts cleared DB; UI copy/decision recorded in PLAN. Residual: startup retention has unit/guard coverage only. |
+| R8 | Medium | SEC02 OC1 `m/23` | **code review passed** on `afb901e` (NOT final CLEARED until Reviewer runs CI/E2E green on pushed head; OC1 paused): orphan-only dead-letter cap; conversation/delete-all remove owned dead-letter audio in-transaction with tests; E2E seeds + asserts cleared DB; UI copy/decision recorded in PLAN. Residual: startup retention has unit/guard coverage only. |
 | R9 | Medium | AI02 merged / AI03, RUST1 `m/31` | Cancellation-aware non-stream requests/read; redact vision wrong-answer message; fix custom-template connection probe; tear down streaming sessions on provider delete; kind checks; tests. **m/31 round-2:** M31-5 blocks (test_resolved drops model discovery, breaking AI02 contract + m/28 spec); keep discovery + rendered-template probe. Vision-capability precedence is follow-up, not required for R9 closure. |
 | R10 | Medium | F07 OC2 `m/13` | Remove side effects from React state updaters/duplicate prompt writes; verify rapid same-key write rollback; complete provider definition parity before relying on synthetic ids. |
 | R11 | Release blocker | AI03, STT02, SEC01 final, V01 | Remove `http:default`/plugin-http TS paths/localStorage secrets/CSP exceptions; update rust-boundary-check; update README/SECURITY/architecture docs. |
