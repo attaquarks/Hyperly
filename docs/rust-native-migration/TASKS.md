@@ -543,7 +543,7 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### STT02 â€” Switch STT UI/audio hooks to Rust + remove HTTP plugin/capability
-- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head** on FE2 `m/20-switch-stt` @ `48d1621` (commits `27ccf33`, `48d1621`); slice 2 (fetchSTT adapter/UI/provider switch, plugin-http/CSP removal, guards/E2E) remains.
+- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head** on FE2 `m/20-switch-stt` @ `48d1621` (commits `27ccf33`, `48d1621`); slice 2a (batch runtime → Rust wrappers) on `m/33-stt-runtime-batch` @ `31a1608` **NOT CLEARED** (round-1 findings M33-1 prompt-drop regression, M33-2 custom language mode, M33-3 abort race; see PROGRESS); slice 2b (provider UI/plugin-http removal/guards/E2E) remains.
 - Owner: FE2 Â· Branch: `m/20-switch-stt` Â· Depends: STT01, AI03
 - Scope:
   - `src/lib/rust/stt.ts`; `fetchSTT` adapter invokes Rust batch command and
