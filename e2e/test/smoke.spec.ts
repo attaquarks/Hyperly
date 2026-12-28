@@ -227,11 +227,16 @@ describe("Hyperly startup health", () => {
       throw new Error("history toggle did not light up after opening the wing");
     }
 
-    // The wing is its own webview window loading index.html; the dashboard
-    // (the other non-main handle) loads /chats, so filter it out.
+    // The wing is its own webview window; prefer its exact Tauri label and
+    // fall back to URL matching only for drivers with opaque handles.
     const wingHandle = await browser.waitUntil(
       async () => {
-        for (const handle of await browser.getWindowHandles()) {
+        const handles = await browser.getWindowHandles();
+        if (handles.includes("history-wing")) {
+          await browser.switchToWindow("history-wing");
+          return "history-wing";
+        }
+        for (const handle of handles) {
           if (handle === mainHandle) continue;
           await browser.switchToWindow(handle);
           if (!(await browser.getUrl()).includes("/chats")) return handle;
