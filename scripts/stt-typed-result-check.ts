@@ -196,16 +196,35 @@ console.log("=".repeat(72));
 
 console.log("\nA. fetchSTT returns ok | empty | error | cancelled");
 
-// A1. a bad key is an error, not a transcript (the issue's pass condition).
+type InvokeCall = { command: string; args: any };
+const invokeRecorder = (
+  reply: (request: any) => any | Promise<any>
+) => {
+  const calls: InvokeCall[] = [];
+  const impl = async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "stt_transcribe_batch") {
+      return reply(args?.request);
+    }
+    if (command === "stt_cancel_batch") return true;
+    if (command === "transliterate_hinglish") return args?.text ?? "";
+    return undefined;
+  };
+  return { impl, calls };
+};
+const batchCalls = (calls: InvokeCall[]) =>
+  calls.filter((call) => call.command === "stt_transcribe_batch");
+
 {
-  const { impl } = requestRecorder(() =>
-    json({ error: { message: "Invalid API key" } }, 401, "Unauthorized")
-  );
+  const { impl } = invokeRecorder(() => ({
+    status: "error",
+    message: "STT request failed: 401 - Invalid API key",
+  }));
   const result = await fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
   check(
     "a 401 is an error, not a transcript",
@@ -216,15 +235,13 @@ console.log("\nA. fetchSTT returns ok | empty | error | cancelled");
   );
 }
 
-// A2. an empty transcription is empty - never the sentence that used to be
-// returned as if it were speech.
 {
-  const { impl } = requestRecorder(() => json({ text: "   " }));
+  const { impl } = invokeRecorder(() => ({ status: "empty" }));
   const result = await fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
   check(
     "no transcription is empty, not the string it used to fake",
@@ -234,79 +251,86 @@ console.log("\nA. fetchSTT returns ok | empty | error | cancelled");
   );
 }
 
-// A3. a network failure is an error.
 {
-  const impl = (async () => {
+  const impl = async () => {
     throw new TypeError("Failed to fetch");
-  }) as unknown as typeof globalThis.fetch;
+  };
   const result = await fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
   check(
-    "a network failure is an error",
+    "a command/network failure is an error",
     result.status === "error" && result.message.includes("Failed to fetch"),
     () => `got ${JSON.stringify(result)}`
   );
 }
 
-// A4. aborts are `cancelled`, before the request and during it.
 {
-  const before = requestRecorder(() => json({ text: "never sent" }));
+  const before = invokeRecorder(() => ({ status: "ok", text: "never sent" }));
   const preAborted = await fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
     signal: AbortSignal.abort(),
-    fetchImpl: before.impl,
+    invokeImpl: before.impl,
   });
   check(
-    "an already-aborted request is cancelled without calling the client",
+    "an already-aborted request is cancelled without calling Rust",
     preAborted.status === "cancelled" && before.calls.length === 0,
     () => `got ${JSON.stringify(preAborted)}, calls=${before.calls.length}`
   );
 
   const controller = new AbortController();
-  const impl = (async (_input: any, init?: RequestInit) =>
-    new Promise((_resolve, reject) => {
-      const signal = init?.signal as AbortSignal | undefined;
-      const onAbort = () => reject(abortedError());
-      if (signal?.aborted) onAbort();
-      else signal?.addEventListener("abort", onAbort);
-    })) as unknown as typeof globalThis.fetch;
+  let resolvePending: ((value: any) => void) | null = null;
+  let cancelRequestId = "";
+  const cancelling = async (command: string, args?: Record<string, unknown>) => {
+    if (command === "stt_transcribe_batch") {
+      return new Promise((resolve) => {
+        resolvePending = resolve;
+      });
+    }
+    if (command === "stt_cancel_batch") {
+      cancelRequestId = String(args?.requestId ?? "");
+      resolvePending?.({ status: "error", message: "Transcription cancelled" });
+      return true;
+    }
+    return undefined;
+  };
   const pending = fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
     signal: controller.signal,
-    fetchImpl: impl,
+    invokeImpl: cancelling,
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   controller.abort();
   const result = await pending;
   check(
-    "an abort mid-request is cancelled, not an error",
-    result.status === "cancelled",
-    () => `got ${JSON.stringify(result)}`
+    "an abort mid-request calls stt_cancel_batch and returns cancelled",
+    result.status === "cancelled" && cancelRequestId.length > 0,
+    () => `got ${JSON.stringify(result)} requestId=${cancelRequestId}`
   );
 }
 
-// A5. the signal is forwarded (R6's Stop depends on this plumbing).
 {
-  const controller = new AbortController();
-  const { impl, calls } = requestRecorder(() => json({ text: "hello" }));
+  const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "hello" }));
   await fetchSTT({
     provider: formProvider(),
     selectedProvider: formVars(),
     audio: audioBlob(),
-    signal: controller.signal,
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
+  const request = batchCalls(calls)[0]?.args?.request;
   check(
-    "the caller's AbortSignal reaches the HTTP client",
-    calls.length === 1 && calls[0].init.signal === controller.signal,
-    () => `calls=${calls.length}`
+    "the Rust request carries a requestId for cancellation",
+    batchCalls(calls).length === 1 &&
+      typeof request?.requestId === "string" &&
+      request.requestId.length > 0,
+    () => `calls=${JSON.stringify(calls)}`
   );
 }
 
@@ -314,9 +338,6 @@ console.log("\nA. fetchSTT returns ok | empty | error | cancelled");
 
 console.log("\nB. the provider contracts");
 
-// B6. the removed providers stay removed: Azure Speech, IBM Watson and Google
-// Chirp are gone from the registry entirely (they were replaced by the five
-// streaming-only providers and Groq batch).
 {
   const removed = ["azure-stt", "ibm-watson-stt", "google-stt"];
   check(
@@ -330,91 +351,57 @@ console.log("\nB. the provider contracts");
   );
 }
 
-// B7. the field named by {{AUDIO}} receives the blob; the placeholder is never
-// sent as text.
 {
   const dataFile = formProvider({
     id: "test-data-file",
-    curl: `curl -X POST "https://api.example.com/jobs" \\
-      -H "Authorization: Bearer {{API_KEY}}" \\
-      -F "data_file={{AUDIO}}" \\
+    curl: `curl -X POST "https://api.example.com/jobs" \
+      -H "Authorization: Bearer {{API_KEY}}" \
+      -F "data_file={{AUDIO}}" \
       -F 'config={"type": "transcription", "transcription_config": {"language": "en"}}'`,
   });
-  const audio = audioBlob();
-  const { impl, calls } = requestRecorder(() => json({ text: "hi" }));
+  const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "hi" }));
   await fetchSTT({
     provider: dataFile,
     selectedProvider: { provider: "test-data-file", variables: { api_key: "k" } },
-    audio,
-    fetchImpl: impl,
+    audio: audioBlob(),
+    invokeImpl: impl,
   });
-  const body = calls[0]?.init.body as FormData;
-  const field = body?.get("data_file") as Blob | string | null;
+  const custom = batchCalls(calls)[0]?.args?.request?.custom;
   check(
-    "the {{AUDIO}} field receives the audio blob",
-    field instanceof Blob &&
-      field.size === audio.size &&
-      field.type === "audio/wav",
-    () =>
-      `field=${
-        field instanceof Blob
-          ? `Blob(${field.size}, ${field.type})`
-          : String(field)
-      }`
-  );
-  let placeholderSent = false;
-  let configValue = "";
-  if (body && typeof (body as any).entries === "function") {
-    for (const [key, value] of (body as any).entries()) {
-      if (typeof value === "string" && value.includes("{{AUDIO}}")) {
-        placeholderSent = true;
-      }
-      if (key === "config") configValue = String(value);
-    }
-  }
-  check(
-    "the literal {{AUDIO}} placeholder is never sent",
-    !placeholderSent,
-    () => "a text field still contains the placeholder"
-  );
-  check(
-    "the JSON form field survives intact",
-    configValue.includes('"language": "en"'),
-    () => `config=${configValue}`
+    "the {{AUDIO}} field becomes custom.audioField and is never sent as text",
+    custom?.bodyType === "multipart" &&
+      custom?.audioField === "data_file" &&
+      !String(custom?.extraFields ?? "").includes("{{AUDIO}}") &&
+      String(custom?.extraFields ?? "").includes("config="),
+    () => `custom=${JSON.stringify(custom)}`
   );
 }
 
-// B8. `file={{AUDIO}}` providers keep working, header included. Groq is the
-// remaining batch provider, so it is the one that must still post the blob.
 {
   const groq = providerById("groq");
-  const audio = audioBlob();
-  const { impl, calls } = requestRecorder(() => json({ text: "groq text" }));
+  const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "groq text" }));
   const result = await fetchSTT({
     provider: groq,
     selectedProvider: {
       provider: "groq",
       variables: { api_key: "k", model: "whisper-large-v3-turbo" },
     },
-    audio,
-    fetchImpl: impl,
+    audio: audioBlob(),
+    invokeImpl: impl,
   });
-  const body = calls[0]?.init.body as FormData;
-  const headers = (calls[0]?.init.headers ?? {}) as Record<string, string>;
-  const authorization = String(headers.Authorization ?? headers.authorization ?? "");
+  const request = batchCalls(calls)[0]?.args?.request;
   check(
-    "a Groq-shaped batch provider posts the blob under `file` with its model",
+    "a Groq-shaped batch provider delegates to stt_transcribe_batch",
     result.status === "ok" &&
       result.text === "groq text" &&
-      (body?.get("file") as Blob)?.size === audio.size &&
-      body?.get("model") === "whisper-large-v3-turbo" &&
-      authorization.toLowerCase().includes("bearer k") &&
-      calls[0].url.includes("api.groq.com"),
-    () =>
-      `result=${JSON.stringify(result)} model=${body?.get("model")} auth=${authorization}`
+      request?.providerId === "groq" &&
+      request?.variables?.model === "whisper-large-v3-turbo" &&
+      typeof request?.audioBase64 === "string" &&
+      request.audioBase64.length > 0,
+    () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
   );
 }
-// B8b. every streaming-only provider refuses batch before any HTTP call.
+
 {
   for (const id of [
     "deepgram-stt",
@@ -423,38 +410,37 @@ console.log("\nB. the provider contracts");
     "assemblyai-stt",
     "gemini-stt",
   ]) {
-    const { impl, calls } = requestRecorder(() => json({ text: "never" }));
+    const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "never" }));
     const result = await fetchSTT({
       provider: providerById(id),
-      selectedProvider: {
-        provider: id,
-        variables: { api_key: "k" },
-      },
+      selectedProvider: { provider: id, variables: { api_key: "k" } },
       audio: audioBlob(),
-      fetchImpl: impl,
+      invokeImpl: impl,
     });
     check(
       `${id} refuses batch transcription (streaming-only)`,
       result.status === "error" &&
         result.message.includes("streaming transcription only") &&
-        calls.length === 0,
+        batchCalls(calls).length === 0,
       () => `result=${JSON.stringify(result)} calls=${calls.length}`
     );
   }
 }
 
-// B9. the job APIs are gone: one non-polling request can never yield text
-// from an asynchronous job handle, so Speechmatics and Rev.ai were removed
-// (D9) instead of keeping two providers that exist only to fail. A custom
-// job-shaped provider is still honoured by the form plumbing below, but no
-// built-in provider declares or depends on `jobBased`.
-// B10. `response_format=text` still yields speech (a provider that worked must
-// not start failing because of R4).
+{
+  const jobBasedIds = providers
+    .filter((provider) => provider.jobBased === true)
+    .map((provider) => provider.id);
+  check(
+    "no built-in provider is job-based",
+    jobBasedIds.length === 0,
+    () => `still flagged: ${jobBasedIds.join(", ") || "none"}`
+  );
+}
+
 {
   const groq = providerById("groq");
-  const { impl } = requestRecorder(
-    () => new Response("  transcribe me  ", { status: 200 })
-  );
+  const { impl } = invokeRecorder(() => ({ status: "ok", text: "transcribe me" }));
   const result = await fetchSTT({
     provider: groq,
     selectedProvider: {
@@ -462,10 +448,10 @@ console.log("\nB. the provider contracts");
       variables: { api_key: "k", model: "whisper-large-v3" },
     },
     audio: audioBlob(),
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
   check(
-    "a plain-text 2xx body is still speech",
+    "a text transcription result is returned via the typed ok outcome",
     result.status === "ok" && result.text === "transcribe me",
     () => `got ${JSON.stringify(result)}`
   );
