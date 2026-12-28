@@ -57,6 +57,8 @@ pub enum ErrorCode {
     Cancelled,
     /// The caller is not authorised for this command.
     Unauthorized,
+    /// A local OS/service capability is unavailable on this machine.
+    Unavailable,
     /// Unexpected internal failure.
     Internal,
 }
@@ -88,6 +90,7 @@ impl ErrorCode {
             ErrorCode::Storage => "storage",
             ErrorCode::Cancelled => "cancelled",
             ErrorCode::Unauthorized => "unauthorized",
+            ErrorCode::Unavailable => "unavailable",
             ErrorCode::Internal => "internal",
         }
     }
@@ -185,6 +188,7 @@ mod tests {
             ErrorCode::Storage,
             ErrorCode::Cancelled,
             ErrorCode::Unauthorized,
+            ErrorCode::Unavailable,
             ErrorCode::Internal,
         ];
         for code in codes {
