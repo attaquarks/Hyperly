@@ -99,8 +99,13 @@ pub fn render_template_url(
     let mut vars = variables.clone();
     vars.entry("API_KEY".to_string())
         .or_insert_with(|| API_KEY_SENTINEL.to_string());
-    let rendered = crate::template::render_string_with_vars(&template.url, &vars)
-        .map_err(|error| invalid_input(format!("Provider template URL is invalid: {}", error.message)))?;
+    let rendered =
+        crate::template::render_string_with_vars(&template.url, &vars).map_err(|error| {
+            invalid_input(format!(
+                "Provider template URL is invalid: {}",
+                error.message
+            ))
+        })?;
     if rendered.contains("{{") {
         return Err(invalid_input(
             "Provider template URL contains an unresolved variable",
@@ -402,15 +407,21 @@ pub async fn save_provider(
         .map(str::trim)
         .filter(|key| !key.is_empty());
 
-    let existing_bound_origin = match crate::secrets::read_provider_secret(store, &id)? {
-        SecretState::Bound { origin, .. } => Some(origin),
+    let existing_state = crate::secrets::read_provider_secret(store, &id)?;
+    let existing_corrupt = matches!(existing_state, SecretState::Corrupt);
+    let existing_bound_origin = match &existing_state {
+        SecretState::Bound { origin, .. } => Some(origin.clone()),
         _ => None,
     };
-    let decision = crate::secrets::decide_secret_save(
+    let mut decision = crate::secrets::decide_secret_save(
         existing_bound_origin.as_deref(),
         &new_binding,
         incoming_key.is_some(),
     );
+    if existing_corrupt && incoming_key.is_none() {
+        // A corrupt stored secret is unusable: drop it and ask for re-entry.
+        decision = crate::secrets::SecretSaveDecision::DeleteAndRequireReentry;
+    }
     match decision {
         crate::secrets::SecretSaveDecision::WriteNewKey => {
             let key = incoming_key.unwrap_or_default();

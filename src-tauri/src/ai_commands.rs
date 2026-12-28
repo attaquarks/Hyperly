@@ -265,10 +265,7 @@ pub async fn chat_start(
     let redactor = Redactor::new(&[resolved.api_key.clone()]);
 
     let state = app.state::<ChatCancels>();
-    let request_id = format!(
-        "chat-{}",
-        state.next_id.fetch_add(1, Ordering::SeqCst) + 1
-    );
+    let request_id = format!("chat-{}", state.next_id.fetch_add(1, Ordering::SeqCst) + 1);
     let token = CancelToken::new();
     state
         .tokens
@@ -354,10 +351,7 @@ async fn models_from_resolved(resolved: &ResolvedProvider) -> Result<ModelListRe
 }
 
 #[tauri::command]
-pub async fn models_list(
-    app: AppHandle,
-    provider_id: String,
-) -> Result<ModelListResult, AppError> {
+pub async fn models_list(app: AppHandle, provider_id: String) -> Result<ModelListResult, AppError> {
     let resolved = with_key(resolve_saved(&app, &provider_id).await?);
     models_from_resolved(&resolved).await
 }

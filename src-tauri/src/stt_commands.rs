@@ -487,11 +487,16 @@ pub(crate) fn apply_stt_provider_secret(
     use hyperly_core::secrets::decide_secret_save;
     use hyperly_core::secrets::SecretSaveDecision;
     let new_binding = origin.map(origin_binding).unwrap_or_default();
-    let existing_origin = match read_provider_secret(store, id)? {
-        SecretState::Bound { origin, .. } => Some(origin),
+    let existing_state = read_provider_secret(store, id)?;
+    let existing_corrupt = matches!(existing_state, SecretState::Corrupt);
+    let existing_origin = match &existing_state {
+        SecretState::Bound { origin, .. } => Some(origin.clone()),
         _ => None,
     };
-    let decision = decide_secret_save(existing_origin.as_deref(), &new_binding, key.is_some());
+    let mut decision = decide_secret_save(existing_origin.as_deref(), &new_binding, key.is_some());
+    if existing_corrupt && key.is_none() {
+        decision = SecretSaveDecision::DeleteAndRequireReentry;
+    }
     match decision {
         SecretSaveDecision::WriteNewKey => {
             let Some(origin) = origin else {
@@ -595,7 +600,8 @@ pub async fn stt_provider_save(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hyperly_core::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+    use hyperly_core::secrets::{MemorySecretStore, SecretState};
+    fn draft(base_url: &str) -> SttStreamDraft {
         SttStreamDraft {
             protocol: Some("custom".to_string()),
             base_url: base_url.to_string(),
@@ -621,7 +627,10 @@ mod tests {
             None,
             Some(&draft("wss://evil.example.com/ws")),
         );
-        assert!(cross.is_err(), "cross-origin draft must not receive the stored key");
+        assert!(
+            cross.is_err(),
+            "cross-origin draft must not receive the stored key"
+        );
 
         let same = build_stream_config_for_command_with(
             &store,
@@ -648,22 +657,18 @@ mod tests {
         assert!(!needs);
         assert!(matches!(
             read_provider_secret(&store, "p1").unwrap(),
-            SecretState::Bound { .. }
+            SecretState::Missing
         ));
 
         // Origin change without a new key: delete + needs_reentry.
-        let needs = apply_stt_provider_secret(
-            &store,
-            "p1",
-            Some("https://b.example.com/stt"),
-            None,
-            false,
-        )
-        .unwrap();
+        let needs =
+            apply_stt_provider_secret(&store, "p1", Some("https://b.example.com/stt"), None, false)
+                .unwrap();
         assert!(needs);
         assert!(matches!(
             read_provider_secret(&store, "p1").unwrap(),
             SecretState::Missing
+        ));
 
         // Supplying a valid key rebinds and clears needs_reentry.
         let needs = apply_stt_provider_secret(

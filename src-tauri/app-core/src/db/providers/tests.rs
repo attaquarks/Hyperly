@@ -135,9 +135,13 @@ async fn origin_change_with_a_new_key_rebinds_the_secret() {
 async fn same_origin_save_without_a_key_keeps_the_secret() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
-    save_provider(&pool, &store, input("p1", "https://api.example.com/v1", Some(KEY)))
-        .await
-        .unwrap();
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
     let mut again = input("p1", "https://api.example.com/v1", None);
     again.name = "Renamed AI".into();
     let summary = save_provider(&pool, &store, again).await.unwrap();
@@ -152,15 +156,27 @@ async fn delete_removes_row_secret_variables_vision_and_selected() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
     let clipboard = MemoryClipboard::new();
-    save_provider(&pool, &store, input("p1", "https://api.example.com/v1", Some(KEY)))
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+    save_provider(
+        &pool,
+        &store,
+        input("p2", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+    assert!(copy_provider_secret(&store, &clipboard, "p1")
         .await
-        .unwrap();
-    save_provider(&pool, &store, input("p2", "https://api.example.com/v1", Some(KEY)))
-        .await
-        .unwrap();
-    assert!(copy_provider_secret(&store, &clipboard, "p1").await.unwrap());
+        .unwrap());
     assert_eq!(clipboard.last_text().as_deref(), Some(KEY));
-    assert!(!copy_provider_secret(&store, &clipboard, "missing").await.unwrap());
+    assert!(!copy_provider_secret(&store, &clipboard, "missing")
+        .await
+        .unwrap());
 
     crate::db::settings::set_setting(
         &pool,
@@ -186,20 +202,23 @@ async fn delete_removes_row_secret_variables_vision_and_selected() {
     delete_provider(&pool, &store, "p1").await.unwrap();
     assert!(get_provider(&pool, &store, "p1").await.unwrap().is_none());
     assert!(get_provider(&pool, &store, "p2").await.unwrap().is_some());
-    let vars = crate::db::settings::get_setting(&pool, crate::db::settings::keys::AI_PROVIDER_VARIABLES)
-        .await
-        .unwrap()
-        .unwrap();
+    let vars =
+        crate::db::settings::get_setting(&pool, crate::db::settings::keys::AI_PROVIDER_VARIABLES)
+            .await
+            .unwrap()
+            .unwrap();
     assert!(vars.get("p1").is_none() && vars.get("p2").is_some());
-    let vision = crate::db::settings::get_setting(&pool, crate::db::settings::keys::VISION_OVERRIDES)
-        .await
-        .unwrap()
-        .unwrap();
+    let vision =
+        crate::db::settings::get_setting(&pool, crate::db::settings::keys::VISION_OVERRIDES)
+            .await
+            .unwrap()
+            .unwrap();
     assert!(vision.get("p1::m").is_none() && vision.get("p2::m").is_some());
-    let selected = crate::db::settings::get_setting(&pool, crate::db::settings::keys::SELECTED_AI_PROVIDER)
-        .await
-        .unwrap()
-        .unwrap();
+    let selected =
+        crate::db::settings::get_setting(&pool, crate::db::settings::keys::SELECTED_AI_PROVIDER)
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(selected, json!(""));
     cleanup(pool, path).await;
 }
@@ -217,7 +236,10 @@ fn origin_binding_uses_the_rendered_template_url() {
     let mut vars = BTreeMap::new();
     vars.insert("HOST".to_string(), "api.example.com".to_string());
     let bound = template_origin_binding(Some(&template), &vars);
-    assert_eq!(bound, crate::secrets::origin_binding("https://api.example.com"));
+    assert_eq!(
+        bound,
+        crate::secrets::origin_binding("https://api.example.com")
+    );
 
     let mut other = BTreeMap::new();
     other.insert("HOST".to_string(), "evil.example.com".to_string());
@@ -229,16 +251,23 @@ async fn variable_driven_host_change_invalidates_the_secret() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
     let mut first = input("p1", "https://{{HOST}}/v1/chat/completions", Some(KEY));
-    first.variables.insert("HOST".to_string(), "api.example.com".to_string());
+    first
+        .variables
+        .insert("HOST".to_string(), "api.example.com".to_string());
     let summary = save_provider(&pool, &store, first).await.unwrap();
     assert!(summary.has_secret);
     assert!(!summary.needs_reentry);
 
     // Same template, different HOST variable, no new key: invalidate.
     let mut second = input("p1", "https://{{HOST}}/v1/chat/completions", None);
-    second.variables.insert("HOST".to_string(), "evil.example.com".to_string());
+    second
+        .variables
+        .insert("HOST".to_string(), "evil.example.com".to_string());
     let summary = save_provider(&pool, &store, second).await.unwrap();
-    assert!(!summary.has_secret, "host change must invalidate the secret");
+    assert!(
+        !summary.has_secret,
+        "host change must invalidate the secret"
+    );
     assert!(summary.needs_reentry);
     assert!(store.is_empty());
     cleanup(pool, path).await;
@@ -272,7 +301,8 @@ async fn url_apikey_placeholder_saves_and_binds_origin() {
     let detail = get_provider(&pool, &store, "gem").await.unwrap().unwrap();
     let template = detail.template.as_ref().unwrap();
     let expected = template_origin_binding(Some(template), &detail.variables);
-    let origin = crate::secrets::origin_from_url("https://generativelanguage.googleapis.com").unwrap();
+    let origin =
+        crate::secrets::origin_from_url("https://generativelanguage.googleapis.com").unwrap();
     assert_eq!(expected, crate::secrets::origin_binding(&origin));
     assert!(expected != "");
     cleanup(pool, path).await;
@@ -287,10 +317,14 @@ async fn url_api_key_placeholder_saves_with_valid_origin_binding() {
         "https://api.example.com/v1/chat/completions?key={{API_KEY}}",
         Some(KEY),
     );
-    let summary = save_provider(&pool, &store, provider.clone()).await.unwrap();
+    let summary = save_provider(&pool, &store, provider.clone())
+        .await
+        .unwrap();
     assert!(summary.has_secret);
     assert!(!summary.needs_reentry);
-    let expected = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://api.example.com").unwrap());
+    let expected = crate::secrets::origin_binding(
+        &crate::secrets::origin_from_url("https://api.example.com").unwrap(),
+    );
     assert_eq!(
         template_origin_binding(provider.template.as_ref(), &provider.variables),
         expected
@@ -309,15 +343,50 @@ async fn url_api_key_placeholder_saves_with_valid_origin_binding() {
 async fn bound_secret_for_rejects_mismatched_origin() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
-    save_provider(&pool, &store, input("p1", "https://api.example.com/v1/chat/completions", Some(KEY)))
-        .await
-        .unwrap();
-    let expected = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://api.example.com").unwrap());
+    save_provider(
+        &pool,
+        &store,
+        input(
+            "p1",
+            "https://api.example.com/v1/chat/completions",
+            Some(KEY),
+        ),
+    )
+    .await
+    .unwrap();
+    let expected = crate::secrets::origin_binding(
+        &crate::secrets::origin_from_url("https://api.example.com").unwrap(),
+    );
     assert_eq!(
-        bound_secret_for(&store, "p1", &expected).unwrap().as_deref(),
+        bound_secret_for(&store, "p1", &expected)
+            .unwrap()
+            .as_deref(),
         Some(KEY)
     );
-    let other = crate::secrets::origin_binding(&crate::secrets::origin_from_url("https://evil.example.com").unwrap());
+    let other = crate::secrets::origin_binding(
+        &crate::secrets::origin_from_url("https://evil.example.com").unwrap(),
+    );
     assert!(bound_secret_for(&store, "p1", &other).unwrap().is_none());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn corrupt_stored_secret_is_deleted_and_requires_reentry() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    use crate::secrets::SecretStore as _;
+    store
+        .set(&crate::secrets::provider_secret_key("p1"), "not-json")
+        .unwrap();
+    let summary = save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1/chat/completions", None),
+    )
+    .await
+    .unwrap();
+    assert!(summary.needs_reentry, "corrupt secret must force re-entry");
+    assert!(!summary.has_secret);
+    assert!(!store.contains(&crate::secrets::provider_secret_key("p1")));
     cleanup(pool, path).await;
 }
