@@ -253,7 +253,10 @@ Rules:
     - `stt-service.spec.ts`: after STT01-STT02 â€” batch transcription through the
       Rust STT service using `mock-provider-server` `/v1/audio/transcriptions`
       (multipart capture assert), streaming config builder/protocol checks, and
-      no `http:default`/SQL JS path left for those flows.
+      no `http:default`/SQL JS path left for those flows; cover/guard the
+      overlay display invariant (separate User/System blocks growing as
+      paragraphs from partials, one listener per channel, real-time cadence,
+      no duplicates/latency) where observable.
     - `security-hygiene.spec.ts`: after SEC01/SEC02 â€” verify capabilities/CSP
       lockdown and secret retention/clipboard invariants through the real app
       where observable.
@@ -548,7 +551,16 @@ Rules:
   - Update `byom-scope-check`, `stt-config-check`, `stt-typed-result-check`
     (typed result boundary), add E2E batch mock via command + provider restart;
     verify no STT key in localStorage.
-- Exit: guards, tsc, Rust, both E2E jobs green; no TS network plugin.
+  - Preserve the user-confirmed overlay transcription display invariant: separate
+    blocks for User (microphone) and System (speaker), each growing as a
+    paragraph as partials arrive until finalized; exactly one listener per
+    channel; real-time partial cadence with no duplicates and no extra latency.
+    Exact finalize trigger is pending user clarification (`until the sil...`).
+    Add/extend real-app E2E and guards so streaming/UI changes cannot regress
+    it.
+- Exit: guards, tsc, Rust, both E2E jobs green; no TS network plugin; overlay
+  separate User/System blocks + single-listener/partial-cadence invariant
+  covered.
 
 ### STT03 â€” Remove legacy STT TS runtime and finalize STT guards
 - Owner: FE2 Â· Branch: `m/21-stt-legacy-removal` Â· Depends: STT02
@@ -613,6 +625,28 @@ Rules:
   - Open milestone PR `migration/rust-native` -> `main` for user approval. Do
     not merge without user confirmation.
 - Exit: all checks green and milestone PR prepared.
+---
+
+## Post-migration backlog (Windows-only v1)
+
+### OCR01 — Overlay screen OCR (backlog, after core Rust migration)
+- Status: `[ ]` planned backlog — do not start until core Rust migration is complete (coordinator schedules after V01 or explicitly authorizes); Windows-only v1.
+- Owner: TBD · Branch: TBD · Depends: core migration complete (F/AI/STT/SEC/V01); existing screenshot lifecycle/attachment path, shortcut registration, and overlay UI.
+- Scope:
+  - Add the overlay-screen-OCR action in two places: global overlay shortcut `Ctrl+Shift+O` (via existing shortcut registration; no conflict with configured shortcuts; default binding documented in shortcuts UI/config) and a small overlay button that triggers the same action. Both paths use one shared Rust/TS handler.
+  - Capture the screen on the monitor under the overlay in memory only:
+    - no screenshot file written to disk, no clipboard write, no focus change, no visible window/flash; overlay stealth/always-on-top behavior unchanged.
+    - Capture the monitor containing/under the overlay window (same monitor-selection logic as screenshots); keep pixels in an in-memory buffer for OCR only.
+  - Run local English OCR:
+    - prefer `Windows.Media.Ocr` through the `windows` crate (WinRT) on Windows; no network/cloud OCR; local-only privacy.
+    - injectable OCR engine/trait so unit tests and E2E can use a deterministic mock; Windows CI exercises real OCR availability/errors (missing language pack/engine unavailable) with a clear non-crashing error.
+    - Windows-only v1: non-Windows builds hide/disable the action or compile-gate it; document limitation.
+  - Text lifecycle/path parity with screenshots: OCR text follows the SAME lifecycle/path as screenshots — wherever screenshots live (attachment/store/retention/cleanup/context plumbing), OCR text lives there too; do not create a divergent OCR-only store. Audit the current screenshot path first and record it in the task notes.
+  - Ask mode: append OCR text to the system prompt with the fixed instruction exactly `Analyze this from screen` (no additional wording/format changes unless the existing screenshot path requires it).
+  - Listen mode: attach OCR text to each transcription like a `.txt` attachment, using the same attachment semantics/lifecycle as txt attachments; do not replace or merge User/System transcript blocks.
+  - Add guards/tests for privacy and non-interference: no temp file creation, no clipboard write, no foreground/focus change, no visible window, local-only OCR; plus tests for shortcut and overlay button parity, mock OCR output, Ask prompt exact instruction, Listen txt-attachment behavior, screenshot-path parity, and failure handling.
+- Exit: Windows CI/E2E verifies shortcut + overlay button, memory-only capture (no temp file/clipboard/focus change/visible window), injectable/local OCR, exact Ask instruction, Listen txt attachment, screenshot lifecycle parity, privacy/local-only guard; unit tests/guards/tsc/Rust/E2E green; docs updated. No core migration branch waits on OCR01.
+
 ---
 
 ## Review follow-up ledger (Documentor, 2026-12-28)

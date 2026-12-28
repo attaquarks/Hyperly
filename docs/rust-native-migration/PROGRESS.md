@@ -31,6 +31,26 @@
   no overlay aurora/ambient layer, no backdrop sampling, light-theme opacity
   overrides hide glass/transparency, stale OS-acrylic claims. G01 assigned as
   FE2's next task after Q01.
+- **OCR01 — Overlay screen OCR (backlog, after core migration, Windows-only v1)**:
+  user-requested task recorded in `TASKS.md` and `PLAN.md`: overlay shortcut
+  `Ctrl+Shift+O` + small overlay button; capture the monitor under the overlay
+  in memory only (no screenshot file, clipboard, focus change, or visible
+  window; overlay stealth unchanged); local English OCR (prefer
+  `Windows.Media.Ocr` via `windows` crate, injectable engine for tests); Ask
+  mode appends OCR text to the system prompt with the fixed instruction
+  `Analyze this from screen`; Listen mode attaches OCR text with each
+  transcription like a txt attachment; OCR text follows the same
+  lifecycle/path as screenshots; local-only privacy; guards for no temp file
+  and no focus change. Not scheduled while core migration is in progress.
+- **Listen transcription display invariant (confirmed by user 2026-12-28)**:
+  overlay shows separate blocks for User (microphone) and System (speaker)
+  transcriptions, each growing as a paragraph as partials arrive until
+  finalized; preserve exactly one listener per channel and real-time partial
+  cadence (no duplicate listeners/text, no added latency). Recorded in
+  `PLAN.md` invariants and `TASKS.md` STT02/H01 STT scope. Exact finalize
+  condition is **pending user clarification**: the user's message cut off
+  mid-word at "until the sil..." and coordinator will confirm; do not invent
+  the finalize trigger.
 
 ## In progress
 ### Current state 2026-12-28 (review hold)
@@ -42,7 +62,8 @@
   - OC2 `m/13-switch-settings` @ `013364f` local (origin @ `781bf8b`); CI 52191964010 failed on `f07-settings-sync` focusDashboardWindow on `/screenshot` and provider-secrets wiped by `loadData`; local commit adds the Rust-known-provider selection bridge; not mergeable until R4/R5/R10 are fixed and re-verified.
   - OC3 `m/28-ai-gateway-e2e` @ `a2350a5` local (origin @ `6058940`); CI 52192928497 was running last reported; local commit fixes typed `chat_start` error envelope and template message ordering; needs push/CI/rebuild after harness fix; review notes R9.
 - User placed workers on hold until Documentor finishes inspecting the integration tip, all active branches, plan, and documentation; no new work is assigned while reviews are pending.
-- Documentor setup: isolated worktree `Hyperly-wt\doc` on branch `m/docs-review` cut from `origin/migration/rust-native` @ `1cec0dd`; canonical docs remain in `coord/docs/rust-native-migration`; Documentor commits docs on `m/docs-review` and coordinator merges. `main` is never modified.
+- Documentor setup: isolated worktree `Hyperly-wt\doc` on branch `m/docs-review` cut from `origin/migration/rust-native`; `fe8c0f7` (first review/docs update) was merged fast-forward into `migration/rust-native` and pushed. Canonical docs remain in `coord/docs/rust-native-migration`; Documentor commits docs on `m/docs-review` and coordinator merges. `main` is never modified.
+- Workers remain **ON HOLD** per user until coordinator lifts the hold; do not expect worker pings in the meantime.
 - Do not run local heavy builds/E2E (CI only).
 
 ### Earlier state 2026-12-28 (night)
