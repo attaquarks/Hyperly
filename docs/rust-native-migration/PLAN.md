@@ -65,11 +65,20 @@ used only as a map; every finding below was verified from source.
 - Listen transcript display (confirmed by user 2026-12-28): the overlay shows
   **separate blocks** for User (microphone) and System (speaker) transcriptions;
   each block grows as a paragraph as partials arrive until it is finalized.
-  Preserve exactly one listener per channel and the real-time partial cadence
-  (no duplicate listeners/duplicate text, no added latency). STT02/UI tasks and
-  E2E coverage must protect this behavior. The exact finalize trigger is
-  pending user clarification (user's 2026-12-28 message was cut off mid-word at
-  "until the sil..."); do not invent one.
+  Finalization modes: **AUTO** keeps growing until silence is detected (2 s);
+  **MANUAL** keeps growing until Stop is pressed; **Auto - On questions** sends
+  question-shaped utterances immediately and holds the rest. Preserve exactly
+  one listener per channel and the real-time partial cadence (no duplicate
+  listeners/duplicate text, no added latency). STT02/UI tasks and E2E coverage
+  must protect this behavior.
+- Core-area preservation (user clarification 2026-12-28): AEC/GTCRN echo
+  cancellation, overlay/dashboard stealth + focus invariance, custom AI/STT
+  provider configs (6 streaming providers + 1 batch Groq + Hinglish +
+  tri-state listen modes), and near-real-time partial transcription with a
+  single listener per channel are **not a blanket code freeze**. The migration
+  may move them to Rust where feasible, but the exact intended
+  workflow/outcome, latency, and accuracy must be preserved and verified by
+  guards/E2E.
 - One in-flight AI turn per session; Stop cancels and partial answers are never
   published.
 - Speech blocks are durable before transcription, retried, and dead-lettered

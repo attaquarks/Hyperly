@@ -16,7 +16,14 @@ Rules:
 - Every task that changes persisted state, Rust commands/DTOs, secrets,
   AI/STT networking, or cross-window sync MUST update the E2E harness/specs
   (or land together with H01 coverage) so the real-app harness exercises the new
-  path â€” unit guards alone are not sufficient.
+  path — unit guards alone are not sufficient.
+- Core-area preservation rule (user clarification 2026-12-28): AEC/GTCRN echo
+  cancellation, overlay/dashboard stealth + focus invariance, custom AI/STT
+  provider configs (6 streaming providers + 1 batch Groq + Hinglish + tri-state
+  listen modes), and near-real-time partial transcription with a single listener
+  per channel are NOT a blanket code freeze. Migration may move them to Rust
+  where feasible, but the exact intended workflow/outcome, latency, and accuracy
+  must be preserved and verified by guards/E2E.
 - No task touches `main`.
 
 ---
@@ -226,7 +233,7 @@ Rules:
 - Priority: high (keep the real-app harness able to exercise every Rust-owned
   change; a harness that does not know about a migration path silently tests
   nothing)
-- Status: `[~]` merged slices: rust-transcripts + invoke fix 2d5cc2e (CI 52177181437 green), rust-settings 8dda384 (CI 52178185559 green), security-hygiene initial spec 90776b8 (CI 52181305640 green), provider-secrets 6465795 (CI 52186414321 green). Active on 2026-12-28: OC3 ai-gateway spec `m/28-ai-gateway-e2e` local `a2350a5` (origin `6058940`, CI 52192928497 pending); FE2 stt-service spec `m/29-stt-service-e2e` @ `aa3b0d2` (CI 52190556493 failed on pre-existing focusMainWindow harness; rebase after m/23 fix, see R7/R1); OC1 harness fixes `m/23-retention-security` local `67b4843` (exact main/dashboard/history-wing labels + dashboard route reset); OC2 f07-settings-sync spec on `m/13-switch-settings` (see R4/R5). Final security-hygiene coverage still after SEC01/SEC02. No E2E branch cleared yet.
+- Status: `[~]` merged slices: rust-transcripts + invoke fix 2d5cc2e (CI 52177181437 green), rust-settings 8dda384 (CI 52178185559 green), security-hygiene initial spec 90776b8 (CI 52181305640 green), provider-secrets 6465795 (CI 52186414321 green). Active on 2026-12-28: OC3 ai-gateway spec `m/28-ai-gateway-e2e` local `a2350a5` (origin `6058940`, CI 52192928497 pending); FE2 stt-service spec `m/29-stt-service-e2e` @ `0810548` (merged integration 3c1ce66 at 0a1983a; R7 fix reviewed and CLEARED 2026-12-28; CI/merge awaits m/23 harness fix; prior CI 52190556493 failed on focusMainWindow); OC1 harness fixes `m/23-retention-security` local `67b4843` (exact main/dashboard/history-wing labels + dashboard route reset); OC2 f07-settings-sync spec on `m/13-switch-settings` (see R4/R5). Final security-hygiene coverage still after SEC01/SEC02. R7 code cleared; no branch merged yet.
 - Owner: OC1 (harness) + OC3 (ai-gateway spec) + FE2 (stt-service spec) + OC2 (f07 spec) Â· Branches: `m/24-e2e-harness-rust-migration` (merged slices), `m/28-ai-gateway-e2e`, `m/29-stt-service-e2e`, `m/13-switch-settings`, `m/23-retention-security` Â· Depends: F01, F02
 - Scope:
   - Extend `e2e/helpers/app.ts` with typed Rust-command helpers covering the new
@@ -255,8 +262,9 @@ Rules:
       (multipart capture assert), streaming config builder/protocol checks, and
       no `http:default`/SQL JS path left for those flows; cover/guard the
       overlay display invariant (separate User/System blocks growing as
-      paragraphs from partials, one listener per channel, real-time cadence,
-      no duplicates/latency) where observable.
+      paragraphs from partials until finalization; AUTO 2 s silence / MANUAL Stop
+      / "Auto - On questions" immediate-question behavior; one listener per
+      channel; real-time cadence; no duplicates/latency) where observable.
     - `security-hygiene.spec.ts`: after SEC01/SEC02 â€” verify capabilities/CSP
       lockdown and secret retention/clipboard invariants through the real app
       where observable.
@@ -553,11 +561,12 @@ Rules:
     verify no STT key in localStorage.
   - Preserve the user-confirmed overlay transcription display invariant: separate
     blocks for User (microphone) and System (speaker), each growing as a
-    paragraph as partials arrive until finalized; exactly one listener per
-    channel; real-time partial cadence with no duplicates and no extra latency.
-    Exact finalize trigger is pending user clarification (`until the sil...`).
-    Add/extend real-app E2E and guards so streaming/UI changes cannot regress
-    it.
+    paragraph as partials arrive until finalized. Finalization modes: AUTO mode
+    grows until silence is detected (2 s); MANUAL mode grows until Stop is
+    pressed; "Auto - On questions" mode sends question-shaped utterances
+    immediately and holds the rest. Exactly one listener per channel; real-time
+    partial cadence with no duplicates and no extra latency. Add/extend
+    real-app E2E and guards so streaming/UI changes cannot regress it.
 - Exit: guards, tsc, Rust, both E2E jobs green; no TS network plugin; overlay
   separate User/System blocks + single-listener/partial-cadence invariant
   covered.
@@ -651,19 +660,26 @@ Rules:
 
 ## Review follow-up ledger (Documentor, 2026-12-28)
 
-All open; routed by coordinator after worker hold lifts. Evidence and required tests are in PROGRESS.md §Review findings ledger. Do not clear/merge a branch that owns an open item below.
+All open unless marked CLEARED; routed by coordinator/Orchestrator after worker hold lifted. Evidence and required tests are in PROGRESS.md §Review findings ledger. Do not clear/merge a branch that owns an open item below.
+
+**Wave-1 assignments (2026-12-28, Orchestrator; tracked, not assigned by Documentor):**
+- OC2 `m/13-switch-settings`: R4/R5/R10.
+- RUST1 `m/31-security-hardening` from `3c1ce66`: R1/R2/R3 + R9.
+- OC1 `m/23-retention-security`: R8 (+ R3 test alignment, keep harness commits).
+- FE2 `m/29-stt-service-e2e`: R7 — reviewed and CLEARED on `0810548`; CI/merge awaits m/23 harness fix.
+- OC3 `m/28-ai-gateway-e2e`: merge integration + review-ready.
 
 | ID | Severity | Blocking owner(s) / branch(es) | Required follow-up |
 |---|---|---|---|
 | R1 | Critical | STT01 (merged) / STT02, FE2 H01 | Fix STT streaming saved-secret origin verification, draft/baseUrl repoint, custom-draft key injection, origin-change invalidation/needs_reentry, per-endpoint binding; tests + E2E. |
 | R2 | Critical | AI01 (merged) / AI03 | Bind AI secret to rendered concrete origin; reject variable-controlled origin or verify binding on read; check provider kind; fix connection/vision probe assumptions; tests. |
-| R3 | Critical | AI01/STT01 merged; SEC02 OC1 m/23 | Scrub legacy URL/header/body/STT query/header/json/stream secrets; rewrite stt_provider_variables; flag needs_reentry on unresolved/missing key; tests. |
-| R4 | Critical | F07 OC2 m/13 | Stop migrating/deleting raw AI/STT provider variables/selected IDs before legacy import; filter secrets; wire verify-before-delete provider import order; fix f07 spec assertion. |
-| R5 | High | F07 OC2 m/13 | Rehydrate mic consent UI gate after boot/reload from Rust; add reload E2E; keep denial/clear behavior. |
-| R6 | High | SEC01 RUST1 m/30 / final SEC01 | Cover or explicitly hand off remaining AI/STT/network/session commands + set_mic_consent; add generate_handler![] vs policy drift guard; define per-window lifecycle command policy (wings/capture overlays). |
-| R7 | Medium | H01 FE2 m/29 | Gate built-in batch endpoint override to test/wdio or require transient draft key; reject keychain-key override; add marker reset support or marker-independent spec. |
-| R8 | Medium | SEC02 OC1 m/23 | Add dead-letter audio FK/cleanup on conversation delete; decide/align cap-vs-conversation-owned invariant; strengthen clear E2E (seed + count); push/rebase/CI. |
+| R3 | Critical | AI01/STT01 merged; SEC02 OC1 `m/23` | Scrub legacy URL/header/body/STT query/header/json/stream secrets; rewrite `stt_provider_variables`; flag needs_reentry on unresolved/missing key; tests. |
+| R4 | Critical | F07 OC2 `m/13` | Stop migrating/deleting raw AI/STT provider variables/selected IDs before legacy import; filter secrets; wire verify-before-delete provider import order; fix f07 spec assertion. |
+| R5 | High | F07 OC2 `m/13` | Rehydrate mic consent UI gate after boot/reload from Rust; add reload E2E; keep denial/clear behavior. |
+| R6 | High | SEC01 RUST1 `m/30` / `m/31` / final SEC01 | Cover or explicitly hand off remaining AI/STT/network/session commands + `set_mic_consent`; add new `stt_clear_legacy_import_marker` to STT policy; add `generate_handler![]` vs policy drift guard; define per-window lifecycle command policy (wings/capture overlays). |
+| R7 | Medium | H01 FE2 `m/29` | **CLEARED (2026-12-28)** on `0810548`: stored-key endpoint override rejected before keychain lookup; transient loopback E2E; marker reset command/tests; R7 code review passed. Not merged/CI yet: awaits m/23 harness fix; new clear-marker command must join R6 policy before SEC01 final. |
+| R8 | Medium | SEC02 OC1 `m/23` | Add dead-letter audio FK/cleanup on conversation delete; decide/align cap-vs-conversation-owned invariant; strengthen clear E2E (seed + count); push/rebase/CI. |
 | R9 | Medium | AI02 merged / AI03 | Cancellation-aware non-stream requests/read; redact vision wrong-answer message; fix custom-template connection probe; tear down streaming sessions on provider delete; kind checks; tests. |
-| R10 | Medium | F07 OC2 m/13 | Remove side effects from React state updaters/duplicate prompt writes; verify rapid same-key write rollback; complete provider definition parity before relying on synthetic ids. |
-| R11 | Release blocker | AI03, STT02, SEC01 final, V01 | Remove http:default/plugin-http TS paths/localStorage secrets/CSP exceptions; update rust-boundary-check; update README/SECURITY/architecture docs. |
-| R12 | Tracking | Documentor/Coordinator | Keep TASKS/PROGRESS ledger current (this commit); add ADR convention/decision record and V01 docs pass; no new documentation gaps left unobserved. |
+| R10 | Medium | F07 OC2 `m/13` | Remove side effects from React state updaters/duplicate prompt writes; verify rapid same-key write rollback; complete provider definition parity before relying on synthetic ids. |
+| R11 | Release blocker | AI03, STT02, SEC01 final, V01 | Remove `http:default`/plugin-http TS paths/localStorage secrets/CSP exceptions; update rust-boundary-check; update README/SECURITY/architecture docs. |
+| R12 | Tracking | Documentor/Orchestrator | Keep TASKS/PROGRESS ledger current (this commit); add ADR convention/decision record and V01 docs pass; no new documentation gaps left unobserved. |

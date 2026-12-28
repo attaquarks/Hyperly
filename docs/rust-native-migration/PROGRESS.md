@@ -1,15 +1,15 @@
 # Coordination Progress Log
 
 ## Fixed endpoints / commands
-- Coordinator pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d` (coord worktree `Hyperly-wt\coord`, branch `migration/rust-native`)
-- freepi worker 1 (RUST1): `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` — worktree `Hyperly-wt\rust1`, branch `m/30-sec01-ai-stt-authz` @ `00f591e` (SEC01 window authz for AI02/STT01; on review hold)
-- freepi worker 2 (FE2): `surf-ed4a7b1d-17e0-496e-89f8-1940af77a83d` — worktree `Hyperly-wt\fe2`, branch `m/29-stt-service-e2e` @ `aa3b0d2` (H01 STT E2E; on review hold)
-- oc worker 1 (OC1): `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` — worktree `Hyperly-wt\oc1`, branch `m/23-retention-security` @ `67b4843` local (`origin/m/23-retention-security` @ `70c031d`; SEC02 retention/security + H01 harness fixes; on review hold)
-- oc worker 2 (OC2): `surf-ce4dc1ac-ab81-43a7-90d5-ac1ff4dfaf1d` — worktree `Hyperly-wt\oc2`, branch `m/13-switch-settings` @ `013364f` local (`origin/m/13-switch-settings` @ `781bf8b`; F07 settings sync; on review hold)
-- oc worker 3 (OC3): `surf-007042c3-2d3a-47e9-8492-b6fd9d842846` — worktree `Hyperly-wt\oc3`, branch `m/28-ai-gateway-e2e` @ `a2350a5` local (`origin/m/28-ai-gateway-e2e` @ `6058940`; H01 AI gateway E2E; on review hold)
-- Documentor/reviewer (Kilo): `surf-873756e0-0ab3-4767-a6e2-c44060a0bdb2` — worktree `Hyperly-wt\doc`, branch `m/docs-review` (cut from `origin/migration/rust-native` @ `1cec0dd`); owns TASKS/PROGRESS updates and review findings; coordinator merges docs commits.
+- Orchestrator (formerly coordinator; OC OpenAgent main) pane surface: `surf-c1c15be1-7954-4120-a269-a0b4ed335d3d` (coord worktree `Hyperly-wt\coord`, branch `migration/rust-native`)
+- freepi worker 1 (RUST1): `surf-bc93c1dd-facd-4ffb-aede-2fc34a7c5f77` — worktree `Hyperly-wt\rust1`, wave-1 branch `m/31-security-hardening` from `3c1ce66` (R1/R2/R3 + R9, in progress; prior `m/30-sec01-ai-stt-authz` @ `00f591e` had open R6)
+- freepi worker 2 (FE2): `surf-ed4a7b1d-17e0-496e-89f8-1940af77a83d` — worktree `Hyperly-wt\fe2`, branch `m/29-stt-service-e2e` @ `aa3b0d2` (wave-1 R7, in progress)
+- oc worker 1 (OC1): `surf-c7bc3e6c-e3f1-42e6-859c-d30f7910388c` — worktree `Hyperly-wt\oc1`, branch `m/23-retention-security` @ `67b4843` local (wave-1 R8 + R3 test alignment, keep harness commits; in progress)
+- oc worker 2 (OC2): `surf-ce4dc1ac-ab81-43a7-90d5-ac1ff4dfaf1d` — worktree `Hyperly-wt\oc2`, branch `m/13-switch-settings` @ `013364f` local (wave-1 R4/R5/R10, in progress)
+- oc worker 3 (OC3): `surf-007042c3-2d3a-47e9-8492-b6fd9d842846` — worktree `Hyperly-wt\oc3`, branch `m/28-ai-gateway-e2e` @ `a2350a5` local (wave-1 merge integration + review-ready)
+- Documentor/reviewer (Kilo): `surf-873756e0-0ab3-4767-a6e2-c44060a0bdb2` — worktree `Hyperly-wt\doc`, branch `m/docs-review` (parent `3c1ce66`; docs commits only; never assigns workers or edits coord/main); Documentor tracks all agent tabs via wmux CLI and never launches/creates agents.
 - User renamed workers 2026-12-28: freepi worker 1/2, oc worker 1/2/3; always match the surface + worktree + branch above.
-- Coordinator worktree: `C:\Users\Atta\Documents\Projects\Hyperly-wt\coord` (branch `migration/rust-native`)
+- Orchestrator/coordinator worktree: `C:\Users\Atta\Documents\Projects\Hyperly-wt\coord` (branch `migration/rust-native`)
 - Integration remote: `origin/migration/rust-native`
 - User's running checkout: `C:\Users\Atta\Documents\Projects\Hyperly` on `main` — NEVER switch branches or edit files there.
 - `main` baseline kept at `3801edc`.
@@ -45,15 +45,35 @@
 - **Listen transcription display invariant (confirmed by user 2026-12-28)**:
   overlay shows separate blocks for User (microphone) and System (speaker)
   transcriptions, each growing as a paragraph as partials arrive until
-  finalized; preserve exactly one listener per channel and real-time partial
-  cadence (no duplicate listeners/text, no added latency). Recorded in
-  `PLAN.md` invariants and `TASKS.md` STT02/H01 STT scope. Exact finalize
-  condition is **pending user clarification**: the user's message cut off
-  mid-word at "until the sil..." and coordinator will confirm; do not invent
-  the finalize trigger.
+  finalized. Finalize modes: **AUTO** = grows until silence is detected (2 s);
+  **MANUAL** = grows until Stop is pressed; **Auto - On questions** =
+  question-shaped utterances are sent immediately and the rest are held.
+  Preserve exactly one listener per channel and real-time partial cadence (no
+  duplicate listeners/text, no added latency). Recorded in `PLAN.md`
+  invariants and `TASKS.md` STT02/H01 STT scope.
+- **Core-area preservation rule (user clarification 2026-12-28)**: the four
+  core areas — AEC/GTCRN echo cancellation; overlay/dashboard stealth + focus
+  invariance; custom AI/STT provider configs (6 streaming providers + 1 batch
+  Groq + Hinglish + tri-state listen modes); and near-real-time partial
+  transcription with a single listener per channel — are **not a blanket code
+  freeze**. The migration may move them to Rust where feasible, but the exact
+  intended workflow/outcome, latency, and accuracy must be preserved and
+  verified by guards/E2E.
 
 ## In progress
-### Current state 2026-12-28 (review hold)
+### Current state 2026-12-28 (hold lifted, wave-1 fixes)
+- Integration tip is `3c1ce66` (docs; includes `fe8c0f7` + OCR01/transcription invariant docs), pushed to `origin/migration/rust-native`. Code merges through AI02/STT01/SEC01 window authz remain as recorded in the earlier state below.
+- Role change effective now: coordinator is **Orchestrator / OC OpenAgent (main)**; Kilo is **Documentor/reviewer**. Documentor reviews worker branches/slices, reports gaps to owning worker + Orchestrator, updates canonical docs on `Hyperly-wt/doc` branch `m/docs-review`, and CLEARs tasks only after fixes are verified. Documentor never assigns/orchestrates workers, never launches/creates agents, never pushes/merges, and never edits `coord` or the user's `main`.
+- Hold is **LIFTED**. Wave-1 assignments (assigned by Orchestrator; tracked here, not by Documentor):
+  - OC2 `m/13-switch-settings`: F07 fixes R4/R5/R10.
+  - RUST1 new branch `m/31-security-hardening` from `3c1ce66`: R1/R2/R3 + R9.
+  - OC1 `m/23-retention-security`: R8 (+ R3 test alignment, keep harness commits).
+  - FE2 `m/29-stt-service-e2e`: R7 — reviewed and **CLEARED** on `0810548` (Documentor, 2026-12-28); not merged/CI yet (awaits m/23 harness fix).
+  - OC3 `m/28-ai-gateway-e2e`: merge `fe8c0f7`/integration + review-ready.
+- Flow per slice: Orchestrator assigns -> worker implements and sends Documentor a review request -> Documentor reviews and lists gaps -> worker fixes -> Documentor replies `CLEARED` and updates docs -> worker reports clearance to Orchestrator -> Orchestrator confirms clearance/docs, pushes branch, dispatches CI, merges to `migration/rust-native` (or bounces back on red CI) -> Orchestrator assigns next task. Workers do not push.
+- R7 on `m/29-stt-service-e2e` @ `0810548` was **CLEARED** by Documentor on 2026-12-28 (code/tests reviewed; see R7). No branch has been merged yet; R1-R6 and R8-R12 remain open until fixes are reviewed with evidence. Documentor tracks each agent tab via `wmux list-panes`/`read-screen` and never spawns agents.
+
+### Earlier state 2026-12-28 (review hold)
 - Integration tip is `1cec0dd` (docs) / code tip `bc652b0` (AI02), pushed; recent merges: F03 `7e1785d`, F08 `ca279a2`, F02 `1de3415`, F04 `0212a4b`, F06 `3a0337c`, F05 `873c58d`, H01 slices `2d5cc2e`/`8dda384`/`90776b8`/`6465795`, AI01 `ebd9997`, SEC01 window authz `6fd0690`, STT01 `096a368`, AI02 `bc652b0` (merge history in `git log --first-parent main..origin/migration/rust-native`).
 - Active branches (no branch is cleared for merge yet; workers are on hold per user while Documentor completes deep inspection):
   - RUST1 `m/30-sec01-ai-stt-authz` @ `00f591e` (pushed, CI 52191889990 both jobs green per coordinator); awaiting review; see R6.
@@ -149,13 +169,18 @@ Scope: deep inspection of integration `1cec0dd` (code tip `bc652b0`), its merged
 - Required fix/tests: rehydrate the transition localStorage copy from the `syncMicConsent()` result (or make `hasMicConsent` read the Rust cache with hydration/fallback), keep denial clearing intact, and add an E2E that grants consent, reloads, and verifies backend + UI gate without a new prompt; keep `mic-consent-check.ts`/`mic-resolver-check.ts` green.
 
 ### R6 — High: m/30 SEC01 authorization coverage is incomplete and drift-prone
-- Evidence: `m/30-sec01-ai-stt-authz` (`src-tauri/app-core/src/command_auth.rs`) adds 8 AI + 8 STT + `configure_stt_streaming` (17 commands) and guards them in `ai_commands.rs`/`stt_commands.rs`/`lib.rs:135`. The registered command list still contains unguarded AI/STT/network surfaces: `feed_stt_streaming_audio`, `commit_stt_streaming`, `byok_test_streaming`, `byok_test_connection`, `custom_stt_batch`, `custom_stt_batch_test`, `custom_stt_stream_test` (`src-tauri/src/lib.rs:397-405,439`), plus `set_mic_consent` (`src-tauri/src/mic_permission.rs:53-54`, required by S12), and all audio/capture/window/shortcut commands. There is no guard comparing `generate_handler![]` with `allowed_windows_for_command` or asserting every protected command calls `require_command_window`.
+  - Evidence: `m/30-sec01-ai-stt-authz` (`src-tauri/app-core/src/command_auth.rs`) adds 8 AI + 8 STT + `configure_stt_streaming` (17 commands) and guards them in `ai_commands.rs`/`stt_commands.rs`/`lib.rs:135`. The registered command list still contains unguarded AI/STT/network surfaces: `feed_stt_streaming_audio`, `commit_stt_streaming`, `byok_test_streaming`, `byok_test_connection`, `custom_stt_batch`, `custom_stt_batch_test`, `custom_stt_stream_test` (`src-tauri/src/lib.rs:397-405,439`), plus `set_mic_consent` (`src-tauri/src/mic_permission.rs:53-54`, required by S12), and all audio/capture/window/shortcut commands. `m/29` @ `0810548` also adds `stt_clear_legacy_import_marker` (`src-tauri/src/lib.rs` registration; `src-tauri/src/stt_commands.rs`), which must join the STT policy in `m/31`/final SEC01. There is no guard comparing `generate_handler![]` with `allowed_windows_for_command` or asserting every protected command calls `require_command_window`.
 - Impact: history/library/capture windows can still reach legacy network/streaming/consent endpoints; future commands can silently bypass policy. Note for final SEC01: `close_history_wing`/`close_library_wing` are invoked by their own wings, and capture commands by capture overlays — policy must allow each window's own lifecycle commands, not blanket-deny them.
 - Required for clearance/follow-up: cover or explicitly hand off all remaining AI/STT/network/session commands (prefer adding `feed`/`commit`, BYOK/legacy custom STT, `set_mic_consent` in this branch or an immediately tracked SEC01 remainder with tests), add a policy drift guard/test, and document the remaining window-command policy before SEC01 final.
 
 ### R7 — Medium: H01 STT E2E (`m/29`) adds a production endpoint override for built-in keys and has marker cleanup flakiness
-- Evidence: `m/29` adds `SttBatchRequest.endpoint_url` (`src-tauri/app-core/src/stt/mod.rs:73-76`) and applies it to built-in batch configs in `stt_commands.rs` after resolving the provider key; `validate_loopback_endpoint_override` only restricts scheme/host to loopback (`stt/mod.rs:157-185`). This seam is compiled in production and lets any main/dashboard caller send a stored built-in Groq key to a loopback HTTP/HTTPS service, weakening the fixed-origin S4 guarantee. The E2E also uses `settingsGetAll`/`settingsReset("legacy_stt_import_version")` (`e2e/test/stt-service.spec.ts:80-107,355`), but `legacy_stt_import_version` is not a known setting key (`settings.rs:453` only whitelists `LEGACY_IMPORT_VERSION`), so the marker is never visible/resettable; reruns on a non-fresh profile will skip the import path.
-- Required: gate `endpoint_url` to E2E/test builds (feature flag) or require a transient `api_key` and reject when the key would come from keychain; test that stored key cannot use the override. Add a test-only way to reset/read import markers or make the spec independent of the marker while preserving idempotency coverage.
+- Status: **CLEARED (Documentor, 2026-12-28)** on `m/29-stt-service-e2e` @ `0810548` (parent `0a1983a` merges integration `3c1ce66`). Review verified:
+  - `validate_builtin_endpoint_override(raw, has_transient_key)` (`src-tauri/app-core/src/stt/mod.rs`) rejects `endpointUrl` whenever no transient `request.apiKey`/variables `api_key` is supplied, and only then allows loopback http/https via `validate_loopback_endpoint_override`.
+  - `resolve_batch_request` (`src-tauri/src/stt_commands.rs`) validates the override before any `stored_secret` lookup; stored secret is loaded only when no override; E2E uses transient `"groq-test-key"`; Rust tests cover stored-key reject, transient loopback allow, non-loopback reject, no-override none.
+  - `stt_clear_legacy_import_marker` + core `clear_legacy_import_marker` delete only `legacy_stt_import_version`; spec `before()`/`after()` use it (try/catch) so reruns start clean; E2E spec `after()` deletes providers and leaves dashboard `/chats`.
+  - Residual/non-blocking follow-ups: new `stt_clear_legacy_import_marker` command is not yet in the AI/STT window-auth policy (track under R6 when m/31/final SEC01 lands); branch CI/merge waits for OC1 m/23 harness fix to land or be merged/rebased into m/29; no desktop E2E was run locally per policy.
+- Original evidence (pre-fix): `m/29` added `SttBatchRequest.endpoint_url` and applied it to built-in batch configs after resolving the provider key; loopback-only still allowed a stored built-in Groq key to be sent to a loopback listener. The E2E used `settingsReset("legacy_stt_import_version")`, which was not a known setting key so marker cleanup was a no-op.
+- Required (satisfied by `0810548`): reject `endpoint_url` on the stored-key path; keep loopback validation for transient-key E2E; add a marker reset command/tests; CI gate remains coordinator-owned.
 
 ### R8 — Medium: m/23 SEC02 retention leaves deleted-conversation audio forever; overflow semantics conflict with the kept-forever invariant
 - Evidence: `src-tauri/src/db/migrations/transcript-events.sql:52-68` creates `transcript_dead_letter_audio` with `conversation_id TEXT` but no `FOREIGN KEY ... ON DELETE SET NULL` (unlike `transcript_events` at line 33); `src-tauri/app-core/src/db/conversations.rs:279-294` deletes messages then the conversation only. Retention prunes only `conversation_id IS NULL` or overflow (`m/23`: `src-tauri/app-core/src/db/transcripts.rs:320-351`), so dead-letter audio tied to a deleted conversation is never orphan-pruned. `prune_dead_letter_overflow` caps all rows (including conversation-owned) to the newest 20, which deletes conversation-owned audio and conflicts with PLAN's "conversation-owned rows are kept forever" unless that invariant is explicitly scoped to transcript events. m/23's `security-hygiene` clear test only checks regex/UI status and never seeds rows or verifies the removed count/actual DB state (unlike `rust-settings.spec.ts`).
