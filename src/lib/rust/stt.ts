@@ -52,6 +52,7 @@ export interface SttBatchOutcome {
 
 /** Declarative wire profile for custom streaming STT providers. */
 export interface SttCustomStreamConfig {
+  url?: string;
   authType?: string;
   authHeader?: string;
   authPrefix?: string;
@@ -123,8 +124,27 @@ export interface SttBatchTestDraft {
 
 export type SttStreamingChannel = "system" | "microphone";
 
+/**
+ * Legacy prebuilt streaming config accepted by `configure_stt_streaming`.
+ * Mirrors `streaming_stt::SttStreamConfig` exactly: top-level fields are
+ * snake_case (that struct has no `rename_all`), while its nested
+ * `CustomStreamConfig` uses camelCase (`rename_all = "camelCase"`).
+ */
+export interface SttStreamConfig {
+  base_url: string;
+  api_key: string;
+  model: string;
+  protocol?: string | null;
+  language?: string | null;
+  language_hints?: string[];
+  multilingual_mode?: boolean;
+  prompt?: string | null;
+  keywords?: string[];
+  custom?: SttCustomStreamConfig | null;
+}
+
 export interface ConfigureSttStreamingArgs {
-  config?: unknown | null;
+  config?: SttStreamConfig | null;
   channel: SttStreamingChannel | string;
   providerId?: string | null;
   variables?: Record<string, string> | null;
