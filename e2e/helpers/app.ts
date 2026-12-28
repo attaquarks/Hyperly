@@ -70,13 +70,18 @@ export const getAppVersion = (): Promise<string> =>
   invoke<string>("get_app_version");
 
 /**
- * Switch the WebDriver session to the main overlay window. The dashboard is
- * pre-created at startup and loads `/chats`, so the overlay is the window
- * whose URL is not the dashboard route.
+ * Switch the WebDriver session to the main overlay window. WDIO window
+ * handles are Tauri webview labels (`main`, `dashboard`, `history-wing`,
+ * `library-wing`, `capture-overlay-N`), so prefer the exact `main` label and
+ * only fall back to URL matching if a driver exposes opaque handles.
  */
 export const focusMainWindow = async (): Promise<void> => {
   const browser = getBrowser();
   const handles = (await browser.getWindowHandles()) as string[];
+  if (handles.includes("main")) {
+    await browser.switchToWindow("main");
+    return;
+  }
   for (const handle of handles) {
     await browser.switchToWindow(handle);
     const url = String(await browser.getUrl());

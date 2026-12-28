@@ -11,18 +11,19 @@ import { openExternalUrl } from "../helpers/rust.ts";
 
 describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
   after(async () => {
-    try {
-      await focusDashboardWindow();
-      const chatsNav = await $(
-        '//button[contains(normalize-space(.), "Chats")]'
-      );
-      if (await chatsNav.isExisting()) {
-        await chatsNav.click();
-        await browser.pause(400);
+    await focusDashboardWindow();
+    const chatsNav = await $(
+      '//button[contains(normalize-space(.), "Chats")]'
+    );
+    await chatsNav.waitForExist({ timeout: 30_000 });
+    await chatsNav.click();
+    await browser.waitUntil(
+      async () => String(await browser.getUrl()).includes("/chats"),
+      {
+        timeout: 15_000,
+        timeoutMsg: "dashboard did not return to /chats after security-hygiene",
       }
-    } catch {
-      // Best-effort cleanup.
-    }
+    );
   });
 
   it("rejects javascript:, file: and data: URLs without opening anything", async () => {
