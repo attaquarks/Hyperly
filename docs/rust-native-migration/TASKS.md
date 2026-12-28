@@ -639,7 +639,7 @@ Rules:
 ## Post-migration backlog (Windows-only v1)
 
 ### OCR01 — Overlay screen OCR (backlog, after core Rust migration)
-- Status: `[~]` OCR01 slice 1 active on FE2 `m/32-ocr-screen-scan` @ `1d62c9f` from `0c41c21` (Rust screen-OCR core, `ocr_scan_screen` command, TS wrapper; review findings M32-1..M32-3 in PROGRESS; no UI/shortcut wiring yet). Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
+- Status: `[~]` OCR01 slice 1 on FE2 `m/32-ocr-screen-scan` @ `899ec01` from `0c41c21` (Rust screen-OCR core, `ocr_scan_screen` command, TS wrapper) — **CLEARED (Documentor, 2026-12-28)** pending push + CI compile of the Windows OCR path; M32-1 (WinRT MTA init) and M32-2 (i32 dimension bounds) fixed in `899ec01`. No UI/shortcut wiring yet. Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
 - Owner: FE2 (slice 1) · Branch: `m/32-ocr-screen-scan` · Depends: core migration complete (F/AI/STT/SEC/V01); existing screenshot lifecycle/attachment path, shortcut registration, and overlay UI.
 - Scope:
   - Add the overlay-screen-OCR action in two places: global overlay shortcut `Ctrl+Shift+O` (via existing shortcut registration; no conflict with configured shortcuts; default binding documented in shortcuts UI/config) and a small overlay button that triggers the same action. Both paths use one shared Rust/TS handler.
@@ -667,7 +667,7 @@ All open unless marked CLEARED; routed by coordinator/Orchestrator after worker 
 - RUST1 `m/31-security-hardening` from `3c1ce66`: R1/R2/R3 + R9 — review round 2 findings M31-1..M31-6 in PROGRESS; not cleared.
 - OC1 `m/23-retention-security`: R8 (+ R3 test alignment, keep harness commits) — **CLEARED** at `afb901e` pending push+CI; paused by user.
 - FE2 `m/29-stt-service-e2e`: R7 — reviewed and CLEARED on `0810548`; CI/merge awaits m/23 harness fix.
-- FE2 `m/32-ocr-screen-scan` @ `1d62c9f`: OCR01 slice 1 — review findings M32-1..M32-3; not cleared.
+- FE2 `m/32-ocr-screen-scan` @ `899ec01`: OCR01 slice 1 — **CLEARED (Documentor, 2026-12-28)** pending push+CI (M32-1/M32-2 fixed in `899ec01`; slice-2 items: capture-vs-overlay pixels, en-US fallback, command/capture E2E).
 - OC3 `m/28-ai-gateway-e2e`: merge integration + review-ready — code review passed conditional on M31-5 alignment + harness cleanup; paused by user.
 
 | ID | Severity | Blocking owner(s) / branch(es) | Required follow-up |
