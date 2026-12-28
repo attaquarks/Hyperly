@@ -4,6 +4,18 @@ use crate::db::test_support::{cleanup, test_pool};
 use crate::secrets::{read_provider_secret, MemorySecretStore, SecretState};
 use serde_json::json;
 
+async fn all_persisted_text(pool: &sqlx::SqlitePool) -> String {
+    let mut out = String::new();
+    for sql in [
+        "SELECT id || ' ' || name || ' ' || COALESCE(template_json, '') || ' ' || COALESCE(variables_json, '') FROM providers",
+        "SELECT key || '=' || value_json FROM app_settings",
+    ] {
+        let rows: Vec<String> = sqlx::query_scalar(sql).fetch_all(pool).await.unwrap();
+        out.push_str(&rows.join("\n"));
+    }
+    out
+}
+
 fn import(providers: &str, variables: &str, selected: &str) -> LegacyAiImport {
     LegacyAiImport {
         custom_ai_providers: Some(providers.to_string()),
@@ -144,6 +156,14 @@ async fn legacy_import_byok_extracts_literal_key_and_cleans_variables() {
         "byok1"
     );
 
+    // No raw secret in any export or persisted database row/settings value.
+    let persisted = all_persisted_text(&pool).await;
+    assert!(
+        !persisted.contains(key),
+        "persisted DB/settings leaked the key"
+    );
+    assert!(!serde_json::to_string(&report).unwrap().contains(key));
+
     // Second run is a no-op.
     let again = import_legacy_ai(&pool, &store, &import(&providers, &variables, "other"))
         .await
@@ -234,10 +254,17 @@ async fn legacy_import_flags_needs_reentry_when_the_secret_is_missing_or_ambiguo
         .unwrap();
     assert!(!ambiguous.summary.has_secret);
     assert!(ambiguous.summary.needs_reentry);
-    // Even ambiguous literal secrets must not remain in the stored template.
+    // Even ambiguous literal secrets must not remain in the stored template,
+    // database rows, or exported report.
     let ambiguous_template = serde_json::to_string(&ambiguous.template).unwrap();
     assert!(!ambiguous_template.contains("first-secret-abcd"));
     assert!(!ambiguous_template.contains("second-secret-wxyz"));
+    let persisted = all_persisted_text(&pool).await;
+    assert!(!persisted.contains("first-secret-abcd"));
+    assert!(!persisted.contains("second-secret-wxyz"));
+    let report_wire = serde_json::to_string(&report).unwrap();
+    assert!(!report_wire.contains("first-secret-abcd"));
+    assert!(!report_wire.contains("second-secret-wxyz"));
     cleanup(pool, path).await;
 }
 
@@ -272,6 +299,7 @@ async fn malformed_legacy_import_never_leaks_a_fake_secret_or_fails() {
     assert!(!serde_json::to_string(&snapshot)
         .unwrap()
         .contains(fake_secret));
+    assert!(!all_persisted_text(&pool).await.contains(fake_secret));
 
     cleanup(pool, path).await;
 }

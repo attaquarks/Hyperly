@@ -26,7 +26,9 @@
 //        5. retention prunes ONLY orphans, at 90 days - conversation events are
 //           never pruned, however old;
 //        6. dead-lettered audio lands durably and round-trips byte-for-byte
-//           across a restart, is capped, and obeys the same retention rule.
+//           across a restart; orphan rows are capped and obey the 90-day
+//           retention rule, while conversation-owned rows are kept until their
+//           conversation is deleted.
 //
 // Run with:  node scripts/transcript-store-check.ts
 
@@ -409,7 +411,8 @@ if (!roundTripped) {
   ok("dead-lettered audio is durable across a restart and round-trips byte-for-byte");
 }
 
-// The cap keeps the newest rows so an outage cannot grow without bound.
+// The cap keeps the newest orphan rows so an outage cannot grow without
+// bound; conversation-owned rows are never deleted by the cap.
 const capped = createTranscriptStore({
   adapter: adapterFor(afterRestart),
   maxDeadLetters: 3,
@@ -422,13 +425,21 @@ for (let i = 0; i < 5; i++) {
     error: `failure ${i}`,
   });
 }
-const cappedCount = (
-  afterRestart.prepare("SELECT COUNT(*) AS n FROM transcript_dead_letter_audio").get() as any
-).n;
-if (cappedCount !== 3) {
-  fail("B6 cap", `dead-letter table holds ${cappedCount}, expected the cap of 3`);
+const cappedRows = afterRestart
+  .prepare("SELECT conversation_id FROM transcript_dead_letter_audio")
+  .all() as any[];
+const cappedCount = cappedRows.length;
+const cappedOrphans = cappedRows.filter((row) => row.conversation_id === null).length;
+const cappedOwned = cappedRows.filter((row) => row.conversation_id === conversationId).length;
+if (cappedCount !== 4 || cappedOrphans !== 3 || cappedOwned !== 1) {
+  fail(
+    "B6 cap",
+    `dead-letter table holds ${cappedCount} (${cappedOrphans} orphan, ${cappedOwned} owned), expected 3 newest orphans + 1 owned`
+  );
 } else {
-  ok("dead-letter audio is capped (keeps the newest 3)");
+  ok(
+    "dead-letter orphan audio is capped (keeps the newest 3 orphans) while conversation-owned audio is preserved"
+  );
 }
 
 // Retention applies the same orphan rule to the audio table.
@@ -444,13 +455,23 @@ const audioPruned = await store3.pruneOrphans(Date.now());
 const audioLeft = (
   afterRestart.prepare("SELECT COUNT(*) AS n FROM transcript_dead_letter_audio").get() as any
 ).n;
-if (audioPruned.deadLetters !== 1 || audioPruned.events !== 0 || audioLeft !== 4) {
+const audioOwnedLeft = (
+  afterRestart
+    .prepare("SELECT COUNT(*) AS n FROM transcript_dead_letter_audio WHERE conversation_id IS NOT NULL")
+    .get() as any
+).n;
+if (
+  audioPruned.deadLetters !== 1 ||
+  audioPruned.events !== 0 ||
+  audioLeft !== 5 ||
+  audioOwnedLeft !== 2
+) {
   fail(
     "B6 retention",
-    `pruned=${JSON.stringify(audioPruned)} left=${audioLeft}, expected 1 old orphan pruned of 5`
+    `pruned=${JSON.stringify(audioPruned)} left=${audioLeft} ownedLeft=${audioOwnedLeft}, expected 1 old orphan pruned and 2 owned rows kept`
   );
 } else {
-  ok("dead-letter retention prunes only the old orphan; owned audio is kept");
+  ok("dead-letter retention prunes only the old orphan; both conversation-owned rows survive");
 }
 
 afterRestart.close();
@@ -555,17 +576,24 @@ if (
 }
 
 // ---- D. SEC02: Rust startup retention + explicit Audio clear control --------
+const orphanCapPolicy =
+  /const ORPHAN_CAP_DELETE_SQL: &str = "DELETE FROM transcript_dead_letter_audio[\s\S]{0,220}WHERE conversation_id IS NULL/.test(
+    rustRepo
+  );
 if (
   /pub async fn prune_dead_letter_overflow\(/.test(rustRepo) &&
   /pub async fn run_startup_retention\(/.test(rustRepo) &&
   /prune_orphans\(pool,\s*now_ms,\s*ORPHAN_RETENTION_MS\)/.test(rustRepo) &&
-  /prune_dead_letter_overflow\(pool,\s*MAX_DEAD_LETTERS\)/.test(rustRepo)
+  /prune_dead_letter_overflow\(pool,\s*MAX_DEAD_LETTERS\)/.test(rustRepo) &&
+  orphanCapPolicy
 ) {
-  ok("Rust transcript repository exposes startup retention (age + dead-letter cap)");
+  ok(
+    "Rust transcript repository exposes startup retention (age + orphan-only dead-letter cap)"
+  );
 } else {
   fail(
     "D1 startup retention",
-    "transcripts.rs must expose prune_dead_letter_overflow + run_startup_retention using ORPHAN_RETENTION_MS and MAX_DEAD_LETTERS"
+    "transcripts.rs must expose prune_dead_letter_overflow + run_startup_retention using ORPHAN_RETENTION_MS and MAX_DEAD_LETTERS, with an orphan-only overflow cap"
   );
 }
 

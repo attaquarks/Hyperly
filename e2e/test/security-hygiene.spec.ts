@@ -7,7 +7,11 @@
  * CI runner). The after hook leaves the dashboard on /chats.
  */
 import { focusDashboardWindow, focusMainWindow } from "../helpers/app.ts";
-import { openExternalUrl } from "../helpers/rust.ts";
+import {
+  openExternalUrl,
+  transcriptAddDeadLetter,
+  transcriptListDeadLetters,
+} from "../helpers/rust.ts";
 
 describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
   after(async () => {
@@ -52,6 +56,21 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
   it("clears stored dead-letter audio from Audio Settings UI with count feedback", async () => {
     await focusDashboardWindow();
 
+    // Seed a real dead-letter row so the clear test proves DB state changes,
+    // not just that the button renders.
+    const seeded = await transcriptAddDeadLetter({
+      source: "microphone",
+      audioBase64: Buffer.from("sec02-dead-letter-e2e-seed").toString(
+        "base64"
+      ),
+      attempts: 2,
+      error: "sec02 seeded dead letter",
+    });
+    expect(seeded.id).toBeGreaterThan(0);
+    const beforeClear = await transcriptListDeadLetters(1000);
+    expect(beforeClear.length).toBeGreaterThan(0);
+    expect(beforeClear.some((row) => row.id === seeded.id)).toBe(true);
+
     const audioNav = await $(
       '//button[contains(normalize-space(.), "Audio")]'
     );
@@ -67,5 +86,8 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
     expect(await status.getText()).toMatch(
       /Cleared \d+ stored audio items?\./
     );
+
+    const afterClear = await transcriptListDeadLetters(1000);
+    expect(afterClear.length).toBe(0);
   });
 });

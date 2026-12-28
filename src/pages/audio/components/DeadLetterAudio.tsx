@@ -18,9 +18,10 @@ const errorMessage = (error: unknown): string => {
 
 /**
  * SEC02: explicit user control for dead-lettered speech audio. The Rust
- * startup retention task prunes expired orphan rows and caps the table at
- * MAX_DEAD_LETTERS; this button permanently clears all stored dead-letter audio
- * (conversation-owned rows included) through the Rust command.
+ * startup retention task prunes expired orphan rows and caps unsaved orphan
+ * rows at MAX_DEAD_LETTERS; this button permanently clears all stored
+ * dead-letter audio (conversation-owned rows included) through the Rust
+ * command.
  */
 export const DeadLetterAudio = () => {
   const [state, setState] = useState<ClearState>({ status: "idle" });
@@ -41,7 +42,7 @@ export const DeadLetterAudio = () => {
     <div id="dead-letter-audio" className="space-y-3">
       <Header
         title="Stored Speech Audio"
-        description="Audio from speech blocks that could not be transcribed is kept locally so a provider outage does not lose the utterance. Unsaved orphan audio expires after 90 days, and the store is capped to the newest 20 items."
+        description="Audio from speech blocks that could not be transcribed is kept locally so a provider outage does not lose the utterance. Unsaved orphan audio expires after 90 days, and the newest 20 orphan items are kept; audio attached to a conversation stays until that conversation is deleted."
         isMainTitle
       />
 
