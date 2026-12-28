@@ -46,11 +46,20 @@ const makeTemplate = (
   baseUrl: string,
   options: { image?: boolean } = {}
 ): ProviderTemplate => {
-  const userContent: unknown[] = [{ type: "text", text: "{{TEXT}}" }];
+  const messages: unknown[] = [
+    { role: "system", content: "{{SYSTEM_PROMPT}}" },
+    { role: "user", content: "{{TEXT}}" },
+  ];
   if (options.image !== false) {
-    userContent.push({
-      type: "image_url",
-      image_url: { url: "data:image/png;base64,{{IMAGE}}" },
+    messages.push({
+      role: "user",
+      content: [
+        { type: "text", text: "Attached image:" },
+        {
+          type: "image_url",
+          image_url: { url: "data:image/png;base64,{{IMAGE}}" },
+        },
+      ],
     });
   }
   return {
@@ -62,10 +71,7 @@ const makeTemplate = (
     },
     body: {
       model: "{{MODEL}}",
-      messages: [
-        { role: "system", content: "{{SYSTEM_PROMPT}}" },
-        { role: "user", content: userContent },
-      ],
+      messages,
     },
     responseContentPath: "choices[0].message.content",
     streaming: false,

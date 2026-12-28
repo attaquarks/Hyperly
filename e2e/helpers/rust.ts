@@ -481,9 +481,10 @@ export const chatStart = async (
           }
         }
         const maybe = parsed as { code?: unknown; message?: unknown } | null;
+        // Avoid a top-level `error` key: WebdriverIO treats it as a protocol error.
         return {
           ok: false as const,
-          error: {
+          failure: {
             code:
               maybe && typeof maybe === "object" && "code" in maybe
                 ? String(maybe.code)
@@ -500,13 +501,13 @@ export const chatStart = async (
     request
   )) as
     | { ok: true; requestId: string }
-    | { ok: false; error: { code?: string; message: string } };
+    | { ok: false; failure: { code?: string; message: string } };
 
   if (!outcome.ok) {
-    const error = new Error(outcome.error.message) as Error & {
+    const error = new Error(outcome.failure.message) as Error & {
       code?: string;
     };
-    if (outcome.error.code) error.code = outcome.error.code;
+    if (outcome.failure.code) error.code = outcome.failure.code;
     throw error;
   }
 
