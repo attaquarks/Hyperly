@@ -23,6 +23,12 @@ impl ScreenOcrEngine for WindowsOcrEngine {
     }
 
     fn recognize(&self, image: &OcrImage) -> Result<String, AppError> {
+        if image.width > i32::MAX as u32 || image.height > i32::MAX as u32 {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "OCR image dimensions exceed i32::MAX",
+            ));
+        }
         recognize_windows(image).map_err(|error| {
             AppError::new(
                 ErrorCode::Unavailable,
@@ -39,6 +45,17 @@ fn recognize_windows(image: &OcrImage) -> windows::core::Result<String> {
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
+
+    // M32-1: the OCR command runs on a spawn_blocking thread that has no
+    // COM/WinRT apartment yet. Initialize MTA on THIS thread before any WinRT
+    // call; failure maps to ErrorCode::Unavailable via the caller.
+    unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+        .ok()?;
+    }
 
     // Local Windows.Media.Ocr, English profile. A missing OCR engine or
     // language pack returns a WinRT error mapped to ErrorCode::Unavailable.

@@ -54,6 +54,12 @@ pub fn run_screen_ocr(
             "OCR image has zero width or height",
         ));
     }
+    if image.width > i32::MAX as u32 || image.height > i32::MAX as u32 {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "OCR image dimensions exceed i32::MAX",
+        ));
+    }
     let expected = (image.width as usize)
         .checked_mul(image.height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
@@ -169,7 +175,10 @@ mod tests {
         assert_eq!(error.code, ErrorCode::Unavailable);
 
         let fake_error = FakeEngine {
-            text: Err(AppError::new(ErrorCode::Unavailable, "no OCR language pack")),
+            text: Err(AppError::new(
+                ErrorCode::Unavailable,
+                "no OCR language pack",
+            )),
         };
         let error = run_screen_ocr(&fake_error, &image(64, 64)).unwrap_err();
         assert_eq!(error.code, ErrorCode::Unavailable);
@@ -191,6 +200,15 @@ mod tests {
         };
         assert_eq!(
             run_screen_ocr(&engine, &wrong_buffer).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        let too_wide = OcrImage {
+            width: i32::MAX as u32 + 1,
+            height: 1,
+            rgba: Vec::new(),
+        };
+        assert_eq!(
+            run_screen_ocr(&engine, &too_wide).unwrap_err().code,
             ErrorCode::InvalidInput
         );
     }
