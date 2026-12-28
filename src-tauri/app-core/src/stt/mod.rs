@@ -185,6 +185,27 @@ pub fn validate_loopback_endpoint_override(raw: &str) -> Result<url::Url, AppErr
     Ok(url)
 }
 
+/// Built-in batch endpoint override policy (E2E/test seam).
+///
+/// SECURITY (R7): a built-in provider normally resolves its stored keychain
+/// secret. The override may only be used when the caller supplies a TRANSIENT
+/// key (request `apiKey` or variables `api_key`) — a stored credential must
+/// never be redirected to another listener, even loopback.
+pub fn validate_builtin_endpoint_override(
+    raw: Option<&str>,
+    has_transient_key: bool,
+) -> Result<Option<url::Url>, AppError> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if !has_transient_key {
+        return Err(invalid_input(
+            "Endpoint override is not allowed with a stored credential; supply a transient API key",
+        ));
+    }
+    Ok(Some(validate_loopback_endpoint_override(raw)?))
+}
+
 #[cfg(test)]
 mod endpoint_override_tests {
     use super::validate_loopback_endpoint_override;
@@ -225,5 +246,30 @@ mod endpoint_override_tests {
         // Non-http(s) schemes and malformed URLs are rejected.
         assert!(validate_loopback_endpoint_override("ftp://127.0.0.1/audio").is_err());
         assert!(validate_loopback_endpoint_override("not a url").is_err());
+    }
+
+    #[test]
+    fn stored_key_override_is_rejected_and_transient_key_loopback_allowed() {
+        // Stored-key path: override rejected outright.
+        assert!(super::validate_builtin_endpoint_override(
+            Some("http://127.0.0.1:4321/v1/audio/transcriptions"),
+            false
+        )
+        .is_err());
+        // Transient-key path: loopback mock allowed, non-loopback still rejected.
+        let ok = super::validate_builtin_endpoint_override(
+            Some("http://127.0.0.1:4321/v1/audio/transcriptions"),
+            true,
+        )
+        .unwrap();
+        assert!(ok.is_some());
+        assert!(super::validate_builtin_endpoint_override(
+            Some("https://example.com/v1/audio/transcriptions"),
+            true
+        )
+        .is_err());
+        assert!(super::validate_builtin_endpoint_override(None, false)
+            .unwrap()
+            .is_none());
     }
 }

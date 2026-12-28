@@ -16,8 +16,6 @@ import {
   providerDelete,
   providerGet,
   settingsGetAll,
-  settingsReset,
-  settingsSet,
 } from "../helpers/rust.ts";
 import {
   configureSttStreaming,
@@ -27,6 +25,7 @@ import {
   sttTestBatchSaved,
   sttTestStreamDraft,
   sttTranscribeBatch,
+  sttClearLegacyImportMarker,
   type SttBatchProfileInput,
   type SttResult,
 } from "../helpers/rust-stt.ts";
@@ -70,18 +69,14 @@ describe("STT service (STT01/H01)", () => {
   const server = new MockProviderServer();
   const savedProviderId = uniqueId("e2e-stt-saved");
   const legacyProviderId = uniqueId("e2e-stt-legacy");
-  let originalLegacyVersion: unknown;
-  let hadLegacyVersion = false;
-
   before(async () => {
     await focusMainWindow();
     await server.start();
-    const snapshot = await settingsGetAll();
-    hadLegacyVersion = Object.prototype.hasOwnProperty.call(
-      snapshot.values,
-      "legacy_stt_import_version"
-    );
-    originalLegacyVersion = snapshot.values.legacy_stt_import_version;
+    try {
+      await sttClearLegacyImportMarker();
+    } catch {
+      // Fresh CI has no marker; cleanup support is best-effort.
+    }
   });
 
   after(async () => {
@@ -98,13 +93,9 @@ describe("STT service (STT01/H01)", () => {
       }
     }
     try {
-      if (hadLegacyVersion) {
-        await settingsSet("legacy_stt_import_version", originalLegacyVersion);
-      } else {
-        await settingsReset("legacy_stt_import_version");
-      }
+      await sttClearLegacyImportMarker();
     } catch {
-      // Best-effort cleanup (key may never have existed).
+      // Best-effort cleanup; the marker only affects a re-run.
     }
     try {
       await focusDashboardWindow();
@@ -351,12 +342,6 @@ describe("STT service (STT01/H01)", () => {
     await focusMainWindow();
     server.resetRequests();
     server.setTranscribe({ kind: "json", text: "legacy transcript" });
-    try {
-      await settingsReset("legacy_stt_import_version");
-    } catch {
-      // Key may not exist / not resettable; a fresh CI profile has no marker.
-    }
-
     const legacyKey = "legacy-stt-raw-key";
     const providers = [
       {

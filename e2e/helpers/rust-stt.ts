@@ -139,3 +139,6 @@ export const sttProviderSave = (
 export const configureSttStreaming = (
   args: ConfigureSttStreamingArgs
 ): Promise<void> => invoke<void>("configure_stt_streaming", { ...args });
+
+export const sttClearLegacyImportMarker = (): Promise<void> =>
+  invoke<void>("stt_clear_legacy_import_marker");
