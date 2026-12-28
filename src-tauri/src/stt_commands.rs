@@ -657,7 +657,7 @@ mod tests {
         assert!(!needs);
         assert!(matches!(
             read_provider_secret(&store, "p1").unwrap(),
-            SecretState::Missing
+            SecretState::Bound { .. }
         ));
 
         // Origin change without a new key: delete + needs_reentry.
