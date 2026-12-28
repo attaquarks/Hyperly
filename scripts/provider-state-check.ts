@@ -197,7 +197,7 @@ expect(
 // ---------------------------------------------------------------------------
 const appContext = code(read("src/contexts/app.context.tsx"));
 expect(
-  /const knownStt = \[\.\.\.SPEECH_TO_TEXT_PROVIDERS, \.\.\.sttList\]/.test(
+  /const knownStt = rustKnownProviders\([\s\S]*?\.\.\.sttList/.test(
     appContext
   ) &&
     !/resolveSavedSttSelection\([\s\S]{0,200}customSttProviders/.test(

@@ -69,6 +69,16 @@ export const openConversationInOverlay = (
 ): Promise<void> =>
   invoke<void>("open_conversation_in_overlay", { conversationId });
 
+export interface ProviderSummaryLike {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+/** Non-secret provider ids from the Rust provider store (AI01). */
+export const providerList = (): Promise<ProviderSummaryLike[]> =>
+  invoke<ProviderSummaryLike[]>("provider_list");
+
 /** Local cache of the last Rust snapshot (defaults filled in). */
 let snapshot: SettingsSnapshot = { values: {} };
 
@@ -149,6 +159,8 @@ export const setSetting = (
  */
 export const bootstrapSettings = async (): Promise<void> => {
   await refreshSettings();
+  const { refreshKnownProviderIds } = await import("./settings-sync.ts");
+  await refreshKnownProviderIds();
   const entries: Record<string, string> = {};
   for (const key of LEGACY_KEYS) {
     const raw = safeItem(key);

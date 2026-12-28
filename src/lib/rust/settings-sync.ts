@@ -14,6 +14,10 @@ import {
   refreshSettings,
   SETTINGS_KEYS,
 } from "@/lib/rust/settings";
+import {
+  knownProviderIdsFromList,
+  setKnownProviderIds,
+} from "@/lib/rust/provider-ids";
 import { safeLocalStorage } from "@/lib/storage/helper";
 
 const RUST_SETTINGS_CHANGED = "rust-settings-changed";
@@ -42,6 +46,16 @@ const emitChanged = (key: string): void => {
   }
 };
 
+/** Refresh the Rust provider-id cache before subscribers read the snapshot. */
+export const refreshKnownProviderIds = async (): Promise<void> => {
+  const { providerList } = await import("./settings.ts");
+  try {
+    setKnownProviderIds(knownProviderIdsFromList(await providerList()));
+  } catch (error) {
+    console.error("Failed to read Rust provider ids:", error);
+  }
+};
+
 const ensureSettingsListener = (): Promise<() => void> => {
   if (subscribePromise) return subscribePromise;
   subscribePromise = listen<{ key?: string }>(
@@ -49,6 +63,7 @@ const ensureSettingsListener = (): Promise<() => void> => {
     async (event) => {
       const key = event.payload?.key ?? "*";
       await refreshSettings();
+      await refreshKnownProviderIds();
       // Keep the transition-only localStorage consent copy in step with Rust.
       if (key === "*" || key === SETTINGS_KEYS.MIC_CONSENT) {
         const granted = getSetting<boolean>(SETTINGS_KEYS.MIC_CONSENT, false);

@@ -198,6 +198,84 @@ expect(
   "parseSelectedProviderId accepts a string id or a legacy JSON-object string"
 );
 
+// 8. Rust provider-id bridge: a provider imported via provider_import_legacy
+// exists in Rust before localStorage sees it, so selection resolution must
+// treat known Rust ids as valid and keep their variables (provider-secrets.spec
+// CI failure: loadData wiped the freshly imported selection/variables).
+const {
+  knownProviderIdsFromList,
+  rustKnownProviders,
+  emptyKnownProviderIds,
+} = await import("file://" + join(ROOT, "src/lib/rust/provider-ids.ts"));
+const { resolveSavedAiSelection, resolveSavedSttSelection } = await import(
+  "file://" + join(ROOT, "src/lib/provider-state.ts")
+);
+const ids = knownProviderIdsFromList([
+  { id: "e2e-legacy-ai", kind: "ai" },
+  { id: "e2e-legacy-stt", kind: "stt" },
+]);
+expect(
+  ids.ai.has("e2e-legacy-ai") &&
+    ids.stt.has("e2e-legacy-stt") &&
+    emptyKnownProviderIds().ai.size === 0,
+  "knownProviderIdsFromList partitions Rust provider ids by kind"
+);
+{
+  const knownAi = rustKnownProviders([{ id: "openai" } as never], ids.ai);
+  const resolved = resolveSavedAiSelection(
+    { provider: "e2e-legacy-ai", variables: { model: "legacy-model" } },
+    knownAi
+  );
+  expect(
+    resolved.changed === false &&
+      resolved.selection.provider === "e2e-legacy-ai" &&
+      resolved.selection.variables.model === "legacy-model",
+    "Rust-known AI provider id survives loadData with its variables"
+  );
+  const deleted = resolveSavedAiSelection(
+    { provider: "deleted-provider", variables: { model: "stale" } },
+    knownAi
+  );
+  expect(
+    deleted.changed === true && deleted.selection.provider === "",
+    "unknown AI provider id is still cleared (Q02 delete fallback)"
+  );
+  const knownStt = rustKnownProviders(
+    [{ id: "deepgram-stt" } as never],
+    ids.stt
+  );
+  const sttResolved = resolveSavedSttSelection(
+    { provider: "e2e-legacy-stt", variables: { language: "en" } },
+    knownStt,
+    "deepgram-stt"
+  );
+  expect(
+    sttResolved.changed === false &&
+      sttResolved.selection.provider === "e2e-legacy-stt",
+    "Rust-known STT provider id survives loadData"
+  );
+  const sttDeleted = resolveSavedSttSelection(
+    { provider: "deleted-stt", variables: {} },
+    knownStt,
+    "deepgram-stt"
+  );
+  expect(
+    sttDeleted.changed === true &&
+      sttDeleted.selection.provider === "deepgram-stt",
+    "unknown STT provider id still falls back to built-in (Q02)"
+  );
+}
+const syncBridge = read("src/lib/rust/settings-sync.ts");
+expect(
+  /await refreshKnownProviderIds\(\);[\s\S]*?emitChanged\(key\)/.test(syncBridge),
+  "settings-changed refreshes Rust provider ids before loadData subscribers run"
+);
+expect(
+  /\.then\(refreshKnownProviderIds\)[\s\S]*?\.then\(loadData\)/.test(appContextCode) &&
+    /rustKnownProviders\(/.test(appContextCode),
+  "app.context hydrates Rust provider ids on boot and uses them in selection resolution"
+);
+
 if (failures.length > 0) {
   console.error(`settings-store-check: ${failures.length} failure(s):`);
   for (const f of failures) console.error(`  ✗ ${f}`);

@@ -19,8 +19,13 @@ import {
   SETTINGS_KEYS,
 } from "@/lib/rust/settings";
 import {
+  getKnownProviderIds,
+  rustKnownProviders,
+} from "@/lib/rust/provider-ids";
+import {
   subscribeSettingsChanged,
   watchCosmeticStorageEvents,
+  refreshKnownProviderIds,
 } from "@/lib/rust/settings-sync";
 import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
 import {
@@ -235,8 +240,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
     // Load selected AI provider. Rust stores only the id string; variables
     // live in the separate ai_provider_variables map. Resolve against the
-    // freshly loaded list — a saved id that no longer exists is cleared, never
-    // resurrected.
+    // freshly loaded list PLUS ids known in the Rust provider store: an import
+    // via provider_import_legacy emits settings-changed "*" before the
+    // dashboard mirrors the new provider into localStorage, so treating it as
+    // unknown would wipe the freshly imported selection and variables.
     const savedAiId = parseSelectedProviderId(
       getSetting<unknown>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "")
     );
@@ -244,10 +251,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       provider: savedAiId,
       variables: savedAiId ? getProviderVariables("ai", savedAiId) : {},
     };
-    const resolvedAi = resolveSavedAiSelection(savedAiSelection, [
-      ...AI_PROVIDERS,
-      ...aiList,
-    ]);
+    const resolvedAi = resolveSavedAiSelection(
+      savedAiSelection,
+      rustKnownProviders(
+        [...AI_PROVIDERS, ...aiList],
+        getKnownProviderIds().ai
+      )
+    );
     setSelectedAIProvider(resolvedAi.selection);
     if (resolvedAi.changed) {
       if (savedAiId) removeProviderVariables("ai", savedAiId);
@@ -264,7 +274,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       provider: savedSttId,
       variables: savedSttId ? getProviderVariables("stt", savedSttId) : {},
     };
-    const knownStt = [...SPEECH_TO_TEXT_PROVIDERS, ...sttList];
+    const knownStt = rustKnownProviders(
+      [...SPEECH_TO_TEXT_PROVIDERS, ...sttList],
+      getKnownProviderIds().stt
+    );
     const resolvedStt = resolveSavedSttSelection(
       savedSttSelection,
       knownStt,
@@ -340,8 +353,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   loadDataRef.current = loadData;
 
   // Load data on mount; resync once the boot import has populated the cache.
+  // Refresh known Rust provider ids before loadData so a provider imported
+  // into Rust is never treated as deleted by localStorage-only resolution.
   useEffect(() => {
-    void refreshSettings().then(loadData);
+    void refreshSettings()
+      .then(refreshKnownProviderIds)
+      .then(loadData);
     return subscribeSettingsChanged(() => loadDataRef.current());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -478,7 +495,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     provider: string;
     variables: Record<string, string>;
   }) => {
-    if (provider && !allAiProviders.some((p) => p.id === provider)) {
+    const knownAi = rustKnownProviders(
+      allAiProviders,
+      getKnownProviderIds().ai
+    );
+    if (provider && !knownAi.some((p) => p.id === provider)) {
       console.warn(`Invalid AI provider ID: ${provider}`);
       return;
     }
@@ -522,7 +543,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     provider: string;
     variables: Record<string, string>;
   }) => {
-    if (provider && !allSttProviders.some((p) => p.id === provider)) {
+    const knownStt = rustKnownProviders(
+      allSttProviders,
+      getKnownProviderIds().stt
+    );
+    if (provider && !knownStt.some((p) => p.id === provider)) {
       console.warn(`Invalid STT provider ID: ${provider}`);
       return;
     }
