@@ -414,15 +414,3 @@ mod origin_tests {
     }
 }
 
-#[cfg(test)]
-mod binding_tests {
-    use super::*;
-    use crate::secrets::origin_binding;
-
-    #[test]
-    fn stream_secret_accepts_same_origin_and_rejects_cross_origin_draft() {
-        let stored = origin_binding("wss://api.example.com");
-        assert_eq!(stored, origin_binding("wss://api.example.com"));
-        assert_ne!(stored, origin_binding("wss://evil.example.com"));
-    }
-}

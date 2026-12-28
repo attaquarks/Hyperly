@@ -333,7 +333,7 @@ async fn models_from_resolved(resolved: &ResolvedProvider) -> Result<ModelListRe
     let registry = Registry::builtin();
     let mut variables = resolved.variables.clone();
     variables.insert("API_KEY".to_string(), resolved.api_key.clone());
-    let rendered_url = provider_repo::render_template_url(&resolved.template, &resolved.variables)?;
+    let rendered_url = provider_repo::render_template_url(&resolved.template, &variables)?;
     let mut template_for_models = resolved.template.clone();
     template_for_models.url = rendered_url;
     let spec = resolve_model_list_spec(
@@ -374,15 +374,11 @@ pub async fn models_list_draft(input: ProviderTestInput) -> Result<ModelListResu
 
 async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, AppError> {
     let redactor = Redactor::new(&[resolved.api_key.clone()]);
+    // Model discovery is best-effort here: providers with no list endpoint
+    // (Perplexity) or a failing models call still get their chat probe.
     let models = match models_from_resolved(resolved).await {
         Ok(result) => result.models,
-        Err(error) => {
-            return Ok(ByokTestResult {
-                ok: false,
-                models: vec![],
-                message: error.message,
-            });
-        }
+        Err(_) => Vec::new(),
     };
     // Chat probe through the rendered template (variable URL + provider auth).
     let mut variables = resolved.variables.clone();

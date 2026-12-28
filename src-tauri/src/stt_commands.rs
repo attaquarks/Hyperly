@@ -79,10 +79,13 @@ fn decode_audio(audio_base64: &str) -> Result<Vec<u8>, AppError> {
         .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Audio is not valid base64"))
 }
 
-fn stored_secret_for_origin(provider_id: &str, expected_origin: Option<&str>) -> Option<String> {
+pub(crate) fn stored_secret_from(
+    store: &dyn SecretStore,
+    provider_id: &str,
+    expected_origin: Option<&str>,
+) -> Option<String> {
     let expected_origin = expected_origin?;
-    let state = read_provider_secret(&secret_store(), provider_id).ok()?;
-    match state {
+    match read_provider_secret(store, provider_id).ok()? {
         SecretState::Bound { secret, origin } => {
             if origin == origin_binding(expected_origin) {
                 Some(secret)
@@ -92,6 +95,10 @@ fn stored_secret_for_origin(provider_id: &str, expected_origin: Option<&str>) ->
         }
         _ => None,
     }
+}
+
+fn stored_secret_for_origin(provider_id: &str, expected_origin: Option<&str>) -> Option<String> {
+    stored_secret_from(&secret_store(), provider_id, expected_origin)
 }
 
 fn stored_secret(provider_id: &str, profile: Option<&SttBatchProfileInput>) -> Option<String> {
@@ -410,7 +417,8 @@ pub async fn stt_import_legacy(
 
 /// Resolve a streaming session config for the legacy `configure_stt_streaming`
 /// command from provider id/variables/draft.
-pub fn build_stream_config_for_command(
+pub(crate) fn build_stream_config_for_command_with(
+    store: &dyn SecretStore,
     provider_id: Option<&str>,
     variables: &BTreeMap<String, String>,
     api_key_override: Option<&str>,
@@ -432,7 +440,7 @@ pub fn build_stream_config_for_command(
                     }
                 })
                 .or_else(|| hyperly_core::stt::stream::builtin_stream_origin(provider_id));
-            key = stored_secret_for_origin(provider_id, expected_origin.as_deref());
+            key = stored_secret_from(store, provider_id, expected_origin.as_deref());
         }
     }
     if let Some(key) = key.as_deref() {
@@ -440,6 +448,21 @@ pub fn build_stream_config_for_command(
     }
     let config = resolve_stream_config(provider_id, &vars, None, draft)?;
     Ok(map_stream_config(config))
+}
+
+pub fn build_stream_config_for_command(
+    provider_id: Option<&str>,
+    variables: &BTreeMap<String, String>,
+    api_key_override: Option<&str>,
+    draft: Option<&SttStreamDraft>,
+) -> Result<SttStreamConfig, AppError> {
+    build_stream_config_for_command_with(
+        &secret_store(),
+        provider_id,
+        variables,
+        api_key_override,
+        draft,
+    )
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -454,6 +477,48 @@ pub struct SttProviderSaveInput {
 
 /// Save a custom/BYOK STT provider profile (non-secret profile snapshot in the
 /// provider row; API key origin-bound in the OS credential store).
+pub(crate) fn apply_stt_provider_secret(
+    store: &dyn SecretStore,
+    id: &str,
+    origin: Option<&str>,
+    key: Option<&str>,
+    existing_needs_reentry: bool,
+) -> Result<bool, AppError> {
+    use hyperly_core::secrets::decide_secret_save;
+    use hyperly_core::secrets::SecretSaveDecision;
+    let new_binding = origin.map(origin_binding).unwrap_or_default();
+    let existing_origin = match read_provider_secret(store, id)? {
+        SecretState::Bound { origin, .. } => Some(origin),
+        _ => None,
+    };
+    let decision = decide_secret_save(existing_origin.as_deref(), &new_binding, key.is_some());
+    match decision {
+        SecretSaveDecision::WriteNewKey => {
+            let Some(origin) = origin else {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "STT endpoint URL is required to bind the API key",
+                ));
+            };
+            write_provider_secret(store, id, key.unwrap_or_default(), &origin_binding(origin))?;
+        }
+        SecretSaveDecision::KeepExisting => {}
+        SecretSaveDecision::DeleteAndRequireReentry => {
+            let _ = delete_provider_secret(store, id);
+        }
+    }
+    let valid_secret = matches!(
+        read_provider_secret(store, id)?,
+        SecretState::Bound { origin, .. } if origin == new_binding
+    );
+    let invalidated = matches!(decision, SecretSaveDecision::DeleteAndRequireReentry);
+    Ok(if valid_secret {
+        false
+    } else {
+        existing_needs_reentry || invalidated
+    })
+}
+
 #[tauri::command]
 pub async fn stt_provider_save(
     app: AppHandle,
@@ -493,36 +558,16 @@ pub async fn stt_provider_save(
             .as_ref()
             .and_then(|draft| hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url))
     });
-    let new_binding = origin.as_deref().map(origin_binding).unwrap_or_default();
-    let mut invalidated = false;
-    match key.as_deref() {
-        Some(key) => {
-            let Some(origin) = origin.as_deref() else {
-                return Err(AppError::new(
-                    ErrorCode::InvalidInput,
-                    "STT endpoint URL is required to bind the API key",
-                ));
-            };
-            write_provider_secret(&secret_store(), &id, key, &origin_binding(origin))?;
-        }
-        None => {
-            if let SecretState::Bound { origin, .. } = read_provider_secret(&secret_store(), &id)? {
-                if origin != new_binding {
-                    let _ = delete_provider_secret(&secret_store(), &id);
-                    invalidated = true;
-                }
-            }
-        }
-    }
-    let valid_secret = matches!(        read_provider_secret(&secret_store(), &id)?,
-        SecretState::Bound { origin, .. } if origin == new_binding
-    );
-    let existing_needs = existing.as_ref().map(|row| row.needs_reentry).unwrap_or(false);
-    let needs_reentry = if valid_secret {
-        false
-    } else {
-        existing_needs || invalidated
-    };
+    let needs_reentry = apply_stt_provider_secret(
+        &secret_store(),
+        &id,
+        origin.as_deref(),
+        key.as_deref(),
+        existing
+            .as_ref()
+            .map(|row| row.needs_reentry)
+            .unwrap_or(false),
+    )?;
 
     profile.api_key.clear();
     if let Some(draft) = stream.as_mut() {
@@ -545,4 +590,94 @@ pub async fn stt_provider_save(
     };
     providers::upsert_provider_row(&pool, &row, true).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyperly_core::secrets::{read_provider_secret, MemorySecretStore, SecretState};
+        SttStreamDraft {
+            protocol: Some("custom".to_string()),
+            base_url: base_url.to_string(),
+            model: "m".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cross_origin_draft_gets_no_stored_key_and_same_origin_gets_it() {
+        let store = MemorySecretStore::new();
+        write_provider_secret(
+            &store,
+            "p1",
+            "STOREDKEY",
+            &origin_binding("wss://api.example.com"),
+        )
+        .unwrap();
+        let cross = build_stream_config_for_command_with(
+            &store,
+            Some("p1"),
+            &BTreeMap::new(),
+            None,
+            Some(&draft("wss://evil.example.com/ws")),
+        );
+        assert!(cross.is_err(), "cross-origin draft must not receive the stored key");
+
+        let same = build_stream_config_for_command_with(
+            &store,
+            Some("p1"),
+            &BTreeMap::new(),
+            None,
+            Some(&draft("wss://api.example.com/ws")),
+        )
+        .unwrap();
+        assert_eq!(same.api_key, "STOREDKEY");
+    }
+
+    #[test]
+    fn origin_change_deletes_secret_and_sets_needs_reentry_and_new_key_clears_it() {
+        let store = MemorySecretStore::new();
+        let needs = apply_stt_provider_secret(
+            &store,
+            "p1",
+            Some("https://a.example.com/stt"),
+            Some("KEY1"),
+            false,
+        )
+        .unwrap();
+        assert!(!needs);
+        assert!(matches!(
+            read_provider_secret(&store, "p1").unwrap(),
+            SecretState::Bound { .. }
+        ));
+
+        // Origin change without a new key: delete + needs_reentry.
+        let needs = apply_stt_provider_secret(
+            &store,
+            "p1",
+            Some("https://b.example.com/stt"),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(needs);
+        assert!(matches!(
+            read_provider_secret(&store, "p1").unwrap(),
+            SecretState::Missing
+
+        // Supplying a valid key rebinds and clears needs_reentry.
+        let needs = apply_stt_provider_secret(
+            &store,
+            "p1",
+            Some("https://b.example.com/stt"),
+            Some("KEY2"),
+            true,
+        )
+        .unwrap();
+        assert!(!needs);
+        match read_provider_secret(&store, "p1").unwrap() {
+            SecretState::Bound { secret, .. } => assert_eq!(secret, "KEY2"),
+            other => panic!("expected bound secret, got {other:?}"),
+        }
+    }
 }

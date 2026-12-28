@@ -356,7 +356,7 @@ fn scrub_query_params(raw: &str, known_key: Option<&str>, found: &mut Vec<String
         return raw.to_string();
     }
     let mut out = String::new();
-    for chunk in raw.split_inclusive(|c| c == '\n' || c == ';') {
+    for chunk in raw.split_inclusive(|c| c == '&' || c == '\n' || c == ';') {
         let line = chunk.trim_end_matches(['\n', '&', ';']);
         let suffix = &chunk[line.len()..];
         let mut scrubbed = replace_known_key(line, known_key);
@@ -434,8 +434,17 @@ fn scrub_json_value(value: &mut serde_json::Value, known_key: Option<&str>, foun
                 if is_credential_param(key) {
                     if let Some(text) = val.as_str() {
                         if !text.contains("{{") && !text.trim().is_empty() {
-                            found.push(text.trim().to_string());
-                            *val = serde_json::Value::String("{{API_KEY}}".to_string());
+                            let trimmed = text.trim();
+                            found.push(trimmed.to_string());
+                            let scrubbed = match trimmed.split_once(' ') {
+                                Some((prefix, rest))
+                                    if !rest.trim().is_empty() && !rest.contains(' ') =>
+                                {
+                                    format!("{prefix} {{{{API_KEY}}}}")
+                                }
+                                _ => "{{API_KEY}}".to_string(),
+                            };
+                            *val = serde_json::Value::String(scrubbed);
                             continue;
                         }
                     }
@@ -757,10 +766,10 @@ mod scrub_tests {
                         "enabled": true,
                         "url": "https://api.example.com/v1/audio/transcriptions",
                         "apiKey": key, "model": "whisper",
-                        "queryParams": format!("key={key}&model=whisper"),
+                        "queryParams": format!("model=whisper&api_key={key}"),
                         "extraHeaders": format!("Authorization: Bearer {key}"),
                         "bodyType": "json",
-                        "jsonTemplate": format!("{{\"token\":\"{key}\",\"model\":\"whisper\"}}")
+                        "jsonTemplate": format!("{{\"Authorization\":\"Bearer {key}\",\"token\":\"{key}\",\"model\":\"whisper\"}}")
                     }}
                 }])
                 .to_string(),
@@ -783,6 +792,7 @@ mod scrub_tests {
         assert!(!profile.extra_headers.contains(key));
         let json: serde_json::Value = serde_json::from_str(&profile.json_template).expect("valid json template");
         assert_eq!(json["token"], "{{API_KEY}}");
+        assert_eq!(json["Authorization"], "Bearer {{API_KEY}}");
         assert_eq!(json["model"], "whisper");
         let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
         let stt_vars = snapshot
@@ -792,5 +802,35 @@ mod scrub_tests {
             .unwrap_or(serde_json::Value::Null);
         assert!(!stt_vars.to_string().contains(key));
         cleanup(pool, path).await;
+    }
+}
+
+#[cfg(test)]
+mod query_scrub_tests {
+    use super::*;
+
+    #[test]
+    fn scrub_query_params_handles_non_first_pairs_and_preserves_structure() {
+        let mut found = Vec::new();
+        let out = scrub_query_params("foo=1&token=EXTRA&model=whisper", None, &mut found);
+        assert!(out.contains("foo=1"), "{out}");
+        assert!(out.contains("token={{API_KEY}}"), "{out}");
+        assert!(out.contains("model=whisper"), "{out}");
+        assert!(!out.contains("EXTRA"), "{out}");
+        assert!(found.contains(&"EXTRA".to_string()), "{found:?}");
+    }
+
+    #[test]
+    fn scrub_json_like_preserves_bearer_prefix_in_credential_fields() {
+        let mut found = Vec::new();
+        let out = scrub_json_like(
+            "{\"Authorization\":\"Bearer RAWKEY\",\"api_key\":\"RAWKEY\",\"model\":\"m\"}",
+            Some("RAWKEY"),
+            &mut found,
+        );
+        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(json["Authorization"], "Bearer {{API_KEY}}");
+        assert_eq!(json["api_key"], "{{API_KEY}}");
+        assert!(!out.contains("RAWKEY"), "{out}");
     }
 }

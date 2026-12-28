@@ -402,30 +402,33 @@ pub async fn save_provider(
         .map(str::trim)
         .filter(|key| !key.is_empty());
 
-    let mut invalidated = false;
-    match incoming_key {
-        Some(key) => {
-            secrets::write_provider_secret(store, &id, key, &new_binding)?;
+    let existing_bound_origin = match crate::secrets::read_provider_secret(store, &id)? {
+        SecretState::Bound { origin, .. } => Some(origin),
+        _ => None,
+    };
+    let decision = crate::secrets::decide_secret_save(
+        existing_bound_origin.as_deref(),
+        &new_binding,
+        incoming_key.is_some(),
+    );
+    match decision {
+        crate::secrets::SecretSaveDecision::WriteNewKey => {
+            let key = incoming_key.unwrap_or_default();
+            crate::secrets::write_provider_secret(store, &id, key, &new_binding)?;
         }
-        None => match secrets::read_provider_secret(store, &id)? {
-            SecretState::Bound { origin, .. } => {
-                if origin != new_binding {
-                    secrets::delete_provider_secret(store, &id)?;
-                    invalidated = true;
-                }
-            }
-            SecretState::Corrupt => {
-                secrets::delete_provider_secret(store, &id)?;
-                invalidated = true;
-            }
-            SecretState::Missing => {}
-        },
+        crate::secrets::SecretSaveDecision::KeepExisting => {}
+        crate::secrets::SecretSaveDecision::DeleteAndRequireReentry => {
+            crate::secrets::delete_provider_secret(store, &id)?;
+        }
     }
-
-    let final_state = secrets::read_provider_secret(store, &id)?;
+    let final_state = crate::secrets::read_provider_secret(store, &id)?;
     let has_valid_secret = matches!(
         &final_state,
         SecretState::Bound { origin, .. } if origin == &new_binding
+    );
+    let invalidated = matches!(
+        decision,
+        crate::secrets::SecretSaveDecision::DeleteAndRequireReentry
     );
     let existing_needs_reentry = existing
         .as_ref()
