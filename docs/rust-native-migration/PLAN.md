@@ -82,8 +82,11 @@ used only as a map; every finding below was verified from source.
 - One in-flight AI turn per session; Stop cancels and partial answers are never
   published.
 - Speech blocks are durable before transcription, retried, and dead-lettered
-  with audio intact; orphan retention is 90 days and owns-conversation rows are
-  kept forever.
+  with audio intact; orphan retention is 90 days. Conversation-owned transcript
+  events are kept forever; conversation-owned dead-letter audio is kept until
+  its conversation is deleted. The dead-letter overflow cap (20) applies only
+  to unsaved orphan rows (decision recorded 2026-12-28, R8); the explicit Audio
+  Settings clear command removes all dead-letter audio.
 - Prompt order: personal context -> base prompt (including Listen mode preset
   and knowledge) -> response length -> language -> markdown rules.
 - Existing guards are never weakened or deleted. When ownership moves, the
