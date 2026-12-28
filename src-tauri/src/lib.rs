@@ -515,6 +515,9 @@ pub fn run() {
             if let Err(e) = shortcuts::setup_global_shortcuts(app.handle()) {
                 eprintln!("Failed to setup global shortcuts: {}", e);
             }
+            // SEC02: best-effort retention of expired orphan transcript data +
+            // dead-letter audio cap. Non-blocking and safe if the pool is absent.
+            db::commands::spawn_startup_retention(app.handle().clone());
             Ok(())
         });
 

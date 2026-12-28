@@ -20,7 +20,9 @@
  *     stays NULL until identity is genuinely known (R8).
  *   * retention: events that belong to a conversation are kept forever; only
  *     orphans (`conversation_id IS NULL`, e.g. the app was killed before a save)
- *     are pruned, at 90 days.
+ *     are pruned, at 90 days. The dead-letter audio cap likewise applies only
+ *     to unsaved orphan rows; conversation-owned audio is kept until its
+ *     conversation is deleted.
  *
  * TESTABILITY
  * -----------
@@ -67,7 +69,7 @@ export interface SqlAdapter {
 export const ORPHAN_RETENTION_DAYS = 90;
 export const ORPHAN_RETENTION_MS =
   ORPHAN_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-/** Dead-letter audio is capped so a long outage cannot grow without bound. */
+/** Unsaved orphan dead-letter audio is capped so a long outage cannot grow without bound. */
 export const MAX_DEAD_LETTERS = 20;
 
 export interface AddEventInput {
@@ -224,10 +226,12 @@ export const createTranscriptStore = (
           createdAt,
         ]
       );
-      // Cap the table: keep the newest rows, drop the rest.
+      // Cap only unsaved orphan rows: conversation-owned audio is kept until
+      // its conversation is deleted.
       await adapter.execute(
-        "DELETE FROM transcript_dead_letter_audio WHERE id NOT IN " +
-          "(SELECT id FROM transcript_dead_letter_audio ORDER BY id DESC LIMIT ?)",
+        "DELETE FROM transcript_dead_letter_audio WHERE conversation_id IS NULL " +
+          "AND id NOT IN (SELECT id FROM transcript_dead_letter_audio " +
+          "WHERE conversation_id IS NULL ORDER BY id DESC LIMIT ?)",
         [maxDeadLetters]
       );
       const id = result.lastInsertId;

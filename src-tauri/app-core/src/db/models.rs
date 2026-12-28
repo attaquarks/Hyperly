@@ -137,3 +137,12 @@ pub struct PruneOrphansResult {
     pub events: u64,
     pub dead_letters: u64,
 }
+
+/// Outcome of the startup transcript/dead-letter retention pass (SEC02).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRetentionResult {
+    pub events_pruned: u64,
+    pub orphan_dead_letters_pruned: u64,
+    pub overflow_dead_letters_pruned: u64,
+}

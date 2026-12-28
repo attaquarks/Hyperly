@@ -275,7 +275,8 @@ pub async fn save_conversation(
     }
 }
 
-/// Delete a conversation and its messages. Returns whether a row was removed.
+/// Delete a conversation, its messages, and any dead-letter audio tied to it.
+/// Returns whether a conversation row was removed.
 pub async fn delete_conversation(pool: &SqlitePool, id: &str) -> Result<bool, AppError> {
     if id.trim().is_empty() {
         return Ok(false);
@@ -289,6 +290,13 @@ pub async fn delete_conversation(pool: &SqlitePool, id: &str) -> Result<bool, Ap
         .execute(&mut *tx)
         .await
         .map_err(|e| map_storage_error("delete conversation messages", e))?;
+    // Dead-letter audio has no FK to conversations (migration 3), so clean it
+    // explicitly in the same transaction; it must not outlive its owner.
+    sqlx::query("DELETE FROM transcript_dead_letter_audio WHERE conversation_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_storage_error("delete conversation dead-letter audio", e))?;
     let result = sqlx::query("DELETE FROM conversations WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -352,6 +360,12 @@ pub async fn delete_all_conversations(pool: &SqlitePool) -> Result<(), AppError>
         .execute(&mut *tx)
         .await
         .map_err(|e| map_storage_error("delete all messages", e))?;
+    // Conversation-owned dead-letter audio goes with its conversations; orphan
+    // rows (never owned) stay for the separate retention/clear controls.
+    sqlx::query("DELETE FROM transcript_dead_letter_audio WHERE conversation_id IS NOT NULL")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_storage_error("delete all conversation dead-letter audio", e))?;
     sqlx::query("DELETE FROM conversations")
         .execute(&mut *tx)
         .await
