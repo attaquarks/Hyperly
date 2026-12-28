@@ -280,6 +280,8 @@ strings), the importer:
 
 ## 4. Deep inspection findings
 
+> Live branch-level review findings (R1-R12, 2026-12-28) and clearance state are tracked in [`PROGRESS.md`](./PROGRESS.md) and [`TASKS.md`](./TASKS.md). The findings below are the original planning baseline; R-items record gaps found during implementation review and must be closed or explicitly accepted before V01.
+
 ### 4.1 Feature and ownership map
 
 | Feature | Current TS sources | Current Rust / native | Migration target |
