@@ -398,12 +398,12 @@ for (const streamingId of [
   });
   const request = calls[0]?.args?.request;
   check(
-    "Groq single Urdu forwards language mode/language/prompt variables to Rust",
+    "Groq single Urdu forwards model/language mode/language + mapped prompt to Rust",
     result.status === "ok" &&
       request?.variables?.model === "whisper-large-v3-turbo" &&
       request?.variables?.stt_language_mode === "single" &&
       request?.variables?.stt_language === "ur" &&
-      request?.variables?.stt_prompt === "product names",
+      request?.variables?.prompt === "product names",
     () => `request=${JSON.stringify(request)}`
   );
 }
@@ -499,6 +499,28 @@ await rejectsBeforeNetwork(
       request?.custom?.authHeader === "Authorization" &&
       request?.custom?.responseTextPath === "text",
     () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
+  );
+
+  // M33-2: auto mode must NOT forward a stale stt_language to custom providers.
+  const autoReply = recordInvoke(() => ({ status: "ok", text: "auto ok" }));
+  await sttFunction.fetchSTT({
+    provider,
+    selectedProvider: {
+      provider: "custom-batch-e2e",
+      variables: {
+        api_key: "k",
+        stt_language_mode: "auto",
+        stt_language: "ur",
+      },
+    },
+    audio: audioBlob(),
+    invokeImpl: autoReply.impl,
+  });
+  const autoRequest = autoReply.calls[0]?.args?.request;
+  check(
+    "customStt.batch auto mode omits stale stt_language from request.custom",
+    autoRequest?.custom?.language === "",
+    () => `request=${JSON.stringify(autoRequest)}`
   );
 }
 

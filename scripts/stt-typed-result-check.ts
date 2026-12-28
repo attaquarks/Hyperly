@@ -317,6 +317,38 @@ const batchCalls = (calls: InvokeCall[]) =>
 }
 
 {
+  const controller = new AbortController();
+  let resolveLate: ((value: any) => void) | null = null;
+  const racing = async (command: string, args?: Record<string, unknown>) => {
+    if (command === "stt_transcribe_batch") {
+      return new Promise((resolve) => {
+        resolveLate = resolve;
+      });
+    }
+    if (command === "stt_cancel_batch") {
+      resolveLate?.({ status: "ok", text: "late success" });
+      return false;
+    }
+    return undefined;
+  };
+  const pending = fetchSTT({
+    provider: formProvider(),
+    selectedProvider: formVars(),
+    audio: audioBlob(),
+    signal: controller.signal,
+    invokeImpl: racing,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.abort();
+  const raceResult = await pending;
+  check(
+    "an abort race with cancel=false + late ok still returns cancelled",
+    raceResult.status === "cancelled",
+    () => `got ${JSON.stringify(raceResult)}`
+  );
+}
+
+{
   const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "hello" }));
   await fetchSTT({
     provider: formProvider(),

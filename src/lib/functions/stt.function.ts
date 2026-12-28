@@ -80,7 +80,10 @@ const buildCustomProfile = (
     jsonTemplate: batch.jsonTemplate,
     responseType: batch.responseType,
     responseTextPath: batch.responseTextPath,
-    language: getSttVariable(variables, "stt_language"),
+    language:
+      getSttVariable(variables, "stt_language_mode") === "single"
+        ? getSttVariable(variables, "stt_language")
+        : "",
     prompt: getSttVariable(variables, "prompt"),
   };
 };
@@ -230,10 +233,15 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       const built = buildSttRequest(provider, selectedProvider.variables);
       if (!built.ok) return failed(built.error);
       if (getSttProviderDefinition(provider.id)) {
+        const rustVariables: Record<string, string> = {
+          ...selectedProvider.variables,
+        };
+        const prompt = getSttVariable(selectedProvider.variables, "stt_prompt");
+        if (prompt) rustVariables.prompt = prompt;
         request = {
           requestId,
           providerId: provider.id,
-          variables: selectedProvider.variables,
+          variables: rustVariables,
           audioBase64,
           fileName: "audio.wav",
         };
@@ -265,7 +273,7 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
       signal?.removeEventListener("abort", onAbort);
     }
 
-    if (result.status === "error" && (aborted || signal?.aborted)) return cancelled();
+    if (aborted || signal?.aborted) return cancelled();
     if (result.status === "ok") {
       const text = result.text.trim();
       if (!text) return empty();
