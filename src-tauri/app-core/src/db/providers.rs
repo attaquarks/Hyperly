@@ -85,14 +85,54 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Origin-binding hash for a template's URL (`""` when there is no URL).
-pub fn template_origin_binding(template: Option<&ProviderTemplate>) -> String {
-    let Some(template) = template else {
-        return String::new();
-    };
-    match crate::secrets::origin_from_url(&template.url) {
+/// Render a template URL with the provider's non-secret variables. An
+/// unresolved placeholder is rejected: a variable controlling scheme/host/port
+/// would otherwise change the real destination without changing the binding.
+pub fn render_template_url(
+    template: &ProviderTemplate,
+    variables: &BTreeMap<String, String>,
+) -> Result<String, AppError> {
+    let rendered = crate::template::render_string_with_vars(&template.url, variables)
+        .map_err(|error| invalid_input(format!("Provider template URL is invalid: {}", error.message)))?;
+    if rendered.contains("{{") {
+        return Err(invalid_input(
+            "Provider template URL contains an unresolved variable",
+        ));
+    }
+    Ok(rendered)
+}
+
+/// Concrete origin of a template rendered with the provider's variables.
+pub fn template_origin(
+    template: Option<&ProviderTemplate>,
+    variables: &BTreeMap<String, String>,
+) -> Option<String> {
+    let template = template?;
+    let rendered = render_template_url(template, variables).ok()?;
+    crate::secrets::origin_from_url(&rendered)
+}
+
+/// Origin-binding hash for a template's resolved URL (`""` when there is no URL).
+pub fn template_origin_binding(
+    template: Option<&ProviderTemplate>,
+    variables: &BTreeMap<String, String>,
+) -> String {
+    match template_origin(template, variables) {
         Some(origin) => crate::secrets::origin_binding(&origin),
         None => String::new(),
+    }
+}
+
+/// Return the stored secret only when its origin binding matches the
+/// expected binding (computed from the rendered template URL).
+pub fn bound_secret_for(
+    store: &dyn SecretStore,
+    provider_id: &str,
+    expected_binding: &str,
+) -> Result<Option<String>, AppError> {
+    match crate::secrets::read_provider_secret(store, provider_id)? {
+        SecretState::Bound { secret, origin } if origin == expected_binding => Ok(Some(secret)),
+        _ => Ok(None),
     }
 }
 
@@ -124,21 +164,21 @@ fn validate_save_input(input: &ProviderSaveInput) -> Result<(), AppError> {
                 template.method
             )));
         }
-        // Placeholder URLs (rare) are left for the gateway's renderer; literal
-        // URLs must pass the shared outbound URL policy (https anywhere,
-        // loopback plaintext only, no userinfo).
-        if !template.url.contains("{{") {
-            crate::net::url_policy::validate_url(
-                &template.url,
-                crate::net::url_policy::UrlPolicy::strict(),
-            )
-            .map_err(|error| {
-                invalid_input(format!(
-                    "Provider template URL is invalid: {}",
-                    error.message
-                ))
-            })?;
-        }
+        // The URL is rendered with the provider's non-secret variables (so a
+        // variable-controlled scheme/host/port is resolved now and originates
+        // the secret binding); the resolved URL must pass the shared outbound
+        // URL policy and carry no credentials.
+        let rendered_url = render_template_url(template, &input.variables)?;
+        crate::net::url_policy::validate_url(
+            &rendered_url,
+            crate::net::url_policy::UrlPolicy::strict(),
+        )
+        .map_err(|error| {
+            invalid_input(format!(
+                "Provider template URL is invalid: {}",
+                error.message
+            ))
+        })?;
     }
     Ok(())
 }
@@ -348,7 +388,7 @@ pub async fn save_provider(
     validate_save_input(&input)?;
     let id = input.id.trim().to_string();
     let existing = get_provider_row(pool, &id).await?;
-    let new_binding = template_origin_binding(input.template.as_ref());
+    let new_binding = template_origin_binding(input.template.as_ref(), &input.variables);
     let incoming_key = input
         .api_key
         .as_deref()

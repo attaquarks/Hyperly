@@ -344,3 +344,41 @@ async fn keyless_template_does_not_require_an_api_key() {
     .unwrap();
     assert_eq!(text, "ok");
 }
+
+#[tokio::test]
+async fn cancel_aborts_a_non_streaming_request() {
+    let (base, _) = start_mock(|_| MockResponse {
+        status: 200,
+        content_type: "application/json".into(),
+        parts: vec![(
+            1500,
+            r#"{"choices":[{"message":{"content":"late"}}]}"#.to_string(),
+        )],
+        extra_headers: Vec::new(),
+    })
+    .await;
+    let tpl = template(&format!("{base}/v1/chat/completions"));
+    let variables = vars();
+    let content_value = content();
+    let redactor = Redactor::new(&[KEY.to_string()]);
+    let token = CancelToken::new();
+    let cancel_handle = token.clone();
+    let started = Instant::now();
+    let handle = tokio::spawn(async move {
+        run_chat(
+            &tpl,
+            &variables,
+            &content_value,
+            &redactor,
+            false,
+            token,
+            |_delta| {},
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    cancel_handle.cancel();
+    let error = handle.await.expect("task joined").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(1));
+}

@@ -239,3 +239,56 @@ async fn legacy_import_flags_needs_reentry_when_the_secret_is_missing_or_ambiguo
     assert!(!ambiguous_template.contains("second-secret-wxyz"));
     cleanup(pool, path).await;
 }
+
+#[tokio::test]
+async fn legacy_import_scrubs_url_query_and_unknown_header_secrets() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let url_secret = "sk-urlquery-abcd1234567890";
+    let header_secret = "customsecretvalue1234567890";
+    let providers = serde_json::json!([{
+        "id": "q1",
+        "name": "Query Key",
+        "curl": format!(
+            "curl -X POST \"https://api.example.com/v1/chat/completions?api_key={url_secret}\" -H \"X-Custom-Credential: {header_secret}\" -d '{{\"model\":\"m\",\"messages\":[{{\"role\":\"user\",\"content\":\"{{{{TEXT}}}}\"}}]}}'"
+        ),
+        "responseContentPath": "choices[0].message.content",
+        "streaming": false
+    }])
+    .to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&providers, "{}", ""))
+        .await
+        .unwrap();
+    assert!(report.needs_reentry.contains(&"q1".to_string()));
+    let detail = get_provider(&pool, &store, "q1").await.unwrap().unwrap();
+    assert!(detail.template.is_none(), "unsafe import must not keep the template");
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains(url_secret), "{wire}");
+    assert!(!wire.contains(header_secret), "{wire}");
+
+    // Single secret found in the URL query: stored key + scrubbed template.
+    let single = format!("curl -X POST https://api.example.com/v1/chat/completions?api_key={url_secret} -H \"Content-Type: application/json\" -d '{{\"model\":\"m\"}}'");
+    // Re-arm the one-time import marker for this second fixture.
+    sqlx::query("DELETE FROM app_settings WHERE key = 'legacy_ai_import_version'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let providers2 = serde_json::json!([{
+        "id": "q2", "name": "Only Query", "curl": single,
+        "responseContentPath": "choices[0].message.content", "streaming": false
+    }])
+    .to_string();
+    import_legacy_ai(&pool, &store, &LegacyAiImport {
+        custom_ai_providers: Some(providers2),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let detail2 = get_provider(&pool, &store, "q2").await.unwrap().unwrap();
+    assert!(detail2.summary.has_secret);
+    assert!(!detail2.summary.needs_reentry);
+    let wire2 = serde_json::to_string(&detail2).unwrap();
+    assert!(!wire2.contains(url_secret), "{wire2}");
+    assert!(wire2.contains("{{API_KEY}}"), "{wire2}");
+    cleanup(pool, path).await;
+}

@@ -319,6 +319,68 @@ fn batch_profile_from_draft(
     Ok(None)
 }
 
+fn is_secret_var_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("API_KEY")
+        || upper.contains("APIKEY")
+        || upper.ends_with("_KEY")
+        || upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+}
+
+/// Scrub literal credentials from a query-param / header / template string:
+/// replaces the known key literal and any sensitive `k=v` / `Name: value` pair
+/// with `{{API_KEY}}`, collecting the literals in `found`.
+fn scrub_stt_field(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) -> String {
+    if raw.trim().is_empty() {
+        return raw.to_string();
+    }
+    let mut out = String::new();
+    for chunk in raw.split_inclusive(|c| c == '\n' || c == ';') {
+        let line = chunk.trim_end_matches(['\n', ';']);
+        let suffix = &chunk[line.len()..];
+        let mut scrubbed = line.to_string();
+        if let Some(key) = known_key.map(str::trim).filter(|key| !key.is_empty()) {
+            if scrubbed.contains(key) {
+                scrubbed = scrubbed.replace(key, "{{API_KEY}}");
+            }
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if !line.contains("://") {
+                let lower = name.trim().to_ascii_lowercase();
+                if (lower == "authorization"
+                    || lower.contains("key")
+                    || lower.contains("token")
+                    || lower.contains("secret"))
+                    && !value.contains("{{")
+                    && !value.trim().is_empty()
+                {
+                    found.push(value.trim().to_string());
+                    scrubbed = format!("{}: {{{{API_KEY}}}}", name.trim());
+                }
+            }
+        } else if let Some((name, value)) = line.split_once('=') {
+            let lower = name.trim().to_ascii_lowercase();
+            if (lower == "key"
+                || lower == "api_key"
+                || lower == "apikey"
+                || lower == "auth"
+                || lower.contains("token")
+                || lower.contains("secret"))
+                && !value.contains("{{")
+                && !value.trim().is_empty()
+            {
+                found.push(value.trim().to_string());
+                scrubbed = format!("{}={{{{API_KEY}}}}", name.trim());
+            }
+        }
+        out.push_str(&scrubbed);
+        out.push_str(suffix);
+    }
+    out
+}
+
 pub async fn import_legacy_stt(
     pool: &SqlitePool,
     store: &dyn SecretStore,
@@ -418,7 +480,45 @@ pub async fn import_legacy_stt(
 
         let mut clean_profile = profile.take().unwrap_or_default();
         clean_profile.api_key.clear();
+        // R3: scrub literal credentials from every batch/stream string field.
+        let mut scrub_found: Vec<String> = Vec::new();
+        let known_key = key.as_deref();
+        clean_profile.query_params =
+            scrub_stt_field(&clean_profile.query_params, known_key, &mut scrub_found);
+        clean_profile.extra_headers =
+            scrub_stt_field(&clean_profile.extra_headers, known_key, &mut scrub_found);
+        clean_profile.extra_fields =
+            scrub_stt_field(&clean_profile.extra_fields, known_key, &mut scrub_found);
+        clean_profile.json_template =
+            scrub_stt_field(&clean_profile.json_template, known_key, &mut scrub_found);
+        let mut stream_draft = stream_draft;
+        if let Some(draft) = stream_draft.as_mut() {
+            draft.api_key = None;
+            if let Some(custom) = draft.custom.as_mut() {
+                custom.query_params =
+                    scrub_stt_field(&custom.query_params, known_key, &mut scrub_found);
+                custom.extra_headers =
+                    scrub_stt_field(&custom.extra_headers, known_key, &mut scrub_found);
+                custom.audio_template =
+                    scrub_stt_field(&custom.audio_template, known_key, &mut scrub_found);
+                custom.init_message =
+                    scrub_stt_field(&custom.init_message, known_key, &mut scrub_found);
+                custom.start_message =
+                    scrub_stt_field(&custom.start_message, known_key, &mut scrub_found);
+                custom.commit_message =
+                    scrub_stt_field(&custom.commit_message, known_key, &mut scrub_found);
+            }
+        }
+        for extra in scrub_found {
+            if extra.as_str() != known_key.unwrap_or("") {
+                // Additional literal credentials discovered: force re-entry.
+                if !needs_reentry.contains(&raw_id) {
+                    needs_reentry.push(raw_id.clone());
+                }
+            }
+        }
         let variables = stt_profile_variables(&clean_profile, stream_draft.as_ref());
+        let row_needs_reentry = key.is_none() || needs_reentry.contains(&raw_id);
         let row = ProviderRow {
             id: raw_id.clone(),
             kind: "stt".to_string(),
@@ -432,7 +532,7 @@ pub async fn import_legacy_stt(
             variables,
             supports_images: None,
             streaming: stream_draft.is_some(),
-            needs_reentry: false,
+            needs_reentry: row_needs_reentry,
             created_at: now_ms(),
             updated_at: now_ms(),
         };
@@ -440,6 +540,24 @@ pub async fn import_legacy_stt(
         imported.push(raw_id);
     }
 
+    if !legacy_vars.is_empty() {
+        let mut cleaned_map = serde_json::Map::new();
+        for (provider_id, vars) in &legacy_vars {
+            let mut obj = serde_json::Map::new();
+            for (name, value) in vars {
+                if !is_secret_var_name(name) {
+                    obj.insert(name.clone(), serde_json::Value::String(value.clone()));
+                }
+            }
+            cleaned_map.insert(provider_id.clone(), serde_json::Value::Object(obj));
+        }
+        let _ = crate::db::settings::set_setting(
+            pool,
+            crate::db::settings::keys::STT_PROVIDER_VARIABLES,
+            &serde_json::Value::Object(cleaned_map),
+        )
+        .await;
+    }
     write_import_version(pool, LEGACY_STT_IMPORT_VERSION).await?;
     Ok(LegacySttReport {
         version: LEGACY_STT_IMPORT_VERSION,

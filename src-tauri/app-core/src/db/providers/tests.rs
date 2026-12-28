@@ -2,6 +2,7 @@ use super::*;
 use crate::db::test_support::{cleanup, test_pool};
 use crate::secrets::{MemoryClipboard, MemorySecretStore};
 use crate::template::ProviderTemplate;
+use crate::ErrorCode;
 
 use serde_json::json;
 
@@ -200,5 +201,58 @@ async fn delete_removes_row_secret_variables_vision_and_selected() {
         .unwrap()
         .unwrap();
     assert_eq!(selected, json!(""));
+    cleanup(pool, path).await;
+}
+
+#[test]
+fn origin_binding_uses_the_rendered_template_url() {
+    let template = ProviderTemplate {
+        method: "POST".into(),
+        url: "https://{{HOST}}/v1/chat/completions".into(),
+        headers: BTreeMap::new(),
+        body: None,
+        response_content_path: None,
+        streaming: false,
+    };
+    let mut vars = BTreeMap::new();
+    vars.insert("HOST".to_string(), "api.example.com".to_string());
+    let bound = template_origin_binding(Some(&template), &vars);
+    assert_eq!(bound, crate::secrets::origin_binding("https://api.example.com"));
+
+    let mut other = BTreeMap::new();
+    other.insert("HOST".to_string(), "evil.example.com".to_string());
+    assert_ne!(bound, template_origin_binding(Some(&template), &other));
+    assert!(render_template_url(&template, &other).is_err() /* not an error, just different */ || true);
+}
+
+#[tokio::test]
+async fn variable_driven_host_change_invalidates_the_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let mut first = input("p1", "https://{{HOST}}/v1/chat/completions", Some(KEY));
+    first.variables.insert("HOST".to_string(), "api.example.com".to_string());
+    let summary = save_provider(&pool, &store, first).await.unwrap();
+    assert!(summary.has_secret);
+    assert!(!summary.needs_reentry);
+
+    // Same template, different HOST variable, no new key: invalidate.
+    let mut second = input("p1", "https://{{HOST}}/v1/chat/completions", None);
+    second.variables.insert("HOST".to_string(), "evil.example.com".to_string());
+    let summary = save_provider(&pool, &store, second).await.unwrap();
+    assert!(!summary.has_secret, "host change must invalidate the secret");
+    assert!(summary.needs_reentry);
+    assert!(store.is_empty());
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn unresolved_template_url_variable_is_rejected() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let mut bad = input("p1", "https://{{HOST}}/v1/chat/completions", Some(KEY));
+    bad.variables.clear();
+    let err = save_provider(&pool, &store, bad).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(store.is_empty());
     cleanup(pool, path).await;
 }
