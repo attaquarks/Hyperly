@@ -408,7 +408,11 @@ pub async fn provider_save(
 pub async fn provider_delete(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), AppError> {
     crate::command_auth::require_command_window(&window, "provider_delete")?;
     let pool = app_pool(&app).await?;
-    providers::delete_provider(&pool, &secret_store(), &id).await
+    providers::delete_provider(&pool, &secret_store(), &id).await?;
+    // R9: deleting a provider must tear down any live Rust-owned STT streaming
+    // sessions (system + microphone) for that provider, not only clear its row.
+    crate::teardown_stt_streaming_sessions(&app);
+    Ok(())
 }
 
 /// Copy a provider's secret to the OS clipboard. Returns false when no secret

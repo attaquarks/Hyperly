@@ -83,6 +83,21 @@ fn read_stored_secret(provider_id: &str) -> Result<String, AppError> {
     }
 }
 
+/// Read a saved secret only when its origin binding matches the binding
+/// computed from the provider's rendered template URL + variables.
+fn read_bound_secret(
+    provider_id: &str,
+    template: Option<&ProviderTemplate>,
+    variables: &BTreeMap<String, String>,
+) -> Result<String, AppError> {
+    let expected = provider_repo::template_origin_binding(template, variables);
+    if expected.is_empty() {
+        return Ok(String::new());
+    }
+    let store = KeyringSecretStore;
+    Ok(provider_repo::bound_secret_for(&store, provider_id, &expected)?.unwrap_or_default())
+}
+
 /// Move a legacy `API_KEY` variable into the secret slot when no stored
 /// secret exists (built-in providers may keep it in the variable map).
 fn with_key(mut resolved: ResolvedProvider) -> ResolvedProvider {
@@ -113,24 +128,33 @@ fn builtin_template(provider_id: &str) -> Result<ProviderTemplate, AppError> {
 async fn resolve_saved(app: &AppHandle, provider_id: &str) -> Result<ResolvedProvider, AppError> {
     let pool = app_pool(app).await?;
     if let Some(row) = provider_repo::get_provider_row(&pool, provider_id).await? {
+        if row.kind != "ai" {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!("Provider '{provider_id}' is not an AI provider"),
+            ));
+        }
         let template = row.template.ok_or_else(|| {
             AppError::new(
                 ErrorCode::InvalidTemplate,
                 format!("Provider '{provider_id}' has no request template"),
             )
         })?;
+        let api_key = read_bound_secret(provider_id, Some(&template), &row.variables)?;
         return Ok(ResolvedProvider {
             registry_id: provider_id.to_string(),
             template,
             variables: row.variables,
-            api_key: read_stored_secret(provider_id)?,
+            api_key,
         });
     }
+    let template = builtin_template(provider_id)?;
+    let api_key = read_stored_secret(provider_id)?;
     Ok(ResolvedProvider {
         registry_id: provider_id.to_string(),
-        template: builtin_template(provider_id)?,
+        template,
         variables: BTreeMap::new(),
-        api_key: read_stored_secret(provider_id)?,
+        api_key,
     })
 }
 
@@ -337,17 +361,45 @@ pub async fn models_list_draft(input: ProviderTestInput) -> Result<ModelListResu
 // ---------------------------------------------------------------------------
 
 async fn test_resolved(resolved: &ResolvedProvider) -> Result<ByokTestResult, AppError> {
-    let base = resolved
-        .template
-        .url
-        .trim()
-        .trim_end_matches("/chat/completions")
-        .trim_end_matches('/')
-        .to_string();
-    let model = resolved.variables.get("MODEL").cloned();
-    byok_test_connection(base, resolved.api_key.clone(), Some("ai".to_string()), model)
-        .await
-        .map_err(|error| AppError::new(ErrorCode::Internal, error))
+    // Probe through the rendered template so variable-driven URLs and the
+    // provider's own auth header scheme (Bearer / x-api-key / custom) are used.
+    let mut variables = resolved.variables.clone();
+    variables.insert("API_KEY".to_string(), resolved.api_key.clone());
+    let content = TemplateContent {
+        text: "ping".to_string(),
+        system_prompt: String::new(),
+        history: Vec::new(),
+        images: Vec::new(),
+    };
+    let redactor = Redactor::new(&[resolved.api_key.clone()]);
+    let model = variables.get("MODEL").cloned().unwrap_or_default();
+    let token = CancelToken::new();
+    match run_chat(
+        &resolved.template,
+        &variables,
+        &content,
+        &redactor,
+        false,
+        token,
+        |_delta| {},
+    )
+    .await
+    {
+        Ok(_) => Ok(ByokTestResult {
+            ok: true,
+            models: vec![],
+            message: if model.is_empty() {
+                "Connected. The model is responding.".to_string()
+            } else {
+                format!("Connected. Model '{model}' is responding.")
+            },
+        }),
+        Err(error) => Ok(ByokTestResult {
+            ok: false,
+            models: vec![],
+            message: error.message,
+        }),
+    }
 }
 
 #[tauri::command]
@@ -445,7 +497,7 @@ async fn vision_probe(resolved: &ResolvedProvider) -> Result<VisionProbeResult, 
         ok: false,
         message: format!(
             "Vision not verified — the model answered \"{}\" instead of naming the color red.",
-            trimmed.chars().take(120).collect::<String>()
+            redactor.snippet(trimmed, 120)
         ),
     })
 }

@@ -12,8 +12,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use hyperly_core::db::providers::{self, ProviderRow};
 use hyperly_core::secrets::{
-    origin_binding, read_provider_secret, write_provider_secret, KeyringSecretStore, SecretState,
-    SecretStore,
+    delete_provider_secret, origin_binding, read_provider_secret, write_provider_secret,
+    KeyringSecretStore, SecretState, SecretStore,
 };
 use hyperly_core::stt::batch::saved_provider_batch_config;
 use hyperly_core::stt::stream::resolve_stream_config;
@@ -79,23 +79,35 @@ fn decode_audio(audio_base64: &str) -> Result<Vec<u8>, AppError> {
         .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Audio is not valid base64"))
 }
 
-fn stored_secret(provider_id: &str, profile: Option<&SttBatchProfileInput>) -> Option<String> {
-    let store = secret_store();
-    let state = read_provider_secret(&store, provider_id).ok()?;
+fn stored_secret_for_origin(provider_id: &str, expected_origin: Option<&str>) -> Option<String> {
+    let expected_origin = expected_origin?;
+    let state = read_provider_secret(&secret_store(), provider_id).ok()?;
     match state {
         SecretState::Bound { secret, origin } => {
-            if let Some(profile) = profile {
-                if let Some(url) = profile_origin(profile) {
-                    let expected = origin_binding(&url);
-                    if origin != expected {
-                        return None;
-                    }
-                }
+            if origin == origin_binding(expected_origin) {
+                Some(secret)
+            } else {
+                None
             }
-            Some(secret)
         }
         _ => None,
     }
+}
+
+fn stored_secret(provider_id: &str, profile: Option<&SttBatchProfileInput>) -> Option<String> {
+    let expected = profile.and_then(profile_origin);
+    stored_secret_for_origin(provider_id, expected.as_deref())
+}
+
+fn builtin_batch_origin(provider_id: &str) -> Option<String> {
+    let registry = Registry::load().ok()?;
+    let provider = registry
+        .stt
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)?;
+    let profile = hyperly_core::stt::parse_stt_curl(&provider.curl).ok()?;
+    profile_origin(&profile)
 }
 
 async fn resolve_saved_batch_config(
@@ -174,7 +186,10 @@ async fn resolve_batch_request(
             .keys()
             .any(|key| key.eq_ignore_ascii_case("api_key"))
         {
-            if let Some(secret) = stored_secret(&provider_id, None) {
+            if let Some(secret) = stored_secret_for_origin(
+                &provider_id,
+                builtin_batch_origin(&provider_id).as_deref(),
+            ) {
                 variables.insert("api_key".to_string(), secret);
             }
         }
@@ -333,8 +348,12 @@ async fn resolve_saved_stream_config(
                 format!("STT provider '{provider_id}' not found"),
             )
         })?;
-    let secret = stored_secret(provider_id, None);
     let draft = stream_draft_from_variables(&row.variables);
+    let expected_origin = draft
+        .as_ref()
+        .and_then(|draft| hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url))
+        .or_else(|| hyperly_core::stt::stream::builtin_stream_origin(provider_id));
+    let secret = stored_secret_for_origin(provider_id, expected_origin.as_deref());
     if draft.is_some() || row.is_custom {
         let mut variables = row.variables.clone();
         if let Some(key) = secret.as_deref() {
@@ -404,7 +423,16 @@ pub fn build_stream_config_for_command(
         .map(str::to_string);
     if key.is_none() {
         if let Some(provider_id) = provider_id {
-            key = stored_secret(provider_id, None);
+            let expected_origin = draft
+                .and_then(|draft| {
+                    if draft.base_url.trim().is_empty() {
+                        None
+                    } else {
+                        hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url)
+                    }
+                })
+                .or_else(|| hyperly_core::stt::stream::builtin_stream_origin(provider_id));
+            key = stored_secret_for_origin(provider_id, expected_origin.as_deref());
         }
     }
     if let Some(key) = key.as_deref() {
@@ -452,15 +480,50 @@ pub async fn stt_provider_save(
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
+    if !profile.url.trim().is_empty() {
+        let _ = hyperly_core::stt::SttBatchConfig::from_profile(&profile)?;
+    }
+    if let Some(draft) = stream.as_ref() {
+        if !draft.base_url.trim().is_empty() {
+            hyperly_core::stt::stream::validate_stream_url(&draft.base_url)?;
+        }
+    }
     let origin = profile_origin(&profile).or_else(|| {
         stream
             .as_ref()
-            .and_then(|draft| hyperly_core::secrets::origin_from_url(&draft.base_url))
+            .and_then(|draft| hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url))
     });
-    if let (Some(key), Some(origin)) = (key.as_deref(), origin.as_deref()) {
-        let binding = origin_binding(origin);
-        write_provider_secret(&secret_store(), &id, key, &binding)?;
+    let new_binding = origin.as_deref().map(origin_binding).unwrap_or_default();
+    let mut invalidated = false;
+    match key.as_deref() {
+        Some(key) => {
+            let Some(origin) = origin.as_deref() else {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "STT endpoint URL is required to bind the API key",
+                ));
+            };
+            write_provider_secret(&secret_store(), &id, key, &origin_binding(origin))?;
+        }
+        None => {
+            if let SecretState::Bound { origin, .. } = read_provider_secret(&secret_store(), &id)? {
+                if origin != new_binding {
+                    let _ = delete_provider_secret(&secret_store(), &id);
+                    invalidated = true;
+                }
+            }
+        }
     }
+    let valid_secret = matches!(        read_provider_secret(&secret_store(), &id)?,
+        SecretState::Bound { origin, .. } if origin == new_binding
+    );
+    let existing_needs = existing.as_ref().map(|row| row.needs_reentry).unwrap_or(false);
+    let needs_reentry = if valid_secret {
+        false
+    } else {
+        existing_needs || invalidated
+    };
+
     profile.api_key.clear();
     if let Some(draft) = stream.as_mut() {
         draft.api_key = None;
@@ -476,7 +539,7 @@ pub async fn stt_provider_save(
         variables,
         supports_images: None,
         streaming: stream.is_some(),
-        needs_reentry: false,
+        needs_reentry,
         created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
         updated_at: now,
     };
