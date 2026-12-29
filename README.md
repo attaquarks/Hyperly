@@ -53,9 +53,10 @@ and the capture engine never starts on its own.
 - **Invisible by design** — the overlay is built to stay out of screen shares,
   recordings and screenshots, never steals focus from the app you are in, and the
   taskbar icon can be hidden too.
-- **Bring your own keys** — any LLM or speech-to-text provider through an HTTP
-  (curl) template; model lists auto-detect on OpenAI-compatible endpoints,
-  including local servers such as Ollama. Your account, your limits — none from us.
+- **Bring your own keys** — choose a built-in provider or add an
+  OpenAI-compatible endpoint (base URL, key, model); model lists auto-detect on
+  OpenAI-compatible endpoints, including local servers such as Ollama. Your
+  account, your limits — none from us.
 - **Live speech-to-text** — Deepgram, ElevenLabs, OpenAI, AssemblyAI and Gemini
   stream over WebSockets (shared by Ask and Listen), with auto or a specific
   language; Groq Whisper is the one explicit batch provider. No silent fallback.
@@ -63,9 +64,12 @@ and the capture engine never starts on its own.
   local SQLite database on your machine, accessed only through the Rust backend.
   The Rust provider store keeps API keys in the OS credential store (Windows
   Credential Manager, macOS Keychain, Linux Secret Service) with origin binding
-  and fail-closed behaviour when the store is unavailable. The final frontend
-  cutover to the Rust AI/STT commands (AI03/STT02) and removal of the legacy
-  plugin-http/localStorage paths are pending before the V01 release gate; see
+  and fail-closed behaviour when the store is unavailable. The AI UI/context/
+  runtime use the Rust gateway and provider store (AI03 slice 2), legacy TS AI
+  networking and prompt composition are removed (AI04), and the WebView has no
+  HTTP plugin or wildcard HTTP capability grants (SEC01 final). Only the STT
+  streaming UI/runtime cutover (STT02 slice 2b) and legacy STT TS removal/guard
+  finalization (STT03) remain before the V01 release gate; see
   [SECURITY.md](./SECURITY.md). There is no Hyperly cloud, and nothing you write
   trains anything.
 - **Keyboard-first** — global hotkeys summon it from inside any app (table below),
@@ -177,16 +181,19 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
 
 - **WebView UI (`src/`)** — React pages, hooks and contexts. Rust-backed state
   is reached through typed command wrappers under `src/lib/rust/` (SQLite
-  repositories, STT and OCR; additional wrappers land with the settings/AI/STT
-  cutovers). Runtime TypeScript never opens SQLite: `@tauri-apps/plugin-sql` is
-  removed from the JS dependencies and neither capability file grants `sql:*`
-  (`scripts/rust-boundary-check.ts`).
+  repositories, settings, provider store/keychain, AI gateway, STT batch/stream
+  adapters and OCR). Runtime TypeScript never opens SQLite and never imports an
+  HTTP plugin: `@tauri-apps/plugin-sql` and `@tauri-apps/plugin-http` are removed
+  from the JS dependencies, and neither capability file grants `sql:*` or
+  `http:default` (`scripts/rust-boundary-check.ts`).
 - **Tauri command layer (`src-tauri/src/`)** — window and capture lifecycle,
   shortcuts, command authorization (`command_auth.rs` +
   `hyperly_core::command_auth`), the Rust-owned external-link opener, AI/STT
   commands, the OCR command, and registration of `tauri-plugin-sql` that owns
   the SQLite preload and migrations. Rust repositories borrow the plugin's pool;
-  the WebView only sees Rust commands.
+  all provider, STT and OCR network egress runs in Rust (reqwest/gateway), so
+  the WebView only sees Rust commands. Rust opener/shell registrations remain;
+  their JS plugins/capability grants are absent.
 - **Tauri-free domain crate (`src-tauri/app-core/`, crate `hyperly-core`)** —
   errors, URL/redirect policy, redaction, SSE/JSON-path/template primitives,
   provider/STT registries, SQLite repositories (conversations, messages,
@@ -200,15 +207,19 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   (`app_settings`) and migrate once through a versioned, transactional
   `state_import_legacy` import. The Rust provider store keeps provider secrets in
   the OS credential store, with origin binding and fail-closed behaviour; only
-  non-secret provider variables and masked metadata leave Rust. The legacy UI
-  cutover to that store is pending (see below).
+  non-secret provider variables and masked metadata leave Rust. The AI UI and
+  runtime are cut over to that store, and the one-time AI legacy import is
+  verify-before-delete (retaining legacy keys on skipped/needs-reentry data).
 - **Window-scoped command authorization** — protected commands are allowlisted
-  by exact window label: `main` and `dashboard` may invoke database, settings,
-  provider, OCR and external-open commands; `history-wing` may only list
-  conversations; `library-wing`, capture overlays and unknown labels are denied.
-  The SEC01 final pass (R6 remainder) extends this policy to the remaining
-  AI/STT/network and capture commands and adds a drift guard over
-  `generate_handler![]`.
+  by exact window label: `main` and `dashboard` may invoke the full protected
+  command set (database, settings, providers, AI/STT/streaming, network/consent,
+  window/UI and external open); `history-wing` is limited to
+  `conversations_list` + `close_history_wing`; `library-wing` to
+  `close_library_wing`; `capture-overlay-*` to its capture/close lifecycle; and
+  an explicit five-command pure/public allowlist is the only exemption. All 94
+  registered commands are policed or explicitly public, and
+  `scripts/command-authz-drift-check.ts` fails CI on drift. See
+  [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
 - **Verification** — `npm run guards` auto-discovers every
   `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.
   settings/transcripts/provider state, retention, URL policy, redaction). The
@@ -216,14 +227,12 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   and the Vite dev server in CI. Decision records live in
   [`docs/decisions/`](./docs/decisions/).
 
-> **V01 pending (not yet claimed complete):** the final frontend cutover to the
-> Rust AI/STT cache/gateway/keychain commands (AI03 slice 2, STT02 slice 2b),
-> SEC01 remainder window authorization plus removal of the legacy
-> `http:default` capability and broad CSP `connect-src`, and the legacy-import
-> / origin-binding hardening findings R1/R2/R3 are tracked for the V01 release
-> pass. Until they land, legacy TypeScript AI/STT flows still use
-> `@tauri-apps/plugin-http` and old localStorage provider maps, and the
-> capability/CSP grant is not final. See [SECURITY.md](./SECURITY.md).
+> **V01 pending (not yet claimed complete):** only the STT streaming UI/runtime
+> cutover (STT02 slice 2b) and removal of the legacy STT TS path + guard
+> finalization (STT03) remain. AI03 slice 2, AI04, SEC01 part 1 (window command
+> authorization + drift guard) and SEC01-final part 2 (HTTP plugin removal,
+> capability lockdown, narrowed CSP and extended boundary guard) are landed on
+> integration. See [SECURITY.md](./SECURITY.md).
 
 ---
 
