@@ -535,29 +535,29 @@ export const useCompletion = (capturing: boolean = false) => {
       }
     };
 
-    const handleStorageChange = async (e: StorageEvent) => {
-      if (e.key === "hyperly-conversation-selected" && e.newValue) {
-        try {
-          const data = JSON.parse(e.newValue);
-          const { id } = data;
-          if (id && typeof id === "string") {
-            const conversation = await getConversationById(id);
-            if (conversation) {
-              loadConversation(conversation);
-            }
-          }
-        } catch (error) {
-          console.error("Failed to parse conversation selection:", error);
-        }
+    const handleConversationOpen = async (id: unknown) => {
+      if (typeof id !== "string" || !id) return;
+      try {
+        const conversation = await getConversationById(id);
+        if (conversation) loadConversation(conversation as never);
+      } catch (error) {
+        console.error("Failed to load conversation from Rust event:", error);
       }
     };
+
+    const unlistenConversationOpen = listen<{ conversationId?: string }>(
+      "conversation-open",
+      (event) => {
+        void handleConversationOpen(event.payload?.conversationId);
+      }
+    );
 
     window.addEventListener("conversationSelected", handleConversationSelected);
     window.addEventListener("newConversation", handleNewConversation);
     window.addEventListener("conversationDeleted", handleConversationDeleted);
-    window.addEventListener("storage", handleStorageChange);
 
     return () => {
+      void unlistenConversationOpen.then((fn) => fn());
       window.removeEventListener(
         "conversationSelected",
         handleConversationSelected
@@ -567,7 +567,6 @@ export const useCompletion = (capturing: boolean = false) => {
         "conversationDeleted",
         handleConversationDeleted
       );
-      window.removeEventListener("storage", handleStorageChange);
     };
   }, [loadConversation, startNewConversation, state.currentConversationId]);
 

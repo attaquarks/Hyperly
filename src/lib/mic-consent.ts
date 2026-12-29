@@ -11,8 +11,10 @@
  *   * the prompt (`MicConsentDialog`, mounted at the app root) resolves the
  *     request and persists the answer under `mic_consent`.
  *
- * The Rust flag is process state, not storage, so `syncMicConsentToBackend()`
- * re-asserts the stored decision on every boot (main.tsx).
+ * The decision is persisted in the Rust settings store (`mic_consent`) and
+ * re-asserted at boot via `sync_mic_consent`. The localStorage copy is kept
+ * only during the F07 transition so the synchronous `hasMicConsent()` gate
+ * works before the async Rust read resolves.
  */
 // NOTE: this module is loaded directly by node in the check scripts
 // (`mic-consent-check.ts`, `mic-resolver-check.ts`), so it must stay
@@ -21,16 +23,17 @@
 // through the lazy dynamic import inside `invokeTauri`.
 import { safeLocalStorage } from "./storage/helper.ts";
 
-/** Best-effort bridge to the Rust consent flag; a no-op outside the app. */
-const invokeTauri = async (
+/** Best-effort bridge to the Rust consent commands; a no-op outside the app. */
+const invokeTauri = async <T = unknown>(
   command: string,
   args: Record<string, unknown>
-): Promise<void> => {
+): Promise<T | undefined> => {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke(command, args);
+    return await invoke<T>(command, args);
   } catch {
     // Non-fatal: capture paths will surface a refusal if the flag is wrong.
+    return undefined;
   }
 };
 
@@ -42,6 +45,13 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let pending: Array<(granted: boolean) => void> = [];
 let promptOpen = false;
+/**
+ * Rust-hydrated consent decision. `syncMicConsent()` returns the persisted
+ * `mic_consent` setting at boot; until that resolves (`null`) the transition
+ * localStorage copy is the fallback. Once hydrated, this cache is authoritative
+ * so deleting the boot-imported localStorage key cannot re-prompt every launch.
+ */
+let hydratedConsent: boolean | null = null;
 
 const emit = (): void => {
   listeners.forEach((listener) => {
@@ -53,9 +63,22 @@ const emit = (): void => {
   });
 };
 
+/**
+ * Rehydrate the UI gate from the persisted Rust decision (boot / cross-window
+ * sync). Keeps the transition localStorage copy in step and clears it on a
+ * denial so a revoked decision cannot survive as a stale "granted".
+ */
+export const hydrateMicConsent = (granted: boolean): void => {
+  hydratedConsent = granted;
+  if (granted) safeLocalStorage.setItem(MIC_CONSENT_STORAGE_KEY, GRANTED);
+  else safeLocalStorage.removeItem(MIC_CONSENT_STORAGE_KEY);
+};
+
 /** True once the user has accepted the prompt at least once. */
 export const hasMicConsent = (): boolean =>
-  safeLocalStorage.getItem(MIC_CONSENT_STORAGE_KEY) === GRANTED;
+  hydratedConsent !== null
+    ? hydratedConsent
+    : safeLocalStorage.getItem(MIC_CONSENT_STORAGE_KEY) === GRANTED;
 
 /** Snapshot for `useSyncExternalStore` in the dialog. */
 export const isMicConsentPromptOpen = (): boolean => promptOpen;
@@ -66,11 +89,15 @@ export const subscribeMicConsent = (listener: Listener): (() => void) => {
 };
 
 /**
- * Re-assert the stored decision on the Rust side. Called once per boot, since
- * the WebView2 handler starts denying again with every process.
+ * Re-assert the stored decision on the Rust side and hydrate the UI gate from
+ * its answer. Called once per boot, since the WebView2 handler starts denying
+ * again with every process.
  */
-export const syncMicConsentToBackend = async (): Promise<void> => {
-  await invokeTauri("set_mic_consent", { granted: hasMicConsent() });
+export const syncMicConsentToBackend = async (): Promise<boolean> => {
+  const result = await invokeTauri<boolean>("sync_mic_consent", {});
+  if (typeof result !== "boolean") return false;
+  hydrateMicConsent(result);
+  return result;
 };
 
 /**
@@ -90,8 +117,11 @@ export const requestMicConsent = (): Promise<boolean> => {
 /** Called by the dialog with the user's answer. Persists and unblocks waiters. */
 export const answerMicConsent = async (granted: boolean): Promise<void> => {
   promptOpen = false;
-  if (granted) safeLocalStorage.setItem(MIC_CONSENT_STORAGE_KEY, GRANTED);
-  await invokeTauri("set_mic_consent", { granted });
+  hydrateMicConsent(granted);
+  await invokeTauri("settings_set", {
+    key: MIC_CONSENT_STORAGE_KEY,
+    value: granted,
+  });
   const waiters = pending;
   pending = [];
   waiters.forEach((resolve) => resolve(granted));

@@ -9,23 +9,26 @@
  * This spec seeds a real custom STT provider in the dashboard's localStorage,
  * reloads, selects it through the real STT dropdown, reloads again to prove the
  * selection survives (this is the stale-state fix), then deletes it and proves
- * the fallback + orphan cleanup.
+ * the fallback + orphan cleanup. F07 migrated the selected STT id and its
+ * variable map to the Rust settings store, so those assertions read Rust.
  *
  * No external network calls: the seeded provider points at a closed loopback
  * port and the test never triggers a transcription/connection request.
  */
 import {
   focusDashboardWindow,
+  focusMainWindow,
   lsGet,
   lsSet,
   reloadApp,
   saveArtifact,
   uniqueId,
 } from "../helpers/app.ts";
+import { settingsGetAll, settingsSet } from "../helpers/rust.ts";
 
 const CUSTOM_STT_KEY = "curl_custom_speech_providers";
-const SELECTED_STT_KEY = "curl_selected_stt_provider";
-const STT_VARIABLES_KEY = "stt_provider_variables";
+const SELECTED_STT_SETTING = "curl_selected_stt_provider";
+const STT_VARIABLES_SETTING = "stt_provider_variables";
 
 const safeParse = <T,>(raw: string | null, fallback: T): T => {
   if (!raw) return fallback;
@@ -36,9 +39,19 @@ const safeParse = <T,>(raw: string | null, fallback: T): T => {
   }
 };
 
-const parseSelectedProvider = (raw: string | null): string => {
-  const parsed = safeParse<{ provider?: string }>(raw, {});
-  return parsed.provider ?? "";
+const getSttSettings = async (): Promise<{
+  selected: unknown;
+  variables: Record<string, Record<string, string>>;
+}> => {
+  const snapshot = await settingsGetAll();
+  return {
+    selected: snapshot.values[SELECTED_STT_SETTING],
+    variables:
+      (snapshot.values[STT_VARIABLES_SETTING] as Record<
+        string,
+        Record<string, string>
+      >) ?? {},
+  };
 };
 
 const openAiProviderPage = async (): Promise<void> => {
@@ -87,12 +100,50 @@ const reloadDashboard = async (): Promise<void> => {
 describe("Provider state persistence and deletion cleanup (Q02)", () => {
   const providerId = uniqueId("custom-stt-e2e");
   const providerName = `E2E State ${providerId}`;
+  let originalSelectedStt: unknown;
+  let originalSttVariables: unknown;
+
+  before(async () => {
+    await focusMainWindow();
+    const snapshot = await settingsGetAll();
+    originalSelectedStt = snapshot.values[SELECTED_STT_SETTING];
+    originalSttVariables = snapshot.values[STT_VARIABLES_SETTING];
+  });
 
   after(async () => {
+    try {
+      await focusDashboardWindow();
+    } catch {
+      // Best-effort: settings_set is also allowed from the main overlay.
+    }
+    try {
+      if (originalSelectedStt !== undefined) {
+        await settingsSet(SELECTED_STT_SETTING, originalSelectedStt);
+      }
+    } catch {
+      // Best-effort cleanup.
+    }
+    try {
+      if (originalSttVariables !== undefined) {
+        await settingsSet(STT_VARIABLES_SETTING, originalSttVariables);
+      }
+    } catch {
+      // Best-effort cleanup.
+    }
+    // Drop the seeded provider from localStorage if the test failed before the
+    // UI deletion ran.
+    try {
+      const existing = safeParse<Array<{ id?: string }>>(
+        await lsGet(CUSTOM_STT_KEY),
+        []
+      ).filter((provider) => provider.id !== providerId);
+      await lsSet(CUSTOM_STT_KEY, JSON.stringify(existing));
+    } catch {
+      // Best-effort cleanup.
+    }
     // Leave the dashboard on /chats so later specs (providers/smoke) can still
     // identify the main overlay window by URL.
     try {
-      await focusDashboardWindow();
       const chatsNav = await $(
         '//button[contains(normalize-space(.), "Chats")]'
       );
@@ -125,15 +176,15 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
       CUSTOM_STT_KEY,
       JSON.stringify([...existingProviders, seededProvider])
     );
-    const existingVariables = safeParse<Record<string, Record<string, string>>>(
-      await lsGet(STT_VARIABLES_KEY),
-      {}
-    );
-    existingVariables[providerId] = {
-      api_key: "e2e-state-key",
-      model: "e2e-state-model",
-    };
-    await lsSet(STT_VARIABLES_KEY, JSON.stringify(existingVariables));
+
+    const existingSettings = await getSttSettings();
+    await settingsSet(STT_VARIABLES_SETTING, {
+      ...existingSettings.variables,
+      [providerId]: {
+        api_key: "e2e-state-key",
+        model: "e2e-state-model",
+      },
+    });
 
     // Reload so the app loads the seeded provider through its real loadData.
     await reloadDashboard();
@@ -148,8 +199,7 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
     await option.waitForExist({ timeout: 10_000 });
     await option.click();
     await browser.waitUntil(
-      async () =>
-        parseSelectedProvider(await lsGet(SELECTED_STT_KEY)) === providerId,
+      async () => (await getSttSettings()).selected === providerId,
       {
         timeout: 10_000,
         timeoutMsg: "selecting the custom STT provider did not persist its id",
@@ -169,13 +219,14 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
           "selected custom STT provider did not survive reload (stale-state regression)",
       }
     );
-    expect(parseSelectedProvider(await lsGet(SELECTED_STT_KEY))).toBe(
-      providerId
+    const kept = await getSttSettings();
+    expect(typeof kept.selected).toBe("string");
+    expect(kept.selected).toBe(providerId);
+    expect(kept.variables[providerId]?.model).toBe("e2e-state-model");
+    // R4: boot strips raw secret-named entries from Rust provider maps.
+    expect(JSON.stringify(kept.variables[providerId] ?? {})).not.toContain(
+      "e2e-state-key"
     );
-    const variablesAfterReload = safeParse<
-      Record<string, Record<string, string>>
-    >(await lsGet(STT_VARIABLES_KEY), {});
-    expect(variablesAfterReload[providerId]?.api_key).toBe("e2e-state-key");
     await saveArtifact("q02-selected-custom-stt-survives-reload");
 
     // Delete the SELECTED provider through the UI.
@@ -187,17 +238,20 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
 
     await browser.waitUntil(
       async () => {
-        const selected = parseSelectedProvider(await lsGet(SELECTED_STT_KEY));
-        const variables = safeParse<Record<string, unknown>>(
-          await lsGet(STT_VARIABLES_KEY),
-          {}
-        );
+        const snapshot = await settingsGetAll();
+        const selected = snapshot.values[SELECTED_STT_SETTING];
+        const variables =
+          (snapshot.values[STT_VARIABLES_SETTING] as Record<
+            string,
+            unknown
+          >) ?? {};
         const providers = safeParse<Array<{ id?: string }>>(
           await lsGet(CUSTOM_STT_KEY),
           []
         );
         return (
           selected !== providerId &&
+          typeof selected === "string" &&
           selected.length > 0 &&
           !(providerId in variables) &&
           !providers.some((provider) => provider.id === providerId)
@@ -212,14 +266,9 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
 
     // Fallback is a real built-in STT provider (Deepgram is first) and the
     // deleted provider's saved variables are gone.
-    expect(parseSelectedProvider(await lsGet(SELECTED_STT_KEY))).toBe(
-      "deepgram-stt"
-    );
-    const variablesAfterDelete = safeParse<Record<string, unknown>>(
-      await lsGet(STT_VARIABLES_KEY),
-      {}
-    );
-    expect(providerId in variablesAfterDelete).toBe(false);
+    const afterDelete = await getSttSettings();
+    expect(afterDelete.selected).toBe("deepgram-stt");
+    expect(providerId in afterDelete.variables).toBe(false);
     expect(await selectedSttTriggerText()).toContain("Deepgram");
 
     await saveArtifact("q02-deleted-provider-fallback");

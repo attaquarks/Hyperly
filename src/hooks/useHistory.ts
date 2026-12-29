@@ -5,6 +5,7 @@ import {
   DOWNLOAD_SUCCESS_DISPLAY_MS,
 } from "@/lib";
 import { ChatConversation } from "@/types/completion";
+import { openConversationInOverlay } from "@/lib/rust/settings";
 
 export type UseHistoryType = ReturnType<typeof useHistory>;
 
@@ -154,12 +155,14 @@ export function useHistory(): UseHistoryReturn {
     setDeleteConfirm(null);
   };
 
-  const handleAttachToOverlay = (conversationId: string) => {
-    // Use localStorage to communicate between windows
-    localStorage.setItem(
-      "hyperly-conversation-selected",
-      JSON.stringify({ id: conversationId, timestamp: Date.now() })
-    );
+  const handleAttachToOverlay = async (conversationId: string) => {
+    // Rust emits a targeted `conversation-open` event to the main overlay.
+    try {
+      await openConversationInOverlay(conversationId);
+    } catch (error) {
+      console.error("Failed to open conversation in overlay:", error);
+      return;
+    }
     setIsAttached(true);
     setTimeout(() => {
       setIsAttached(false);

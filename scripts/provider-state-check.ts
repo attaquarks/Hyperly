@@ -197,7 +197,7 @@ expect(
 // ---------------------------------------------------------------------------
 const appContext = code(read("src/contexts/app.context.tsx"));
 expect(
-  /const knownStt = \[\.\.\.SPEECH_TO_TEXT_PROVIDERS, \.\.\.sttList\]/.test(
+  /const knownStt = rustKnownProviders\([\s\S]*?\.\.\.sttList/.test(
     appContext
   ) &&
     !/resolveSavedSttSelection\([\s\S]{0,200}customSttProviders/.test(
@@ -208,10 +208,10 @@ expect(
 );
 expect(
   /resolveSavedAiSelection\(/.test(appContext) &&
-    /safeLocalStorage\.removeItem\(STORAGE_KEYS\.SELECTED_AI_PROVIDER\)/.test(
+    /void setSetting\(SETTINGS_KEYS\.SELECTED_AI_PROVIDER, ""\)/.test(
       appContext
     ) &&
-    /safeLocalStorage\.removeItem\(STORAGE_KEYS\.SELECTED_STT_PROVIDER\)/.test(
+    /void setSetting\(SETTINGS_KEYS\.SELECTED_STT_PROVIDER, ""\)/.test(
       appContext
     ),
   "app.context",

@@ -20,6 +20,32 @@ export interface ProviderSelection {
 const EMPTY: ProviderSelection = { provider: "", variables: {} };
 
 /**
+ * Read a saved selected-provider setting as an id string. Rust F06 validates
+ * the key as a string; legacy localStorage values (and legacy JSON-object
+ * strings imported verbatim by F06) look like `{"provider":"id","variables":{}}`.
+ */
+export const parseSelectedProviderId = (raw: unknown): string => {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as { provider?: unknown };
+        return typeof parsed?.provider === "string" ? parsed.provider : "";
+      } catch {
+        return "";
+      }
+    }
+    return trimmed;
+  }
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const provider = (raw as { provider?: unknown }).provider;
+    return typeof provider === "string" ? provider : "";
+  }
+  return "";
+};
+
+/**
  * Resolve a saved AI selection.
  * - known provider id -> keep id + variables
  * - unknown/deleted id -> clear (`changed: true`) so no dead id is preserved

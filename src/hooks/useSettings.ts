@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/contexts";
-import {
-  extractVariables,
-  safeLocalStorage,
-  deleteAllConversations,
-  fetchProviderModels,
-} from "@/lib";
-import { STORAGE_KEYS } from "@/config";
+import { extractVariables, deleteAllConversations, fetchProviderModels } from "@/lib";
 import { ModelListState, TYPE_PROVIDER } from "@/types";
 
 export const useSettings = () => {
@@ -37,32 +31,18 @@ export const useSettings = () => {
   });
 
   const handleScreenshotModeChange = (value: "auto" | "manual") => {
-    const newConfig = { ...screenshotConfiguration, mode: value };
-    setScreenshotConfiguration(newConfig);
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SCREENSHOT_CONFIG,
-      JSON.stringify(newConfig)
-    );
+    setScreenshotConfiguration({ ...screenshotConfiguration, mode: value });
   };
 
   const handleScreenshotPromptChange = (value: string) => {
-    const newConfig = { ...screenshotConfiguration, autoPrompt: value };
-    setScreenshotConfiguration(newConfig);
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SCREENSHOT_CONFIG,
-      JSON.stringify(newConfig)
-    );
+    setScreenshotConfiguration({ ...screenshotConfiguration, autoPrompt: value });
   };
 
   const handleScreenshotEnabledChange = (enabled: boolean) => {
     // License gating removed: screenshot mode is always allowed to be toggled.
-    const newConfig = { ...screenshotConfiguration, enabled };
-    setScreenshotConfiguration(newConfig);
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SCREENSHOT_CONFIG,
-      JSON.stringify(newConfig)
-    );
+    setScreenshotConfiguration({ ...screenshotConfiguration, enabled });
   };
+
 
   // Derive the provider DEFINITION, not just the selected id: when a custom
   // provider's curl is edited/rebuilt (same id, new definition), the variable

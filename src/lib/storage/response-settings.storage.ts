@@ -1,9 +1,9 @@
-import { STORAGE_KEYS } from "@/config";
 import {
   DEFAULT_RESPONSE_LENGTH,
   DEFAULT_LANGUAGE,
   DEFAULT_AUTO_SCROLL,
 } from "../response-settings.constants";
+import { getSetting, setSetting, SETTINGS_KEYS } from "@/lib/rust/settings";
 
 export interface ResponseSettings {
   responseLength: string;
@@ -18,45 +18,28 @@ export const DEFAULT_RESPONSE_SETTINGS: ResponseSettings = {
 };
 
 /**
- * Get response settings from localStorage
+ * Get response settings from the Rust settings store.
  */
 export const getResponseSettings = (): ResponseSettings => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEYS.RESPONSE_SETTINGS);
-    if (!stored) {
-      return DEFAULT_RESPONSE_SETTINGS;
-    }
-
-    const parsedSettings = JSON.parse(stored);
-
-    return {
-      responseLength:
-        parsedSettings.responseLength ||
-        DEFAULT_RESPONSE_SETTINGS.responseLength,
-      language: parsedSettings.language || DEFAULT_RESPONSE_SETTINGS.language,
-      autoScroll:
-        parsedSettings.autoScroll !== undefined
-          ? parsedSettings.autoScroll
-          : DEFAULT_RESPONSE_SETTINGS.autoScroll,
-    };
-  } catch (error) {
-    console.error("Failed to get response settings:", error);
-    return DEFAULT_RESPONSE_SETTINGS;
-  }
+  const stored = getSetting<Partial<ResponseSettings>>(
+    SETTINGS_KEYS.RESPONSE_SETTINGS,
+    DEFAULT_RESPONSE_SETTINGS
+  );
+  return {
+    responseLength: stored.responseLength || DEFAULT_RESPONSE_SETTINGS.responseLength,
+    language: stored.language || DEFAULT_RESPONSE_SETTINGS.language,
+    autoScroll:
+      stored.autoScroll !== undefined
+        ? stored.autoScroll
+        : DEFAULT_RESPONSE_SETTINGS.autoScroll,
+  };
 };
 
 /**
- * Save response settings to localStorage
+ * Save response settings to the Rust settings store.
  */
 export const setResponseSettings = (settings: ResponseSettings): void => {
-  try {
-    localStorage.setItem(
-      STORAGE_KEYS.RESPONSE_SETTINGS,
-      JSON.stringify(settings)
-    );
-  } catch (error) {
-    console.error("Failed to save response settings:", error);
-  }
+  void setSetting(SETTINGS_KEYS.RESPONSE_SETTINGS, settings);
 };
 
 /**

@@ -10,9 +10,10 @@ import type {
   SystemPromptInput,
   UpdateSystemPromptInput,
 } from "@/types";
-import { DEFAULT_SYSTEM_PROMPT, STORAGE_KEYS } from "@/config";
-import { safeLocalStorage } from "@/lib";
+import { DEFAULT_SYSTEM_PROMPT } from "@/config";
+import { getSetting, setSetting, SETTINGS_KEYS } from "@/lib/rust/settings";
 import { useApp } from "@/contexts";
+import { subscribeSettingsChanged } from "@/lib/rust/settings-sync";
 
 export const useSystemPrompts = () => {
   const { setSystemPrompt } = useApp();
@@ -21,10 +22,13 @@ export const useSystemPrompts = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedPromptId, setSelectedPromptId] = useState<number | null>(
     () => {
-      const stored = safeLocalStorage.getItem(
-        STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID
+      const stored = getSetting<unknown>(
+        SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID,
+        null
       );
-      return stored ? Number(stored) : null;
+      if (stored === null || stored === "") return null;
+      const id = typeof stored === "number" ? stored : Number(stored);
+      return Number.isFinite(id) ? id : null;
     }
   );
 
@@ -126,34 +130,42 @@ export const useSystemPrompts = () => {
     setError(null);
   }, []);
 
-  // Fetch prompts on mount
+  // Fetch prompts on mount and whenever another window changes settings.
   useEffect(() => {
-    fetchPrompts();
+    void fetchPrompts();
+    return subscribeSettingsChanged((key) => {
+      if (key === "*" || key === SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID) {
+        const stored = getSetting<unknown>(
+          SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID,
+          null
+        );
+        const id =
+          stored === null || stored === ""
+            ? null
+            : typeof stored === "number"
+              ? stored
+              : Number(stored);
+        setSelectedPromptId(Number.isFinite(id) ? id : null);
+      }
+      void fetchPrompts();
+    });
   }, [fetchPrompts]);
 
   /**
-   * Make a prompt the EFFECTIVE one everywhere: dashboard state, the stored
-   * copy the overlay reads, and the selection marker.
+   * Make a prompt the EFFECTIVE one everywhere: dashboard state, the Rust
+   * settings snapshot every window reads, and the selection marker.
    *
-   * THE STALENESS BUG THIS FIXES: this used to only call the React setter.
-   * The overlay window reads localStorage[SYSTEM_PROMPT] (and a restart
-   * reloads exactly that), so an EDIT to the selected prompt — which updates
-   * the database row and this list, not the stored copy — never reached the
-   * model: the overlay kept the previous interview details even across a full
-   * restart. Persisting here makes the dashboard edit live (the overlay's
-   * storage listener reloads) and durable (restart reads the new text).
+   * A dashboard edit updates the database row and this list, not the stored
+   * copy — persisting here makes edits live (the overlay's settings-changed
+   * listener reloads) and durable (restart reads the new text).
    */
   const applyEffectivePrompt = useCallback(
     (prompt: SystemPrompt) => {
       setSystemPrompt(prompt.prompt);
       setSelectedPromptId(prompt.id);
-      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, prompt.prompt);
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID,
-        String(prompt.id)
-      );
+      void setSetting(SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID, prompt.id);
       // Clear any selected Hyperly preset when an explicit prompt wins.
-      safeLocalStorage.removeItem("selected_hyperly_prompt");
+      window.localStorage.removeItem("selected_hyperly_prompt");
     },
     [setSystemPrompt]
   );
@@ -185,11 +197,13 @@ export const useSystemPrompts = () => {
     // Selected prompt was deleted: drop the marker; keep whatever stored copy
     // exists (or fall back to the default).
     setSelectedPromptId(null);
-    safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
-    const currentPrompt = safeLocalStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT);
+    void setSetting(SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID, null);
+    const currentPrompt = getSetting<string>(
+      SETTINGS_KEYS.SYSTEM_PROMPT,
+      DEFAULT_SYSTEM_PROMPT
+    );
     if (!currentPrompt) {
       setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
-      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT);
     }
   }, [prompts, selectedPromptId, setSystemPrompt, applyEffectivePrompt]);
 

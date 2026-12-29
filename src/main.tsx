@@ -9,7 +9,7 @@ import AppRoutes from "./routes";
 import { HistoryWing } from "./pages/HistoryWing";
 import { LibraryWing } from "./pages/LibraryWing";
 import { MicConsentDialog } from "./components/mic-consent/MicConsentDialog";
-import { syncMicConsentToBackend } from "./lib/mic-consent";
+import { syncMicConsent, bootstrapSettings } from "./lib/rust/settings";
 
 const logFrontend = (level: string, message: string) => {
   console.log(`[hyperly] ${level}: ${message}`);
@@ -39,31 +39,44 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 try {
-  // The boot watchdog (index.html) paints a "the UI did not start" panel if
-  // the module graph never finished evaluating — the silent vite cold-start
-  // optimizer hold. Clear it the moment this module body runs: everything
-  // after this line has its own failure surfaces (paintBootFailure, the
-  // window error/unhandledrejection listeners).
-  (
-    window as unknown as { __HYPERLY_BOOTED__?: boolean }
-  ).__HYPERLY_BOOTED__ = true;
-  clearTimeout(
+  // Bootstrap the Rust settings snapshot before any React render. A top-level
+  // await keeps the boot watchdog cleared and the error listeners installed,
+  // and guarantees the first painted state reflects Rust values after reload.
+  const boot = async () => {
+    // The boot watchdog (index.html) paints a "the UI did not start" panel if
+    // the module graph never finished evaluating — the silent vite cold-start
+    // optimizer hold. Clear it the moment this module body runs: everything
+    // after this line has its own failure surfaces (paintBootFailure, the
+    // window error/unhandledrejection listeners).
     (
-      window as unknown as { __HYPERLY_BOOT_WATCHDOG__?: number }
-    ).__HYPERLY_BOOT_WATCHDOG__
-  );
+      window as unknown as { __HYPERLY_BOOTED__?: boolean }
+    ).__HYPERLY_BOOTED__ = true;
+    clearTimeout(
+      (
+        window as unknown as { __HYPERLY_BOOT_WATCHDOG__?: number }
+      ).__HYPERLY_BOOT_WATCHDOG__
+    );
 
   const currentWindow = getCurrentWindow();
   const windowLabel = currentWindow.label;
   logFrontend("info", `webview boot ${windowLabel}`);
 
-  // The Rust consent gate is process state; re-assert the stored decision so
-  // the WebView2 handler matches what the user chose in a previous run (R7).
-  void syncMicConsentToBackend();
-
+  // One-time legacy localStorage import + Rust mic-consent gate sync (F06/F07).
+  // Await before the first React render so the initial snapshot is the Rust
+  // state (not defaults or an empty cache), which also prevents a stale first
+  // paint from writing defaults back.
   const rootEl = document.getElementById("root");
   if (!rootEl) {
     throw new Error("#root is missing");
+  }
+
+  const isProviderWindow =
+    !windowLabel.startsWith("capture-overlay-") &&
+    windowLabel !== "history-wing" &&
+    windowLabel !== "library-wing";
+
+  if (isProviderWindow) {
+    await bootstrapSettings().then(() => syncMicConsent());
   }
 
   if (windowLabel === "history-wing") {
@@ -107,6 +120,12 @@ try {
       </React.StrictMode>
     );
   }
+  };
+  void boot().catch((err) => {
+    const message = err instanceof Error ? err.stack || err.message : String(err);
+    logFrontend("error", `boot failed: ${message}`);
+    paintBootFailure(message);
+  });
 } catch (err) {
   const message = err instanceof Error ? err.stack || err.message : String(err);
   logFrontend("error", `boot failed: ${message}`);

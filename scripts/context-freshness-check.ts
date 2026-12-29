@@ -17,14 +17,15 @@
 //      personal context FIRST, then the base prompt, then the response-style
 //      length prompt, then language, then markdown rules;
 //   2. every response-length option actually contributes its prompt;
-//   3. the dashboard edit PERSISTS the effective prompt (both storage keys) so
-//      the overlay updates live and a restart reads the new text;
+//   3. the dashboard edit PERSISTS the effective prompt to the Rust settings
+//      store (both keys) so the overlay updates live and a restart reads it;
 //   4. a sole prompt with no stored selection is auto-selected (edits apply);
-//   5. the overlay still reloads on SYSTEM_PROMPT storage events;
+//   5. the overlay reloads on Rust settings-changed events;
 //   6. the legacy invisible override is gone from every Listen prompt site;
-//   7. request-time reads: the builder reads storage at CALL time, and
-//      fetchAIResponse builds the prompt inside the request;
-//   8. the responses-page controls write the key the request reads.
+//   7. request-time reads: the builder reads the Rust settings cache at CALL
+//      time (refreshed on every settings-changed event), and fetchAIResponse
+//      builds the prompt inside the request;
+//   8. the responses-page controls write the same Rust setting the request reads.
 //
 // Run with:  node scripts/context-freshness-check.ts
 
@@ -146,15 +147,20 @@ const appContext = read("src/contexts/app.context.tsx");
 
 expect(
   /const applyEffectivePrompt = useCallback\(/.test(promptsHook) &&
-    /safeLocalStorage\.setItem\(STORAGE_KEYS\.SYSTEM_PROMPT, prompt\.prompt\)/.test(
+    /setSystemPrompt\(prompt\.prompt\);/.test(promptsHook) &&
+    /void setSetting\(\s*\n?\s*SETTINGS_KEYS\.SELECTED_SYSTEM_PROMPT_ID, prompt\.id\)/.test(
       promptsHook
     ) &&
-    /safeLocalStorage\.setItem\(\s*\n?\s*STORAGE_KEYS\.SELECTED_SYSTEM_PROMPT_ID,/.test(
-      promptsHook
-    ),
+    /void setSetting\(SETTINGS_KEYS\.SYSTEM_PROMPT, next\)/.test(appContext),
   "useSystemPrompts",
-  "making a prompt effective must persist BOTH storage keys (the overlay and " +
-    "a restart read SYSTEM_PROMPT — the edit-invisibility bug)"
+  "making a prompt effective must persist BOTH Rust settings keys (SYSTEM_PROMPT " +
+    "through the app-context setter; the edit-invisibility bug)"
+);
+expect(
+  !/setSetting\(\s*SETTINGS_KEYS\.SYSTEM_PROMPT/.test(promptsHook),
+  "useSystemPrompts",
+  "applyEffectivePrompt must not duplicate the SYSTEM_PROMPT write (R10: " +
+    "setSystemPrompt already persists it)"
 );
 expect(
   /applyEffectivePrompt\(selectedPrompt\);/.test(promptsHook),
@@ -171,10 +177,10 @@ expect(
     "editing it changes a row nothing reads)"
 );
 expect(
-  /e\.key === STORAGE_KEYS\.SYSTEM_PROMPT/.test(appContext) &&
-    /window\.addEventListener\("storage", handleStorageChange\)/.test(appContext),
+  /subscribeSettingsChanged\(/.test(appContext) &&
+    /SETTINGS_KEYS\.SYSTEM_PROMPT/.test(appContext),
   "app.context",
-  "the overlay must reload on SYSTEM_PROMPT storage events (live cross-window)"
+  "the overlay must reload on Rust settings-changed events (live cross-window)"
 );
 
 // ---------------------------------------------------------------------------
@@ -229,14 +235,14 @@ expect(
     /export const updateLanguage = \([\s\S]*?setResponseSettings\(/.test(
       responseStorage
     ) &&
-    /localStorage\.getItem\(STORAGE_KEYS\.RESPONSE_SETTINGS\)/.test(
+    /getSetting<Partial<ResponseSettings>>\(\s*\n?\s*SETTINGS_KEYS\.RESPONSE_SETTINGS/.test(
       responseStorage
     ) &&
-    /localStorage\.setItem\(\s*\n?\s*STORAGE_KEYS\.RESPONSE_SETTINGS,/.test(
+    /void setSetting\(SETTINGS_KEYS\.RESPONSE_SETTINGS, settings\)/.test(
       responseStorage
     ),
   "response-settings.storage",
-  "the page writers and the request reader must use the same storage key"
+  "the page writers and the request reader must use the same Rust setting"
 );
 expect(
   /updateResponseLength\(lengthId\)/.test(

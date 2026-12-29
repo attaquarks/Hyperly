@@ -8,9 +8,25 @@ import {
   getPlatform,
   safeLocalStorage,
   updateCustomAiProvider,
+  parseSelectedProviderId,
   resolveSavedAiSelection,
   resolveSavedSttSelection,
 } from "@/lib";
+import {
+  getSetting,
+  setSetting,
+  refreshSettings,
+  SETTINGS_KEYS,
+} from "@/lib/rust/settings";
+import {
+  getKnownProviderIds,
+  rustKnownProviders,
+} from "@/lib/rust/provider-ids";
+import {
+  subscribeSettingsChanged,
+  watchCosmeticStorageEvents,
+  refreshKnownProviderIds,
+} from "@/lib/rust/settings-sync";
 import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
 import {
   getProviderVariables,
@@ -85,31 +101,36 @@ const AppContext = createContext<IContextType | undefined>(undefined);
 
 // Create the provider component
 export const AppProvider = ({ children }: { children: ReactNode }) => {
-  const [systemPrompt, setSystemPrompt] = useState<string>(
-    safeLocalStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT) ||
-      DEFAULT_SYSTEM_PROMPT
+  const [systemPrompt, setSystemPromptState] = useState<string>(
+    getSetting<string>(SETTINGS_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
   );
+  // Persist every effective system-prompt change to the Rust settings store.
+  // Keep the write outside the React state updater so StrictMode/dev cannot
+  // double-invoke it (F07 R10).
+  const setSystemPrompt: typeof setSystemPromptState = (value) => {
+    const next =
+      typeof value === "function" ? value(systemPrompt) : value;
+    setSystemPromptState(next);
+    void setSetting(SETTINGS_KEYS.SYSTEM_PROMPT, next);
+  };
 
-  const [selectedAudioDevices, setSelectedAudioDevices] = useState<{
+  const [selectedAudioDevices, setSelectedAudioDevicesState] = useState<{
     input: { id: string; name: string };
     output: { id: string; name: string };
-  }>(() => {
-    const savedDevices = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES
-    );
-    if (savedDevices) {
-      try {
-        return JSON.parse(savedDevices);
-      } catch {
-        // Return default on parse error
-      }
-    }
-
-    return {
+  }>(() =>
+    getSetting(SETTINGS_KEYS.SELECTED_AUDIO_DEVICES, {
       input: { id: "", name: "" },
       output: { id: "", name: "" },
-    };
-  });
+    })
+  );
+  const setSelectedAudioDevices: typeof setSelectedAudioDevicesState = (
+    value
+  ) => {
+    const next =
+      typeof value === "function" ? value(selectedAudioDevices) : value;
+    setSelectedAudioDevicesState(next);
+    void setSetting(SETTINGS_KEYS.SELECTED_AUDIO_DEVICES, next);
+  };
 
   // AI Providers
   const [customAiProviders, setCustomAiProviders] = useState<TYPE_PROVIDER[]>(
@@ -135,12 +156,20 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     variables: {},
   });
 
-  const [screenshotConfiguration, setScreenshotConfiguration] =
+  const [screenshotConfiguration, setScreenshotConfigurationState] =
     useState<ScreenshotConfig>({
-      mode: "manual",
+      mode: "auto",
       autoPrompt: "Analyze this screenshot and provide insights",
       enabled: true,
     });
+  const setScreenshotConfiguration: typeof setScreenshotConfigurationState = (
+    value
+  ) => {
+    const next =
+      typeof value === "function" ? value(screenshotConfiguration) : value;
+    setScreenshotConfigurationState(next);
+    void setSetting(SETTINGS_KEYS.SCREENSHOT_CONFIG, next);
+  };
 
   // Unified Customizable State
   const [customizable, setCustomizable] = useState<CustomizableState>(
@@ -176,36 +205,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     syncShortcuts();
   }, []);
 
-  // Function to load AI, STT, system prompt and screenshot config data from storage
+  // Function to load Rust-backed settings and local cosmetic prefs.
   const loadData = () => {
-    // Load system prompt
-    const savedSystemPrompt = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_PROMPT
+    setSystemPromptState(
+      getSetting<string>(SETTINGS_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
     );
-    if (savedSystemPrompt) {
-      setSystemPrompt(savedSystemPrompt || DEFAULT_SYSTEM_PROMPT);
-    }
-
-    // Load screenshot configuration
-    const savedScreenshotConfig = safeLocalStorage.getItem(
-      STORAGE_KEYS.SCREENSHOT_CONFIG
+    setScreenshotConfigurationState(
+      getSetting<ScreenshotConfig>(SETTINGS_KEYS.SCREENSHOT_CONFIG, {
+        mode: "auto",
+        autoPrompt: "Analyze this screenshot and provide insights",
+        enabled: true,
+      })
     );
-    if (savedScreenshotConfig) {
-      try {
-        const parsed = JSON.parse(savedScreenshotConfig);
-        if (typeof parsed === "object" && parsed !== null) {
-          setScreenshotConfiguration({
-            mode: parsed.mode || "manual",
-            autoPrompt:
-              parsed.autoPrompt ||
-              "Analyze this screenshot and provide insights",
-            enabled: parsed.enabled !== undefined ? parsed.enabled : false,
-          });
-        }
-      } catch {
-        console.warn("Failed to parse screenshot configuration");
-      }
-    }
 
     // Load custom AI providers
     const savedAi = safeLocalStorage.getItem(STORAGE_KEYS.CUSTOM_AI_PROVIDERS);
@@ -226,80 +237,61 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
     setCustomSttProviders(sttList);
 
-    // Load selected AI provider. Resolve against the freshly loaded list — a
-    // saved id that no longer exists (deleted custom provider, or a stale
-    // selection from a previous run) is cleared, never resurrected.
-    const savedSelectedAi = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AI_PROVIDER
+    // Load selected AI provider. Rust stores only the id string; variables
+    // live in the separate ai_provider_variables map. Resolve against the
+    // freshly loaded list PLUS ids known in the Rust provider store: an import
+    // via provider_import_legacy emits settings-changed "*" before the
+    // dashboard mirrors the new provider into localStorage, so treating it as
+    // unknown would wipe the freshly imported selection and variables.
+    const savedAiId = parseSelectedProviderId(
+      getSetting<unknown>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "")
     );
-    if (savedSelectedAi) {
-      try {
-        const parsed = JSON.parse(savedSelectedAi);
-        if (parsed && typeof parsed === "object") {
-          const savedSelection = {
-            provider: parsed.provider ?? "",
-            variables: parsed.variables ?? {},
-          };
-          const resolved = resolveSavedAiSelection(savedSelection, [
-            ...AI_PROVIDERS,
-            ...aiList,
-          ]);
-          setSelectedAIProvider(resolved.selection);
-          if (resolved.changed) {
-            safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_AI_PROVIDER);
-            if (savedSelection.provider) {
-              removeProviderVariables("ai", savedSelection.provider);
-            }
-          }
-        }
-      } catch {
-        console.warn("Failed to parse selected AI provider");
-      }
+    const savedAiSelection = {
+      provider: savedAiId,
+      variables: savedAiId ? getProviderVariables("ai", savedAiId) : {},
+    };
+    const resolvedAi = resolveSavedAiSelection(
+      savedAiSelection,
+      rustKnownProviders(
+        [...AI_PROVIDERS, ...aiList],
+        getKnownProviderIds().ai
+      )
+    );
+    setSelectedAIProvider(resolvedAi.selection);
+    if (resolvedAi.changed) {
+      if (savedAiId) removeProviderVariables("ai", savedAiId);
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_AI_PROVIDER,
+        resolvedAi.selection.provider || ""
+      );
     }
 
-    // Load selected STT provider. D9: a selection saved before
-    // Speechmatics/Rev.ai were removed (or for a deleted custom provider)
-    // falls back to the first built-in so the queue never throws "Speech
-    // provider config not found". Resolve against the freshly loaded sttList,
-    // NOT the stale customSttProviders state from this render's closure.
-    const savedSelectedStt = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_STT_PROVIDER
+    const savedSttId = parseSelectedProviderId(
+      getSetting<unknown>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "")
     );
-    if (savedSelectedStt) {
-      try {
-        const parsed = JSON.parse(savedSelectedStt);
-        if (parsed && typeof parsed === "object") {
-          const savedSelection = {
-            provider: parsed.provider ?? "",
-            variables: parsed.variables ?? {},
-          };
-          const knownStt = [...SPEECH_TO_TEXT_PROVIDERS, ...sttList];
-          const resolved = resolveSavedSttSelection(
-            savedSelection,
-            knownStt,
-            SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
-          );
-          setSelectedSttProvider(resolved.selection);
-          if (resolved.changed) {
-            if (savedSelection.provider) {
-              removeProviderVariables("stt", savedSelection.provider);
-            }
-            if (resolved.selection.provider) {
-              safeLocalStorage.setItem(
-                STORAGE_KEYS.SELECTED_STT_PROVIDER,
-                JSON.stringify(resolved.selection)
-              );
-            } else {
-              safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_STT_PROVIDER);
-            }
-          }
-        }
-      } catch {
-        console.warn("Failed to parse selected STT provider");
-      }
+    const savedSttSelection = {
+      provider: savedSttId,
+      variables: savedSttId ? getProviderVariables("stt", savedSttId) : {},
+    };
+    const knownStt = rustKnownProviders(
+      [...SPEECH_TO_TEXT_PROVIDERS, ...sttList],
+      getKnownProviderIds().stt
+    );
+    const resolvedStt = resolveSavedSttSelection(
+      savedSttSelection,
+      knownStt,
+      SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
+    );
+    setSelectedSttProvider(resolvedStt.selection);
+    if (resolvedStt.changed) {
+      if (savedSttId) removeProviderVariables("stt", savedSttId);
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_STT_PROVIDER,
+        resolvedStt.selection.provider || ""
+      );
     }
 
-    // Load customizable state
+    // Load customizable state (local cosmetic pref)
     const customizableState = getCustomizableState();
     setCustomizable(customizableState);
 
@@ -311,19 +303,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setCustomizableState(customizableState);
     }
 
-    // Load selected audio devices
-    const savedAudioDevices = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES
-    );
-    if (savedAudioDevices) {
-      try {
-        const parsed = JSON.parse(savedAudioDevices);
-        if (parsed && typeof parsed === "object") {
-          setSelectedAudioDevices(parsed);
-        }
-      } catch {
-        console.warn("Failed to parse selected audio devices");
-      }
+    // Load selected audio devices from the Rust settings store.
+    const parsedDevices = getSetting<{
+      input?: { id: string; name: string };
+      output?: { id: string; name: string };
+    } | null>(SETTINGS_KEYS.SELECTED_AUDIO_DEVICES, null);
+    if (parsedDevices && typeof parsedDevices === "object") {
+      setSelectedAudioDevicesState({
+        input: parsedDevices.input ?? { id: "", name: "" },
+        output: parsedDevices.output ?? { id: "", name: "" },
+      });
     }
   };
 
@@ -358,9 +347,19 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  // Load data on mount
+  // Latest loadData for listeners registered once (no first-render closure).
+  const loadDataRef = useRef(loadData);
+  loadDataRef.current = loadData;
+
+  // Load data on mount; resync once the boot import has populated the cache.
+  // Refresh known Rust provider ids before loadData so a provider imported
+  // into Rust is never treated as deleted by localStorage-only resolution.
   useEffect(() => {
-    loadData();
+    void refreshSettings()
+      .then(refreshKnownProviderIds)
+      .then(loadData);
+    return subscribeSettingsChanged(() => loadDataRef.current());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Handle customizable settings on state changes
@@ -412,36 +411,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     };
   }, []);
 
-  // Latest loadData for the storage listener (registered once). Without this
-  // ref the listener permanently closed over the first render's state.
-  const loadDataRef = useRef(loadData);
-  loadDataRef.current = loadData;
-
-  // Listen to storage events for real-time sync (e.g., multi-tab)
-  useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      // Sync supportsImages across windows
-      if (e.key === STORAGE_KEYS.SUPPORTS_IMAGES && e.newValue !== null) {
-        setSupportsImagesState(e.newValue === "true");
-      }
-
-      if (
-        e.key === STORAGE_KEYS.CUSTOM_AI_PROVIDERS ||
-        e.key === STORAGE_KEYS.SELECTED_AI_PROVIDER ||
-        e.key === STORAGE_KEYS.AI_PROVIDER_VISION_OVERRIDES ||
-        e.key === STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS ||
-        e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER ||
-        e.key === STORAGE_KEYS.SYSTEM_PROMPT ||
-        e.key === STORAGE_KEYS.SCREENSHOT_CONFIG ||
-        e.key === STORAGE_KEYS.CUSTOMIZABLE ||
-        e.key === STORAGE_KEYS.SELECTED_AUDIO_DEVICES
-      ) {
-        loadDataRef.current();
-      }
-    };
-    window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
-  }, []);
+  // Cosmetic prefs left local by F06 still use the storage-event bridge.
+  // STORAGE_KEYS.CUSTOMIZABLE / SUPPORTS_IMAGES are intentionally local.
+  useEffect(() =>
+    watchCosmeticStorageEvents(
+      () => loadDataRef.current(),
+      (value) => setSupportsImagesState(value)
+    ), []);
 
   // Check if the current AI provider/model supports images: an explicit
   // provider capability wins, then a per-model override from the dashboard's
@@ -469,25 +445,35 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     visionOverrides,
   ]);
 
-  // Sync selected AI to localStorage
+  // Sync the selected AI id (string only) to the Rust settings store. Depend
+  // on the id and skip when the cache already matches, so a settings-changed
+  // reload cannot write the same value back in a loop.
   useEffect(() => {
-    if (selectedAIProvider.provider) {
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_AI_PROVIDER,
-        JSON.stringify(selectedAIProvider)
+    if (
+      selectedAIProvider.provider &&
+      getSetting<string>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "") !==
+        selectedAIProvider.provider
+    ) {
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_AI_PROVIDER,
+        selectedAIProvider.provider
       );
     }
-  }, [selectedAIProvider]);
+  }, [selectedAIProvider.provider]);
 
-  // Sync selected STT to localStorage
+  // Sync the selected STT id (string only) to the Rust settings store.
   useEffect(() => {
-    if (selectedSttProvider.provider) {
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_STT_PROVIDER,
-        JSON.stringify(selectedSttProvider)
+    if (
+      selectedSttProvider.provider &&
+      getSetting<string>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "") !==
+        selectedSttProvider.provider
+    ) {
+      void setSetting(
+        SETTINGS_KEYS.SELECTED_STT_PROVIDER,
+        selectedSttProvider.provider
       );
     }
-  }, [selectedSttProvider]);
+  }, [selectedSttProvider.provider]);
 
   // Computed all AI providers
   const allAiProviders: TYPE_PROVIDER[] = [
@@ -508,7 +494,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     provider: string;
     variables: Record<string, string>;
   }) => {
-    if (provider && !allAiProviders.some((p) => p.id === provider)) {
+    const knownAi = rustKnownProviders(
+      allAiProviders,
+      getKnownProviderIds().ai
+    );
+    if (provider && !knownAi.some((p) => p.id === provider)) {
       console.warn(`Invalid AI provider ID: ${provider}`);
       return;
     }
@@ -525,7 +515,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     } else {
       // Deleting the selected provider must not leave its id behind in
       // storage (otherwise the next loadData resurrects the dead selection).
-      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_AI_PROVIDER);
+      void setSetting(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "");
     }
 
     // Update supportsImages immediately when provider changes
@@ -552,7 +542,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     provider: string;
     variables: Record<string, string>;
   }) => {
-    if (provider && !allSttProviders.some((p) => p.id === provider)) {
+    const knownStt = rustKnownProviders(
+      allSttProviders,
+      getKnownProviderIds().stt
+    );
+    if (provider && !knownStt.some((p) => p.id === provider)) {
       console.warn(`Invalid STT provider ID: ${provider}`);
       return;
     }
@@ -567,7 +561,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     if (provider) {
       setProviderVariables("stt", provider, nextVariables);
     } else {
-      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_STT_PROVIDER);
+      void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "");
     }
 
     setSelectedSttProvider({ provider, variables: nextVariables });
