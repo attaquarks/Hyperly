@@ -87,7 +87,7 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
     await focusMainWindow();
     server = await startMockProviderServer({
       models: ["mock-model-a", "mock-model-b"],
-      requiredAuth: KEY,
+      requiredAuth: `Bearer ${KEY}`,
       chat: [
         { kind: "sse", chunks: ["Hel", "lo"] },
         { kind: "json", content: "non-stream answer" },
@@ -117,8 +117,16 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
     await dashboard.waitForExist({ timeout: 30_000 });
     await dashboard.click();
     await $("#ai-providers").waitForExist({ timeout: 20_000 });
-    await $("//button[contains(normalize-space(.), 'Add Custom Provider')]").click();
-    await $("//button[contains(normalize-space(.), 'Advanced (raw curl)')]").click();
+    const addCustom = await $(
+      "//button[contains(normalize-space(.), 'Add Custom Provider')]"
+    );
+    await addCustom.waitForExist({ timeout: 20_000 });
+    await addCustom.click();
+    const advanced = await $(
+      "//button[contains(normalize-space(.), 'Advanced (raw curl)')]"
+    );
+    await advanced.waitForExist({ timeout: 20_000 });
+    await advanced.click();
 
     const querySecret = "e2e-query-secret-1";
     const headerSecret = "e2e-header-secret-2";
