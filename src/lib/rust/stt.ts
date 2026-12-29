@@ -43,6 +43,7 @@ export interface SttBatchRequest {
   custom?: SttBatchProfileInput;
   audioBase64: string;
   fileName?: string;
+  endpointUrl?: string;
 }
 
 export interface SttBatchOutcome {
@@ -100,12 +101,13 @@ export interface SttProviderSaveInput {
   name: string;
   profile: SttBatchProfileInput;
   stream?: SttStreamDraft | null;
+  autoDetectLanguage?: boolean;
 }
 
 export interface LegacySttImport {
-  customSpeechProviders?: string;
-  sttProviderVariables?: string;
-  selectedSttProvider?: string;
+  customSpeechProviders?: string | null;
+  sttProviderVariables?: string | null;
+  selectedSttProvider?: string | null;
 }
 
 export interface LegacySttReport {
@@ -124,27 +126,8 @@ export interface SttBatchTestDraft {
 
 export type SttStreamingChannel = "system" | "microphone";
 
-/**
- * Legacy prebuilt streaming config accepted by `configure_stt_streaming`.
- * Mirrors `streaming_stt::SttStreamConfig` exactly: top-level fields are
- * snake_case (that struct has no `rename_all`), while its nested
- * `CustomStreamConfig` uses camelCase (`rename_all = "camelCase"`).
- */
-export interface SttStreamConfig {
-  base_url: string;
-  api_key: string;
-  model: string;
-  protocol?: string | null;
-  language?: string | null;
-  language_hints?: string[];
-  multilingual_mode?: boolean;
-  prompt?: string | null;
-  keywords?: string[];
-  custom?: SttCustomStreamConfig | null;
-}
-
+/** STT02: streaming sessions take a saved provider id + channel only. */
 export interface ConfigureSttStreamingArgs {
-  config?: SttStreamConfig | null;
   channel: SttStreamingChannel | string;
   providerId?: string | null;
   variables?: Record<string, string> | null;
@@ -202,23 +185,27 @@ export const sttCancelBatch = (
 // ---------------------------------------------------------------------------
 
 export const sttTestBatchDraft = (
-  input: SttBatchTestDraft
-): Promise<SttBatchOutcome> => call("stt_test_batch_draft", { input });
+  input: SttBatchTestDraft,
+  invokeImpl?: SttInvoke
+): Promise<SttBatchOutcome> =>
+  call("stt_test_batch_draft", { input }, invokeImpl);
 
 export const sttTestBatchSaved = (
   providerId: string,
   audioBase64: string,
-  fileName?: string
+  fileName?: string,
+  invokeImpl?: SttInvoke
 ): Promise<SttBatchOutcome> =>
-  call("stt_test_batch_saved", { providerId, audioBase64, fileName });
+  call("stt_test_batch_saved", { providerId, audioBase64, fileName }, invokeImpl);
 
 // ---------------------------------------------------------------------------
 // Streaming config + test bridges
 // ---------------------------------------------------------------------------
 
 export const configureSttStreaming = (
-  args: ConfigureSttStreamingArgs
-): Promise<void> => call("configure_stt_streaming", { ...args });
+  args: ConfigureSttStreamingArgs,
+  invokeImpl?: SttInvoke
+): Promise<void> => call("configure_stt_streaming", { ...args }, invokeImpl);
 
 export const feedSttStreamingAudio = (
   channel: SttStreamingChannel | string,
@@ -244,12 +231,15 @@ export const sttTestStreamSaved = (
 // ---------------------------------------------------------------------------
 
 export const sttImportLegacy = (
-  payload: LegacySttImport
-): Promise<LegacySttReport> => call("stt_import_legacy", { payload });
+  payload: LegacySttImport,
+  invokeImpl?: SttInvoke
+): Promise<LegacySttReport> =>
+  call("stt_import_legacy", { payload }, invokeImpl);
 
 export const sttProviderSave = (
-  input: SttProviderSaveInput
-): Promise<void> => call("stt_provider_save", { input });
+  input: SttProviderSaveInput,
+  invokeImpl?: SttInvoke
+): Promise<void> => call("stt_provider_save", { input }, invokeImpl);
 
 export const sttClearLegacyImportMarker = (): Promise<void> =>
   call("stt_clear_legacy_import_marker");

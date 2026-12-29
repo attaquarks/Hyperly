@@ -359,7 +359,23 @@ fn map_stream_config(config: hyperly_core::stt::SttStreamSessionConfig) -> SttSt
     }
 }
 
-async fn resolve_saved_stream_config(
+/// Streaming (`wss://`/`ws://`) and batch (`https://`/`http://`) endpoints of
+/// one saved custom provider commonly share a host with different schemes.
+fn origins_related(a: &str, b: &str) -> bool {
+    fn normalize(origin: &str) -> String {
+        let lower = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("wss://") {
+            format!("https://{rest}")
+        } else if let Some(rest) = lower.strip_prefix("ws://") {
+            format!("http://{rest}")
+        } else {
+            lower
+        }
+    }
+    normalize(a) == normalize(b)
+}
+
+pub(crate) async fn resolve_saved_stream_config(
     app: &AppHandle,
     provider_id: &str,
 ) -> Result<hyperly_core::stt::SttStreamSessionConfig, AppError> {
@@ -377,7 +393,23 @@ async fn resolve_saved_stream_config(
         .as_ref()
         .and_then(|draft| hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url))
         .or_else(|| hyperly_core::stt::stream::builtin_stream_origin(provider_id));
-    let secret = stored_secret_for_origin(provider_id, expected_origin.as_deref());
+    let mut secret = stored_secret_for_origin(provider_id, expected_origin.as_deref());
+    if secret.is_none() {
+        // A provider saved with both batch + streaming has one keychain secret
+        // bound to its batch origin. Allow it for the streaming endpoint only
+        // when both origins are the same host/protocol family (https<->wss,
+        // http<->ws), never for an unrelated host.
+        if let (Some(expected), Ok(profile)) = (
+            expected_origin.as_deref(),
+            batch_profile_from_variables(&row.variables),
+        ) {
+            if let Some(profile_origin) = profile_origin(&profile) {
+                if origins_related(expected, &profile_origin) {
+                    secret = stored_secret_for_origin(provider_id, Some(&profile_origin));
+                }
+            }
+        }
+    }
     if draft.is_some() || row.is_custom {
         let mut variables = row.variables.clone();
         if let Some(key) = secret.as_deref() {
@@ -489,6 +521,29 @@ pub fn build_stream_config_for_command(
     )
 }
 
+/// Resolve a streaming session for `configure_stt_streaming` from a saved
+/// provider row (STT02): the key and profile/stored draft stay in Rust. If no
+/// saved row exists yet (fresh/fallback draft), use the registry/draft builder.
+pub(crate) async fn resolve_stream_config_for_command(
+    app: &AppHandle,
+    provider_id: &str,
+    variables: &BTreeMap<String, String>,
+    draft: Option<&SttStreamDraft>,
+) -> Result<SttStreamConfig, AppError> {
+    let pool = app_pool(app).await?;
+    if let Some(row) = providers::get_provider_row(&pool, provider_id).await? {
+        if row.kind != "stt" {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!("Provider '{provider_id}' is not an STT provider"),
+            ));
+        }
+        let config = resolve_saved_stream_config(app, provider_id).await?;
+        return Ok(map_stream_config(config));
+    }
+    build_stream_config_for_command(Some(provider_id), variables, None, draft)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttProviderSaveInput {
@@ -497,6 +552,9 @@ pub struct SttProviderSaveInput {
     pub profile: SttBatchProfileInput,
     #[serde(default)]
     pub stream: Option<SttStreamDraft>,
+    /// UI-only capability metadata persisted alongside the non-secret profile.
+    #[serde(default)]
+    pub auto_detect_language: Option<bool>,
 }
 
 /// Save a custom/BYOK STT provider profile (non-secret profile snapshot in the
@@ -602,13 +660,22 @@ pub async fn stt_provider_save(
     if let Some(draft) = stream.as_mut() {
         draft.api_key = None;
     }
-    let variables = stt_profile_variables(&profile, stream.as_ref());
+    let mut variables = stt_profile_variables(&profile, stream.as_ref());
+    if let Some(auto_detect) = input.auto_detect_language {
+        variables.insert(
+            hyperly_core::stt::STT_AUTO_DETECT_VAR_KEY.to_string(),
+            auto_detect.to_string(),
+        );
+    }
+    let is_builtin = hyperly_core::Registry::load()
+        .map(|registry| registry.stt.provider_definition(&id).is_some())
+        .unwrap_or(false);
     let now = now_ms();
     let row = ProviderRow {
         id: id.clone(),
         kind: "stt".to_string(),
         name: input.name.trim().to_string(),
-        is_custom: true,
+        is_custom: !is_builtin,
         template: None,
         variables,
         supports_images: None,

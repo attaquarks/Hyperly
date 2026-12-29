@@ -70,6 +70,7 @@ const sttRequest = await import("../src/lib/stt-request.ts");
 const byok = await import("../src/lib/byok.ts");
 const sttFunction = await import("../src/lib/functions/stt.function.ts");
 const sttConstants = await import("../src/config/stt.constants.ts");
+const sttProfile = await import("../src/lib/stt-profile.ts");
 const echoAlign = await import("../src/lib/echo-align.ts");
 const micEchoDedup = await import("../src/lib/mic-echo-dedup.ts");
 const responsePolicy = await import("../src/lib/response-policy.ts");
@@ -456,13 +457,15 @@ await rejectsBeforeNetwork(
   "not supported"
 );
 
-// --- Custom batch profile is forwarded to Rust as a structured profile ---
+// --- Custom STT providers: save profile mapping + saved-row batch delegation ---
 {
   const provider = {
     id: "custom-batch-e2e",
+    name: "Custom batch E2E",
     curl: "",
     isCustom: true,
     customStt: {
+      autoDetectLanguage: false,
       batch: {
         enabled: true,
         url: "http://127.0.0.1:59999/audio/transcriptions",
@@ -481,46 +484,126 @@ await rejectsBeforeNetwork(
       },
     },
   };
+  const saveInput = sttProfile.buildSttProviderSaveInput(provider, {
+    api_key: "typed-save-key",
+    stt_language_mode: "auto",
+    stt_language: "ur",
+  });
+  check(
+    "customStt.batch maps to stt_provider_save profile with the typed key separated",
+    saveInput.id === "custom-batch-e2e" &&
+      saveInput.name === "Custom batch E2E" &&
+      saveInput.profile.url ===
+        "http://127.0.0.1:59999/audio/transcriptions" &&
+      saveInput.profile.model === "custom-model" &&
+      saveInput.profile.authHeader === "Authorization" &&
+      saveInput.profile.responseTextPath === "text" &&
+      saveInput.profile.apiKey === "typed-save-key" &&
+      saveInput.profile.language === "" &&
+      saveInput.stream == null &&
+      saveInput.autoDetectLanguage === false,
+    () => `saveInput=${JSON.stringify(saveInput)}`
+  );
+
+  const singleInput = sttProfile.buildSttProviderSaveInput(provider, {
+    api_key: "typed-save-key",
+    stt_language_mode: "single",
+    stt_language: "ur",
+  });
+  check(
+    "customStt.batch single language survives save mapping",
+    singleInput.profile.language === "ur",
+    () => `saveInput=${JSON.stringify(singleInput)}`
+  );
+
+  // fetchSTT no longer builds a profile or carries a key: Rust resolves the
+  // saved provider row and origin-bound keychain secret by providerId.
   const { impl, calls } = recordInvoke(() => ({ status: "ok", text: "custom ok" }));
   const result = await sttFunction.fetchSTT({
     provider,
-    selectedProvider: { provider: "custom-batch-e2e", variables: { api_key: "k" } },
+    selectedProvider: {
+      provider: "custom-batch-e2e",
+      variables: { api_key: "typed-save-key" },
+    },
     audio: audioBlob(),
     invokeImpl: impl,
   });
   const request = calls[0]?.args?.request;
   check(
-    "customStt.batch is forwarded as request.custom to stt_transcribe_batch",
+    "custom STT fetch delegates to stt_transcribe_batch by providerId only (no profile/secret)",
     result.status === "ok" &&
       result.text === "custom ok" &&
       calls[0]?.command === "stt_transcribe_batch" &&
-      request?.custom?.url === "http://127.0.0.1:59999/audio/transcriptions" &&
-      request?.custom?.model === "custom-model" &&
-      request?.custom?.authHeader === "Authorization" &&
-      request?.custom?.responseTextPath === "text",
+      request?.providerId === "custom-batch-e2e" &&
+      request?.custom === undefined &&
+      !JSON.stringify(request ?? {}).includes("typed-save-key"),
     () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
   );
+}
 
-  // M33-2: auto mode must NOT forward a stale stt_language to custom providers.
-  const autoReply = recordInvoke(() => ({ status: "ok", text: "auto ok" }));
-  await sttFunction.fetchSTT({
-    provider,
-    selectedProvider: {
-      provider: "custom-batch-e2e",
-      variables: {
-        api_key: "k",
-        stt_language_mode: "auto",
-        stt_language: "ur",
-      },
+// --- Deferred m/33 curl-profile conversion notes ---
+{
+  const formProfile = sttFunction.buildCurlProfile(
+    {
+      id: "legacy-form",
+      curl: `curl -X POST "https://api.example.com/stt" \
+        -H "Authorization: Bearer {{API_KEY}}" \
+        -F "file={{AUDIO}}" \
+        -F "model={{MODEL}}" \
+        -F "Authorization: Bearer {{API_KEY}}" \
+        -F "empty="`,
+      responseContentPath: "text",
     },
-    audio: audioBlob(),
-    invokeImpl: autoReply.impl,
-  });
-  const autoRequest = autoReply.calls[0]?.args?.request;
+    { api_key: "legacy-key", model: "m1" }
+  );
   check(
-    "customStt.batch auto mode omits stale stt_language from request.custom",
-    autoRequest?.custom?.language === "",
-    () => `request=${JSON.stringify(autoRequest)}`
+    "buildCurlProfile skips empty and header-colliding form fields",
+    formProfile.bodyType === "multipart" &&
+      formProfile.audioField === "file" &&
+      formProfile.apiKey === "legacy-key" &&
+      String(formProfile.extraFields).includes("model=m1") &&
+      !/authorization/i.test(String(formProfile.extraFields)) &&
+      !/empty=/.test(String(formProfile.extraFields)),
+    () => `profile=${JSON.stringify(formProfile)}`
+  );
+
+  const queryProfile = sttFunction.buildCurlProfile(
+    {
+      id: "legacy-query",
+      curl: `curl -X POST "https://api.example.com/stt?api_key={{API_KEY}}&model={{MODEL}}" \
+        -H "Content-Type: application/json" \
+        -d '{"audio":"{{AUDIO_BASE64}}"}'`,
+      responseContentPath: "text",
+    },
+    { api_key: "query-secret", model: "m2" }
+  );
+  check(
+    "buildCurlProfile strips a query-auth key into structured auth fields",
+    queryProfile.authType === "query" &&
+      queryProfile.authHeader === "api_key" &&
+      queryProfile.apiKey === "query-secret" &&
+      !String(queryProfile.url).includes("query-secret") &&
+      !String(queryProfile.url).includes("api_key") &&
+      String(queryProfile.url).includes("model=m2"),
+    () => `profile=${JSON.stringify(queryProfile)}`
+  );
+
+  const paramsProfile = sttFunction.buildCurlProfile(
+    {
+      id: "legacy-params",
+      curl: `curl -X POST "wss://api.example.com/stt?foo={{MODEL}}&bar=baz" \
+        -F "file={{AUDIO}}"`,
+      responseContentPath: "text",
+    },
+    { model: "m3" }
+  );
+  check(
+    "buildCurlProfile falls back to curl params when no raw http(s) URL is present",
+    paramsProfile.bodyType === "multipart" &&
+      paramsProfile.audioField === "file" &&
+      String(paramsProfile.url).includes("foo=m3") &&
+      String(paramsProfile.url).includes("bar=baz"),
+    () => `profile=${JSON.stringify(paramsProfile)}`
   );
 }
 

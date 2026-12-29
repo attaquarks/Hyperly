@@ -147,22 +147,36 @@ const providerList = code(
   read("src/pages/dev/components/byok/CustomProviderList.tsx")
 );
 expect(
-  /if \(kind === "stt"\) \{[\s\S]*?for \(const channel of \["system", "microphone"\] as const\)[\s\S]*?invoke\("configure_stt_streaming", \{ config: null, channel \}\)/.test(
+  /if \(kind === "stt"\) \{[\s\S]*?for \(const channel of \["system", "microphone"\] as const\)[\s\S]*?configureSttStreaming\(\{ channel \}\)/.test(
     providerList
   ),
   "CustomProviderList",
   "STT deletes must stop BOTH streaming channels with explicit channel values"
 );
 expect(
-  /if \(kind === "stt"\) \{[\s\S]*?configure_stt_streaming/.test(providerList),
+  /if \(kind === "stt"\) \{[\s\S]*?configureSttStreaming/.test(providerList) &&
+    (providerList.match(/configureSttStreaming\(/g) ?? []).length === 1,
   "CustomProviderList",
   "configure_stt_streaming teardown must be gated to STT deletes only (never AI)"
 );
 expect(
-  /removeProviderVariables\(kind, id\)/.test(providerList) &&
-    /removeVisionOverridesForProvider\(id\)/.test(providerList),
+  /await providerDelete\(id\)/.test(providerList) &&
+    /if \(kind === "ai"\) removeVisionOverridesForProvider\(id\)/.test(
+      providerList
+    ) &&
+    /loadData\(\);/.test(providerList),
   "CustomProviderList",
-  "deleting a provider must remove its variable map entry and vision overrides"
+  "deleting a provider must delete its Rust row/secret through providerDelete and clean local state"
+);
+const providerStoreRust = code(
+  read("src-tauri/app-core/src/db/providers.rs")
+);
+expect(
+  /next\.remove\(id\)/.test(providerStoreRust) &&
+    /delete_provider_secret\(store, id\)/.test(providerStoreRust) &&
+    /SELECTED_STT_PROVIDER/.test(providerStoreRust),
+  "providers.rs",
+  "provider_delete must remove the provider's variables map entry, keychain secret and selected id"
 );
 expect(
   /sttFallbackProviderId\(SPEECH_TO_TEXT_PROVIDERS\)/.test(providerList) &&
@@ -196,26 +210,31 @@ expect(
 // 4. app.context: fresh list, stale-closure fix, selected-id cleanup.
 // ---------------------------------------------------------------------------
 const appContext = code(read("src/contexts/app.context.tsx"));
+const sttLoader =
+  appContext.match(
+    /const loadSttStateFromRust = async \(\) => \{[\s\S]*?\n  \};/
+  )?.[0] ?? "";
 expect(
-  /const knownStt = rustKnownProviders\([\s\S]*?\.\.\.sttList/.test(
-    appContext
-  ) &&
+  sttLoader.length > 0 &&
+    /rustKnownProviders\([\s\S]*?SPEECH_TO_TEXT_PROVIDERS,[\s\S]*?\.\.\.custom/.test(
+      sttLoader
+    ) &&
     !/resolveSavedSttSelection\([\s\S]{0,200}customSttProviders/.test(
-      appContext
+      sttLoader
     ),
   "app.context",
-  "saved STT selection must resolve against the freshly loaded sttList, not stale customSttProviders state"
+  "saved STT selection must resolve against the freshly loaded Rust details, not stale customSttProviders state"
 );
 expect(
   /resolveSavedAiSelection\(/.test(appContext) &&
     /void setSetting\(SETTINGS_KEYS\.SELECTED_AI_PROVIDER, ""\)/.test(
       appContext
     ) &&
-    /void setSetting\(SETTINGS_KEYS\.SELECTED_STT_PROVIDER, ""\)/.test(
+    /void setSetting\(\s*SETTINGS_KEYS\.SELECTED_STT_PROVIDER,\s*resolved\.selection\.provider \|\| ""\s*\)/.test(
       appContext
     ),
   "app.context",
-  "loadData/handlers must clear stored selected ids when the provider is gone"
+  "loadData/handlers must persist the resolved fallback/empty selected ids when a provider is gone"
 );
 expect(
   /const loadDataRef = useRef\(loadData\)/.test(appContext) &&

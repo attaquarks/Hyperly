@@ -22,6 +22,13 @@ import {
   rustKnownProviders,
 } from "@/lib/rust/provider-ids";
 import { importLegacyAiState } from "@/lib/rust/ai-legacy";
+import { importLegacySttState } from "@/lib/rust/stt-legacy";
+import { sttProviderSave } from "@/lib/rust/stt";
+import {
+  buildSttProviderSaveInput,
+  detailToSttProvider,
+  sttVariablesFromDetail,
+} from "@/lib/stt-profile";
 import {
   providerGet,
   providerList,
@@ -43,11 +50,7 @@ import {
   refreshKnownProviderIds,
 } from "@/lib/rust/settings-sync";
 import { getShortcutsConfig, getVisionOverrides, setVisionOverride } from "@/lib/storage";
-import {
-  getProviderVariables,
-  removeProviderVariables,
-  setProviderVariables,
-} from "@/lib/storage/provider-variables";
+import { getProviderVariables } from "@/lib/storage/provider-variables";
 import { buildByokProvider } from "@/lib/byok";
 import {
   providerModelValue,
@@ -66,7 +69,6 @@ import {
   updateCursorType,
 } from "@/lib/storage";
 import { IContextType, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
-import curl2Json from "@bany/curl-to-json";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -78,38 +80,6 @@ import {
   useRef,
   useState,
 } from "react";
-
-const validateAndProcessCurlProviders = (
-  providersJson: string,
-  providerType: "AI" | "STT"
-): TYPE_PROVIDER[] => {
-  try {
-    const parsed = JSON.parse(providersJson);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed
-      .filter((p) => {
-        try {
-          curl2Json(p.curl);
-          return true;
-        } catch {
-          return false;
-        }
-      })
-      .map((p) => {
-        const provider = { ...p, isCustom: true };
-        if (providerType === "STT" && provider.curl) {
-          provider.curl = provider.curl.replace(/AUDIO_BASE64/g, "AUDIO");
-        }
-        return provider;
-      });
-  } catch (e) {
-    console.warn(`Failed to parse custom ${providerType} providers`, e);
-    return [];
-  }
-};
 
 const detailToAiProvider = (detail: ProviderDetail): TYPE_PROVIDER => {
   const template = detail.template;
@@ -203,6 +173,17 @@ const persistAiProvider = async (
   } catch (error) {
     console.warn("Could not persist AI provider", providerId, error);
     return null;
+  }
+};
+
+const persistSttProvider = async (
+  provider: TYPE_PROVIDER,
+  variables: Record<string, string>
+): Promise<void> => {
+  try {
+    await sttProviderSave(buildSttProviderSaveInput(provider, variables));
+  } catch (error) {
+    console.warn("Could not persist STT provider", provider.id, error);
   }
 };
 
@@ -358,6 +339,52 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  // Read STT providers + the selected STT provider/variables from Rust.
+  const loadSttStateFromRust = async () => {
+    try {
+      const rows = (await providerList()).filter((row) => row.kind === "stt");
+      const details = (
+        await Promise.all(rows.map((row) => providerGet(row.id)))
+      ).filter((detail): detail is ProviderDetail => detail !== null);
+      const custom = details
+        .filter(
+          (detail) =>
+            !SPEECH_TO_TEXT_PROVIDERS.some(
+              (builtIn) => builtIn.id === detail.id
+            )
+        )
+        .map(detailToSttProvider);
+      setCustomSttProviders(custom);
+
+      const savedSttId = parseSelectedProviderId(
+        getSetting<unknown>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "")
+      );
+      const known = rustKnownProviders(
+        [...SPEECH_TO_TEXT_PROVIDERS, ...custom],
+        getKnownProviderIds().stt
+      );
+      const resolved = resolveSavedSttSelection(
+        { provider: savedSttId, variables: {} },
+        known,
+        SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
+      );
+      if (resolved.changed) {
+        void setSetting(
+          SETTINGS_KEYS.SELECTED_STT_PROVIDER,
+          resolved.selection.provider || ""
+        );
+      }
+      const selectedId = resolved.selection.provider;
+      const detail = details.find((row) => row.id === selectedId);
+      setSelectedSttProvider({
+        provider: selectedId,
+        variables: detail ? sttVariablesFromDetail(detail) : {},
+      });
+    } catch (error) {
+      console.warn("Could not load STT providers from Rust", error);
+    }
+  };
+
   // Function to load Rust-backed settings and local cosmetic prefs.
   const loadData = () => {
     setSystemPromptState(
@@ -371,45 +398,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       })
     );
 
-    // Load AI providers + selected provider from the Rust provider store.
+    // Load AI/STT providers + selected providers from the Rust provider store.
     // Legacy localStorage providers are imported once before this runs.
     void loadAiStateFromRust();
+    void loadSttStateFromRust();
     setVisionOverrides(getVisionOverrides());
-
-    // Load custom STT providers
-    const savedStt = safeLocalStorage.getItem(
-      STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS
-    );
-    let sttList: TYPE_PROVIDER[] = [];
-    if (savedStt) {
-      sttList = validateAndProcessCurlProviders(savedStt, "STT");
-    }
-    setCustomSttProviders(sttList);
-
-    const savedSttId = parseSelectedProviderId(
-      getSetting<unknown>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "")
-    );
-    const savedSttSelection = {
-      provider: savedSttId,
-      variables: savedSttId ? getProviderVariables("stt", savedSttId) : {},
-    };
-    const knownStt = rustKnownProviders(
-      [...SPEECH_TO_TEXT_PROVIDERS, ...sttList],
-      getKnownProviderIds().stt
-    );
-    const resolvedStt = resolveSavedSttSelection(
-      savedSttSelection,
-      knownStt,
-      SPEECH_TO_TEXT_PROVIDERS[0]?.id ?? ""
-    );
-    setSelectedSttProvider(resolvedStt.selection);
-    if (resolvedStt.changed) {
-      if (savedSttId) removeProviderVariables("stt", savedSttId);
-      void setSetting(
-        SETTINGS_KEYS.SELECTED_STT_PROVIDER,
-        resolvedStt.selection.provider || ""
-      );
-    }
 
     // Load customizable state (local cosmetic pref)
     const customizableState = getCustomizableState();
@@ -471,12 +464,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const loadDataRef = useRef(loadData);
   loadDataRef.current = loadData;
 
-  // Load data on mount; first import legacy AI provider state into Rust
-  // (verify-before-delete inside importLegacyAiState), then refresh the
-  // settings snapshot and known provider ids before loadData.
+  // Load data on mount; first import legacy AI/STT provider state into Rust
+  // (verify-before-delete inside each import), then refresh the settings
+  // snapshot and known provider ids before loadData.
   useEffect(() => {
     void importLegacyAiState()
       .catch((error) => console.warn("Legacy AI import failed", error))
+      .then(() =>
+        importLegacySttState().catch((error) =>
+          console.warn("Legacy STT import failed", error)
+        )
+      )
       .then(() => refreshSettings())
       .then(refreshKnownProviderIds)
       .then(loadData);
@@ -690,20 +688,37 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    if (selectedSttProvider.provider) {
-      setProviderVariables("stt", selectedSttProvider.provider, selectedSttProvider.variables);
-    }
     const nextVariables =
-      provider !== selectedSttProvider.provider && Object.keys(variables).length === 0
-        ? getProviderVariables("stt", provider)
+      provider !== selectedSttProvider.provider &&
+      Object.keys(variables).length === 0
+        ? {}
         : variables;
-    if (provider) {
-      setProviderVariables("stt", provider, nextVariables);
-    } else {
-      void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "");
+    void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, provider || "");
+    setSelectedSttProvider({ provider, variables: nextVariables });
+    if (!provider) return;
+
+    if (Object.keys(nextVariables).length > 0) {
+      const selectedProvider = allSttProviders.find((p) => p.id === provider);
+      if (selectedProvider) {
+        // Persist non-secret profile/variables; any typed key is moved into
+        // the OS keychain by Rust (never localStorage/DOM).
+        void persistSttProvider(selectedProvider, nextVariables);
+      }
+      return;
     }
 
-    setSelectedSttProvider({ provider, variables: nextVariables });
+    // Selecting a provider with no variables in hand: fetch its saved
+    // non-secret variables/mask from Rust instead of inventing defaults.
+    void providerGet(provider)
+      .then((detail) => {
+        if (!detail) return;
+        setSelectedSttProvider((prev) =>
+          prev.provider === provider
+            ? { provider, variables: sttVariablesFromDetail(detail) }
+            : prev
+        );
+      })
+      .catch(() => undefined);
   };
 
   // Persist the vision capability for a provider/model. Custom providers get

@@ -384,27 +384,31 @@ console.log("\nB. the provider contracts");
 }
 
 {
+  // m/33 deferred fix: the legacy curl-template converter must isolate the
+  // {{AUDIO}} field into audioField (never send the placeholder as text) and
+  // skip header/empty form fields, returning a structured batch profile.
   const dataFile = formProvider({
     id: "test-data-file",
     curl: `curl -X POST "https://api.example.com/jobs" \
       -H "Authorization: Bearer {{API_KEY}}" \
       -F "data_file={{AUDIO}}" \
-      -F 'config={"type": "transcription", "transcription_config": {"language": "en"}}'`,
+      -F 'config={"type": "transcription", "transcription_config": {"language": "en"}}' \
+      -F "empty=" \
+      -F "Authorization: Bearer {{API_KEY}}"`,
   });
-  const { impl, calls } = invokeRecorder(() => ({ status: "ok", text: "hi" }));
-  await fetchSTT({
-    provider: dataFile,
-    selectedProvider: { provider: "test-data-file", variables: { api_key: "k" } },
-    audio: audioBlob(),
-    invokeImpl: impl,
-  });
-  const custom = batchCalls(calls)[0]?.args?.request?.custom;
+  const custom = (await import("../src/lib/functions/stt.function.ts"))
+    .buildCurlProfile(dataFile, {
+      api_key: "k",
+      model: "whisper-1",
+    });
   check(
     "the {{AUDIO}} field becomes custom.audioField and is never sent as text",
-    custom?.bodyType === "multipart" &&
-      custom?.audioField === "data_file" &&
-      !String(custom?.extraFields ?? "").includes("{{AUDIO}}") &&
-      String(custom?.extraFields ?? "").includes("config="),
+    custom.bodyType === "multipart" &&
+      custom.audioField === "data_file" &&
+      !String(custom.extraFields ?? "").includes("{{AUDIO}}") &&
+      String(custom.extraFields ?? "").includes("config=") &&
+      !/authorization/i.test(String(custom.extraFields ?? "")) &&
+      !/empty=/.test(String(custom.extraFields ?? "")),
     () => `custom=${JSON.stringify(custom)}`
   );
 }

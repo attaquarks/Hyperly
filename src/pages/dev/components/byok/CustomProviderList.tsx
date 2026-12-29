@@ -1,16 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
-import curl2Json from "@bany/curl-to-json";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import { Header } from "@/components";
 import { useApp } from "@/contexts";
 import type { TYPE_PROVIDER } from "@/types";
 import { removeVisionOverridesForProvider } from "@/lib/storage/ai-providers";
 import { providerDelete } from "@/lib/rust/providers";
-import {
-  getCustomSttProviders,
-  removeCustomSttProvider,
-} from "@/lib/storage/stt-providers";
-import { removeProviderVariables } from "@/lib/storage/provider-variables";
+import { configureSttStreaming } from "@/lib/rust/stt";
 import { sttFallbackProviderId } from "@/lib/provider-state";
 import { SPEECH_TO_TEXT_PROVIDERS } from "@/config";
 
@@ -31,13 +25,14 @@ export const CustomProviderList = ({
   const {
     loadData,
     customAiProviders,
+    customSttProviders,
     selectedAIProvider,
     selectedSttProvider,
     onSetSelectedAIProvider,
     onSetSelectedSttProvider,
   } = useApp();
   const providers =
-    kind === "stt" ? getCustomSttProviders() : customAiProviders;
+    kind === "stt" ? customSttProviders : customAiProviders;
 
   if (providers.length === 0) return null;
 
@@ -54,22 +49,17 @@ export const CustomProviderList = ({
     if (kind === "stt") {
       for (const channel of ["system", "microphone"] as const) {
         try {
-          await invoke("configure_stt_streaming", { config: null, channel });
+          await configureSttStreaming({ channel });
         } catch {
           // Session teardown is best-effort.
         }
       }
     }
 
-    if (kind === "stt") {
-      const ok = removeCustomSttProvider(id);
-      if (!ok) return;
-    } else {
-      try {
-        await providerDelete(id);
-      } catch {
-        return;
-      }
+    try {
+      await providerDelete(id);
+    } catch {
+      return;
     }
 
     if (selectedId === id) {
@@ -86,12 +76,8 @@ export const CustomProviderList = ({
       }
     }
 
-    // Clean every orphaned bit of state keyed by the deleted provider. This
-    // runs AFTER the selection setter: the setter may snapshot the previous
-    // selection's variables into the variable map, which would otherwise
-    // re-create the entry we are about to remove.
-    if (kind === "stt") removeProviderVariables(kind, id);
-    removeVisionOverridesForProvider(id);
+    // Clean every orphaned bit of local state keyed by the deleted provider.
+    if (kind === "ai") removeVisionOverridesForProvider(id);
 
     loadData();
   };
@@ -101,12 +87,7 @@ export const CustomProviderList = ({
       <Header title="Your custom providers" description="Saved on this machine." />
       {providers.map((provider) => {
         const derived = (() => {
-          if (!provider.curl) return provider.id || "Custom provider";
-          try {
-            return curl2Json(provider.curl)?.url || provider.id;
-          } catch {
-            return provider.id;
-          }
+          return provider.name || provider.id || "Custom provider";
         })();
         const badges: string[] = [];
         if (provider.customStt) {

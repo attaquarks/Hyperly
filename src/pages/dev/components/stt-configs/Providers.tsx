@@ -4,23 +4,14 @@ import { ApiKeyInput, Button, Header, Selection, TextInput } from "@/components"
 import { UseSettingsReturn } from "@/types";
 import {
   STT_VARIABLE_KEYS,
-  getDefaultSttModel,
-  getSttModelDefinition,
   getSttProviderDefinition,
-  modelSupportsMode,
 } from "@/config";
-import { useApp } from "@/contexts";
-import {
-  buildByokProvider,
-  isStreamingCapableStt,
-  resolveSttStreamConfig,
-} from "@/lib/byok";
+import { isStreamingCapableStt } from "@/lib/byok";
 import { fetchSTT } from "@/lib/functions/stt.function";
-import {
-  getProviderVariables,
-  updateCustomSttProvider,
-} from "@/lib/storage";
+import { providerCopySecret } from "@/lib/rust/providers";
+import { sttProviderSave, sttTestStreamSaved } from "@/lib/rust/stt";
 import { getSttVariable } from "@/lib/stt-request";
+import { buildSttProviderSaveInput } from "@/lib/stt-profile";
 import { SttModelConfig } from "./SttModelConfig";
 
 const setVarCaseInsensitive = (
@@ -89,7 +80,6 @@ export const Providers = ({
   onSetSelectedSttProvider,
   sttVariables,
 }: UseSettingsReturn) => {
-  const { loadData } = useApp();
   const currentProvider = allSttProviders?.find(
     (p) => p?.id === selectedSttProvider?.provider
   );
@@ -107,50 +97,26 @@ export const Providers = ({
 
   const updateCustomByok = (patch: { apiKey?: string; model?: string }) => {
     if (!currentProvider?.byok || !currentProvider.id) return;
-    const byok = currentProvider.byok;
-    const next = buildByokProvider(
-      {
-        name: currentProvider.name ?? byok.baseUrl,
-        baseUrl: byok.baseUrl,
-        apiKey: patch.apiKey ?? byok.apiKey,
-        model: patch.model ?? byok.model,
-        streaming: currentProvider.streaming ?? false,
-        protocol: byok.protocol,
-        autoDetectLanguage: byok.autoDetectLanguage,
+    onSetSelectedSttProvider({
+      provider: currentProvider.id,
+      variables: {
+        ...variables,
+        ...(patch.model !== undefined ? { model: patch.model } : {}),
+        ...(patch.apiKey !== undefined ? { api_key: patch.apiKey } : {}),
       },
-      "stt"
-    );
-    updateCustomSttProvider(currentProvider.id, next);
-    loadData();
+    });
   };
 
-  const legacyApiKeyVariable = sttVariables?.find((v) =>
-    ["api_key", "apikey", "key"].includes(v.key.toLowerCase())
-  );
-  const apiKeyValue = isBuiltIn
-    ? getSttVariable(variables, "api_key")
-    : isByokCustom
-      ? currentProvider?.byok?.apiKey ?? ""
-      : legacyApiKeyVariable
-        ? variables[legacyApiKeyVariable.key] ?? ""
-        : "";
+  const apiKeyValue = getSttVariable(variables, "api_key");
+  const apiKeyIsMasked = apiKeyValue.includes("*");
 
   const setApiKey = (value: string) => {
-    if (isBuiltIn) {
+    if (isBuiltIn || isByokCustom) {
       updateVariables(setVarCaseInsensitive(variables, "api_key", value));
-      return;
-    }
-    if (isByokCustom) {
-      updateCustomByok({ apiKey: value });
-      return;
-    }
-    if (legacyApiKeyVariable) {
-      updateVariables({ ...variables, [legacyApiKeyVariable.key]: value });
     }
   };
 
-  const showApiKey =
-    isBuiltIn || isByokCustom || (!isCustomStt && !!legacyApiKeyVariable);
+  const showApiKey = isBuiltIn || isByokCustom;
 
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionResult, setConnectionResult] = useState<{
@@ -164,6 +130,11 @@ export const Providers = ({
     setConnectionResult(null);
     const started = performance.now();
     try {
+      // Persist the current form state first: the key moves to the OS
+      // keychain and Rust resolves the test from the saved provider row.
+      await sttProviderSave(
+        buildSttProviderSaveInput(currentProvider, variables)
+      );
       if (!isStreamingCapableStt(currentProvider, variables)) {
         // Batch-only built-in (Groq): run its real multipart request on the
         // bundled sample.
@@ -196,17 +167,12 @@ export const Providers = ({
         }
         return;
       }
-      const config = resolveSttStreamConfig(currentProvider, variables);
-      if (!config) {
-        throw new Error("Add the API key and choose a model first.");
-      }
-      const outcome = await invoke<{ text: string; latencyMs: number }>(
-        "custom_stt_stream_test",
-        { config }
-      );
+      const outcome = await sttTestStreamSaved(selectedSttProvider.provider);
       setConnectionResult({
-        ok: true,
-        message: `✓ ${outcome.text} (${outcome.latencyMs} ms)`,
+        ok: outcome.supported,
+        message: `${outcome.supported ? "✓" : "✗"} ${outcome.message} (${Math.round(
+          performance.now() - started
+        )} ms)`,
       });
     } catch (error) {
       setConnectionResult({
@@ -242,33 +208,9 @@ export const Providers = ({
           }))}
           placeholder="Choose your STT provider"
           onChange={(value) => {
-            const saved = getProviderVariables("stt", value);
-            const nextVars: Record<string, string> = { ...saved };
-            const nextModel = getDefaultSttModel(value);
-            if (getSttProviderDefinition(value) && nextModel) {
-              const storedModel = getSttVariable(saved, "model");
-              const validModel =
-                getSttModelDefinition(value, storedModel) ?? nextModel;
-              const storedMode = getSttVariable(
-                saved,
-                STT_VARIABLE_KEYS.languageMode
-              );
-              const mode = modelSupportsMode(validModel, storedMode)
-                ? storedMode
-                : validModel.defaultMode;
-              nextVars[STT_VARIABLE_KEYS.model] = validModel.id;
-              nextVars[STT_VARIABLE_KEYS.languageMode] = mode;
-              nextVars[STT_VARIABLE_KEYS.language] =
-                mode === "single"
-                  ? getSttVariable(saved, STT_VARIABLE_KEYS.language) ||
-                    validModel.defaultLanguage ||
-                    validModel.languages[0] ||
-                    ""
-                  : "";
-            }
             onSetSelectedSttProvider({
               provider: value,
-              variables: nextVars,
+              variables: {},
             });
           }}
         />
@@ -277,7 +219,17 @@ export const Providers = ({
       {showApiKey ? (
         <div className="space-y-2">
           <Header title="API Key" description="" />
-          <ApiKeyInput value={apiKeyValue} onChange={setApiKey} />
+          <ApiKeyInput
+            value={apiKeyIsMasked ? "" : apiKeyValue}
+            placeholder={apiKeyIsMasked ? apiKeyValue : "**********"}
+            hideReveal={apiKeyIsMasked}
+            onCopy={
+              apiKeyIsMasked && selectedSttProvider.provider
+                ? async () => providerCopySecret(selectedSttProvider.provider)
+                : undefined
+            }
+            onChange={setApiKey}
+          />
         </div>
       ) : null}
 
@@ -322,7 +274,10 @@ export const Providers = ({
           <div className="space-y-3">
             {sttVariables
               ?.filter(
-                (variable) => variable?.key !== legacyApiKeyVariable?.key
+                (variable) =>
+                  !["api_key", "apikey", "key"].includes(
+                    variable?.key?.toLowerCase() ?? ""
+                  )
               )
               .map((variable) => (
                 <div className="space-y-2" key={variable.key}>

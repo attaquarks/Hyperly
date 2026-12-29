@@ -79,4 +79,10 @@ export interface TYPE_PROVIDER {
   };
   /** Custom STT provider declarative streaming + batch profiles. */
   customStt?: CustomSttSettings;
+  /** Rust provider-store metadata (masked only; never the raw key). */
+  hasSecret?: boolean;
+  secretMask?: string | null;
+  needsReentry?: boolean;
+  /** Selected-provider variables loaded from Rust (non-secret + mask). */
+  sttVariables?: Record<string, string>;
 }

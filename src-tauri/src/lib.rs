@@ -153,24 +153,41 @@ async fn configure_stt_streaming(
     draft: Option<hyperly_core::stt::SttStreamDraft>,
 ) -> Result<(), String> {
     validate_stt_channel(&channel)?;
-    // STT01: when no prebuilt config is passed (new frontend path), build the
-    // streaming session in Rust from the shared registry / provider row /
-    // draft-variables instead of trusting a WebView-supplied secret blob.
-    let config = match config {
-        Some(config) => Some(config),
-        None if provider_id.is_some() || draft.is_some() => {
-            let variables = variables.unwrap_or_default();
-            Some(
-                stt_commands::build_stream_config_for_command(
-                    provider_id.as_deref(),
-                    &variables,
-                    None,
-                    draft.as_ref(),
-                )
-                .map_err(|error| error.message)?,
+    // STT02: the WebView passes the provider id and channel only. The session
+    // config (profile/draft + origin-bound keychain secret) is resolved in Rust
+    // from the saved provider row; a WebView-built config blob is rejected.
+    if config.is_some() {
+        return Err(
+            "configure_stt_streaming accepts providerId and channel only; a WebView-built config is not allowed"
+                .to_string(),
+        );
+    }
+    let provider_id = provider_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let variables = variables.unwrap_or_default();
+    let config = match (provider_id, draft.as_ref()) {
+        (Some(provider_id), _) => Some(
+            stt_commands::resolve_stream_config_for_command(
+                &app,
+                provider_id,
+                &variables,
+                draft.as_ref(),
             )
-        }
-        None => None,
+            .await
+            .map_err(|error| error.message)?,
+        ),
+        (None, Some(_)) => Some(
+            stt_commands::build_stream_config_for_command(
+                None,
+                &variables,
+                None,
+                draft.as_ref(),
+            )
+            .map_err(|error| error.message)?,
+        ),
+        (None, None) => None,
     };
     let state = app.state::<AudioState>();
     let mut sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
