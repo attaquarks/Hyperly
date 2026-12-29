@@ -7,7 +7,7 @@
  * through the real Tauri commands. Secrets are asserted to be masked-only and
  * absent from settings/localStorage.
  */
-import { focusMainWindow, uniqueId } from "../helpers/app.ts";
+import { focusDashboardWindow, focusMainWindow, uniqueId } from "../helpers/app.ts";
 import {
   MockProviderServer,
   startMockProviderServer,
@@ -112,7 +112,7 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
   });
 
   it("scrubs literal secrets from a pasted curl before saving and authenticates via the keychain", async () => {
-    await focusMainWindow();
+    await focusDashboardWindow();
     const dashboard = await $("//button[contains(normalize-space(.), 'AI Provider')]");
     await dashboard.waitForExist({ timeout: 30_000 });
     await dashboard.click();
@@ -184,6 +184,14 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
   });
 
   it("discovers models, masks the key, streams, cancels, handles errors and runs the vision probe", async () => {
+    server.reset();
+    server.setChat([
+      { kind: "sse", chunks: ["Hel", "lo"] },
+      { kind: "json", content: "non-stream answer" },
+      { kind: "error", status: 500, content: "mock provider failure" },
+      { kind: "sse", chunks: ["slow", "late"], delayMs: 500 },
+      { kind: "json", content: "red" },
+    ]);
     const template = {
       method: "POST",
       url: `${server.url}/v1/chat/completions`,
@@ -226,6 +234,7 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
 
     const detail = await providerGet(providerId);
     expect(detail?.variables.MODEL).toBe("mock-model-a");
+    expect(detail?.template?.headers?.Authorization).toBe("Bearer {{API_KEY}}");
     expect(JSON.stringify(detail)).not.toContain(KEY);
 
     const models = await browser.execute(
