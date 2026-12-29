@@ -151,6 +151,120 @@ for (const file of runtimeFiles) {
   );
 }
 
+// ---- 6. SEC01 final: HTTP plugin removed at every boundary ------------------
+for (const file of runtimeFiles) {
+  const source = code(read(file));
+  for (const dep of [
+    "@tauri-apps/plugin-http",
+    "@tauri-apps/plugin-opener",
+    "@tauri-apps/plugin-shell",
+  ]) {
+    expect(
+      !source.includes(dep),
+      file,
+      `runtime TS must not import ${dep}`
+    );
+  }
+}
+for (const dep of [
+  "@tauri-apps/plugin-http",
+  "@tauri-apps/plugin-opener",
+  "@tauri-apps/plugin-shell",
+]) {
+  expect(
+    !(pkg.dependencies ?? {})[dep] && !(pkg.devDependencies ?? {})[dep],
+    "package.json",
+    `${dep} must not be a JS dependency`
+  );
+  expect(
+    !read("package-lock.json").includes(dep),
+    "package-lock.json",
+    `${dep} lock entry must be gone`
+  );
+}
+const cargoToml = code(read("src-tauri/Cargo.toml"));
+expect(
+  !/tauri-plugin-http/.test(cargoToml) &&
+    !read("src-tauri/Cargo.lock").includes("name = \"tauri-plugin-http\""),
+  "src-tauri/Cargo.toml/Cargo.lock",
+  "tauri-plugin-http must be removed from Cargo dependencies and lockfile"
+);
+expect(
+  !/tauri_plugin_http/.test(rustLib),
+  "src-tauri/src/lib.rs",
+  "tauri_plugin_http registration must be removed"
+);
+expect(
+  /tauri_plugin_opener::Builder::new\(\)/.test(rustLib) &&
+    /tauri_plugin_shell::init\(\)/.test(rustLib),
+  "src-tauri/src/lib.rs",
+  "Rust opener/shell plugin registrations must stay"
+);
+
+for (const cap of [
+  "src-tauri/capabilities/default.json",
+  "src-tauri/capabilities/cross-platform.json",
+]) {
+  const raw = read(cap);
+  expect(
+    !raw.includes("http:default") &&
+      !raw.includes("http://**") &&
+      !raw.includes("https://**") &&
+      !raw.includes("http://**:*") &&
+      !raw.includes("https://**:*"),
+    cap,
+    "capability must not grant http:default or wildcard http(s) URL access"
+  );
+  for (const permission of [
+    "opener:",
+    "shell:",
+  ]) {
+    expect(
+      !raw.includes(permission),
+      cap,
+      `capability must not grant ${permission}* permissions`
+    );
+  }
+}
+
+// ---- 7. Narrow WebView CSP --------------------------------------------------
+const tauriConf = JSON.parse(read("src-tauri/tauri.conf.json")) as {
+  app?: { security?: { csp?: string; devCsp?: string } };
+};
+const csp = tauriConf.app?.security?.csp ?? "";
+const devCsp = tauriConf.app?.security?.devCsp ?? "";
+const connectTokens = (value: string): string[] => {
+  const match = /(?:^|;)\s*connect-src\s+([^;]+)/i.exec(value);
+  return match ? match[1].trim().split(/\s+/).filter(Boolean) : [];
+};
+const prodConnect = connectTokens(csp);
+const prodAllowed = ["'self'", "ipc:", "http://ipc.localhost"];
+expect(
+  prodAllowed.every((token) => prodConnect.includes(token)) &&
+    prodConnect.every((token) => prodAllowed.includes(token)),
+  "src-tauri/tauri.conf.json csp",
+  `production connect-src must be exactly ${prodAllowed.join(" ")} (got ${prodConnect.join(" ")})`
+);
+const devConnect = connectTokens(devCsp);
+const devAllowed = [
+  "'self'",
+  "ipc:",
+  "http://ipc.localhost",
+  "http://localhost:*",
+  "ws://localhost:*",
+];
+expect(
+  devAllowed.every((token) => devConnect.includes(token)) &&
+    devConnect.every((token) => devAllowed.includes(token)),
+  "src-tauri/tauri.conf.json devCsp",
+  `dev connect-src must only allow local Vite HMR + IPC (got ${devConnect.join(" ")})`
+);
+expect(
+  /img-src[^;]*https:/.test(csp) && /img-src[^;]*https:/.test(devCsp),
+  "src-tauri/tauri.conf.json",
+  "img-src https: must stay for remote Markdown images"
+);
+
 if (failures.length > 0) {
   console.error(`FAIL - Rust boundary invariants broken (${failures.length}):`);
   for (const failure of failures) {
@@ -159,5 +273,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "PASS - Rust boundary: no TS plugin-sql imports/dependency, no SQL capability grants, Rust owns transcript persistence."
+  "PASS - Rust boundary: no SQL/HTTP/opener/shell JS plugins, no SQL/http wildcard grants, narrow CSP, Rust owns persistence + shell/opener."
 );
