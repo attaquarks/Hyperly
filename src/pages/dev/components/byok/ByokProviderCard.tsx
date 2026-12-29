@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ApiKeyInput, Button, Card, Header, Selection, TextInput } from "@/components";
 import { useApp } from "@/contexts";
-import {
-  addCustomAiProvider,
-  updateCustomAiProvider,
-} from "@/lib/storage/ai-providers";
+import { providerSave } from "@/lib/rust/providers";
+import { providerTestDraft } from "@/lib/rust/ai";
+import { templateFromCurl } from "@/lib/rust/provider-template";
 import {
   addCustomSttProvider,
   updateCustomSttProvider,
@@ -125,6 +124,36 @@ const ByokFormFields = ({
     setTesting(true);
     setResult(null);
     try {
+      if (kind === "ai") {
+        const record = buildByokProvider(
+          {
+            name: name.trim() || "AI connection test",
+            baseUrl: normalizeByokBase(baseUrl),
+            apiKey,
+            model: model.trim(),
+            streaming: false,
+            supportsImages,
+          },
+          "ai"
+        );
+        const extracted = templateFromCurl(record.curl, {
+          responseContentPath: record.responseContentPath ?? null,
+          streaming: false,
+          scrubSecrets: true,
+        });
+        const outcome = await providerTestDraft({
+          providerId: editingId ?? "byok-preview",
+          template: extracted.template,
+          variables: {},
+          apiKey: apiKey.trim() || extracted.apiKey || null,
+        });
+        setResult({
+          ok: outcome.ok,
+          models: outcome.models,
+          message: outcome.message,
+        });
+        return;
+      }
       const outcome = await invoke<ByokTestResult>("byok_test_connection", {
         baseUrl: normalizeByokBase(baseUrl),
         apiKey,
@@ -162,7 +191,7 @@ const ByokFormFields = ({
     setCheckingVision(false);
   };
 
-  const save = () => {
+  const save = async () => {
     setSaveError("");
     if (!name.trim() || !baseUrl.trim() || !model.trim()) {
       setSaveError("Name, base URL and model are all required.");
@@ -178,16 +207,44 @@ const ByokFormFields = ({
       ...(kind === "stt" ? { protocol, autoDetectLanguage } : {}),
     };
     const record = buildByokProvider(form, kind);
-    const saved = editingId
-      ? kind === "stt"
+    if (kind === "ai") {
+      try {
+        const extracted = templateFromCurl(record.curl, {
+          responseContentPath: record.responseContentPath ?? null,
+          streaming: record.streaming === true,
+          scrubSecrets: true,
+        });
+        const id =
+          editingId ||
+          `custom-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+        await providerSave({
+          id,
+          kind: "ai",
+          name: form.name,
+          template: extracted.template,
+          variables: {},
+          supportsImages,
+          streaming,
+          ...(apiKey.trim() || extracted.apiKey
+            ? { apiKey: apiKey.trim() || extracted.apiKey }
+            : {}),
+        });
+      } catch (error) {
+        setSaveError(
+          `Could not save the provider: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+        return;
+      }
+    } else {
+      const saved = editingId
         ? updateCustomSttProvider(editingId, record)
-        : updateCustomAiProvider(editingId, record)
-      : kind === "stt"
-        ? addCustomSttProvider(record)
-        : addCustomAiProvider(record);
-    if (!saved) {
-      setSaveError("Could not save the provider — try again.");
-      return;
+        : addCustomSttProvider(record);
+      if (!saved) {
+        setSaveError("Could not save the provider — try again.");
+        return;
+      }
     }
     loadData();
     setName("");

@@ -1,10 +1,13 @@
 import type { TYPE_PROVIDER } from "@/types";
-import { fetchAIResponse } from "./functions/ai-response.function";
 import { buildByokProvider, normalizeByokBase } from "./byok";
+import {
+  providerTestVisionDraft,
+  providerTestVisionSaved,
+  type AiInvoke,
+} from "./rust/ai";
+import { templateFromCurl } from "./rust/provider-template";
 
-// A 32x32 solid-red PNG. Sent as the only image in a vision check so the model
-// must see the image and name its color; a text-only model rejects the image
-// content or answers without naming red.
+// A 32x32 solid-red PNG, mirrored by the Rust vision probe's own sample.
 export const VISION_TEST_IMAGE_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAsSURBVFhH7c4hAQAADASh61/6F2MGgafVPgkICAgICAgICAgICAgICDwH2gFUDfhqkE3cCgAAAABJRU5ErkJggg==";
 
@@ -67,11 +70,14 @@ export const visionProbeProviderFromForm = (form: {
   isCustom: true,
 });
 
-/** Send one tiny red image through the provider's real request path and check
- * that the configured model names the color. */
+const DRAFT_PROBE_IDS = new Set(["vision-probe", "byok-preview"]);
+
+/** Run the Rust vision capability probe (`provider_test_vision_saved` for a
+ * stored provider, `provider_test_vision_draft` for an unsaved form record). */
 export const testProviderVision = async (
   provider: TYPE_PROVIDER,
-  variables: Record<string, string> = {}
+  variables: Record<string, string> = {},
+  invokeImpl?: AiInvoke
 ): Promise<VisionProbeResult> => {
   const probeProvider = visionProbeProviderFor(provider);
   if (!probeProvider.curl?.includes("{{IMAGE}}")) {
@@ -83,79 +89,56 @@ export const testProviderVision = async (
     };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30_000);
+  const providerId = probeProvider.id ?? "vision-probe";
   try {
-    let responseText = "";
-    for await (const chunk of fetchAIResponse({
-      provider: probeProvider,
-      selectedProvider: {
-        provider: probeProvider.id ?? "vision-probe",
-        variables,
+    if (!DRAFT_PROBE_IDS.has(providerId)) {
+      try {
+        const outcome = await providerTestVisionSaved(providerId, invokeImpl);
+        return {
+          status: outcome.status,
+          ok: outcome.ok,
+          message: outcome.message,
+        };
+      } catch {
+        // No saved row yet (selection is still being persisted): fall through
+        // to a draft probe from the template/variables in hand.
+      }
+    }
+
+    const extracted = templateFromCurl(probeProvider.curl, {
+      responseContentPath: probeProvider.responseContentPath ?? null,
+      streaming: false,
+      scrubSecrets: true,
+    });
+    const suppliedKey = variables?.api_key || variables?.API_KEY;
+    const chosenKey = suppliedKey && !suppliedKey.includes("*") ? suppliedKey : extracted.apiKey;
+    const normalizedVariables: Record<string, string> = {};
+    for (const [key, value] of Object.entries(variables || {})) {
+      if (typeof value === "string" && key.toLowerCase() !== "api_key") {
+        normalizedVariables[key.toUpperCase()] = value;
+      }
+    }
+    const outcome = await providerTestVisionDraft(
+      {
+        providerId,
+        template: extracted.template,
+        variables: normalizedVariables,
+        apiKey: chosenKey || null,
       },
-      systemPrompt:
-        "You are a vision capability check. Answer with only the color name.",
-      userMessage:
-        "This image is one solid color. Reply with only the color name.",
-      imagesBase64: [VISION_TEST_IMAGE_BASE64],
-      signal: controller.signal,
-      rawSystemPrompt: true,
-    })) {
-      responseText += chunk;
-    }
-
-    if (controller.signal.aborted) {
-      return {
-        status: "error",
-        ok: false,
-        message:
-          "The vision check timed out after 30 s. Check the provider connection and try again.",
-      };
-    }
-
-    const reply = responseText.trim();
-    const model =
-      probeProvider.byok?.model || variables?.model || variables?.MODEL || "";
-    if (/\bred\b/i.test(reply)) {
-      return {
-        status: "supported",
-        ok: true,
-        message: `Vision supported — ${
-          model ? `'${model}'` : "the model"
-        } read the red test image correctly.`,
-      };
-    }
-    if (!reply) {
-      return {
-        status: "unsupported",
-        ok: false,
-        message:
-          "The model returned no answer to the image test, so vision could not be verified. The model may not accept images.",
-      };
-    }
+      invokeImpl
+    );
     return {
-      status: "unsupported",
-      ok: false,
-      message: `Vision not verified — the model answered "${reply.slice(
-        0,
-        120
-      )}" instead of naming the red test image.`,
+      status: outcome.status,
+      ok: outcome.ok,
+      message: outcome.message,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/API request failed: (400|415|422)\b/.test(message)) {
-      return {
-        status: "unsupported",
-        ok: false,
-        message: `Vision rejected — the provider refused the image request: ${message}`,
-      };
-    }
     return {
       status: "error",
       ok: false,
-      message: `Vision check could not run: ${message}`,
+      message: `Vision check could not run: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
     };
-  } finally {
-    clearTimeout(timeout);
   }
 };

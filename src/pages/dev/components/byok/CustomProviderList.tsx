@@ -4,11 +4,8 @@ import { PencilIcon, Trash2Icon } from "lucide-react";
 import { Header } from "@/components";
 import { useApp } from "@/contexts";
 import type { TYPE_PROVIDER } from "@/types";
-import {
-  getCustomAiProviders,
-  removeCustomAiProvider,
-  removeVisionOverridesForProvider,
-} from "@/lib/storage/ai-providers";
+import { removeVisionOverridesForProvider } from "@/lib/storage/ai-providers";
+import { providerDelete } from "@/lib/rust/providers";
 import {
   getCustomSttProviders,
   removeCustomSttProvider,
@@ -33,13 +30,14 @@ export const CustomProviderList = ({
 }) => {
   const {
     loadData,
+    customAiProviders,
     selectedAIProvider,
     selectedSttProvider,
     onSetSelectedAIProvider,
     onSetSelectedSttProvider,
   } = useApp();
   const providers =
-    kind === "stt" ? getCustomSttProviders() : getCustomAiProviders();
+    kind === "stt" ? getCustomSttProviders() : customAiProviders;
 
   if (providers.length === 0) return null;
 
@@ -63,11 +61,16 @@ export const CustomProviderList = ({
       }
     }
 
-    const ok =
-      kind === "stt"
-        ? removeCustomSttProvider(id)
-        : removeCustomAiProvider(id);
-    if (!ok) return;
+    if (kind === "stt") {
+      const ok = removeCustomSttProvider(id);
+      if (!ok) return;
+    } else {
+      try {
+        await providerDelete(id);
+      } catch {
+        return;
+      }
+    }
 
     if (selectedId === id) {
       // Reset the selection so nothing references a deleted provider. STT
@@ -87,7 +90,7 @@ export const CustomProviderList = ({
     // runs AFTER the selection setter: the setter may snapshot the previous
     // selection's variables into the variable map, which would otherwise
     // re-create the entry we are about to remove.
-    removeProviderVariables(kind, id);
+    if (kind === "stt") removeProviderVariables(kind, id);
     removeVisionOverridesForProvider(id);
 
     loadData();

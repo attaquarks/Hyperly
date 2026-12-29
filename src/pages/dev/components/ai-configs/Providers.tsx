@@ -8,7 +8,9 @@ import {
   testProviderVision,
   type VisionProbeResult,
 } from "@/lib/vision-probe";
-import { fetchAIResponse } from "@/lib/functions/ai-response.function";
+import { providerCopySecret } from "@/lib/rust/providers";
+import { providerTestDraft, providerTestSaved } from "@/lib/rust/ai";
+import { templateFromCurl } from "@/lib/rust/provider-template";
 
 export const Providers = ({
   allAiProviders,
@@ -82,34 +84,43 @@ export const Providers = ({
     if (!selectedProvider) return;
     setTestingConnection(true);
     setConnectionResult(null);
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 30_000);
     const started = performance.now();
     try {
-      let reply = "";
-      for await (const chunk of fetchAIResponse({
-        provider: selectedProvider,
-        selectedProvider: {
-          provider: selectedAIProvider.provider,
-          variables: selectedAIProvider.variables || {},
-        },
-        systemPrompt:
-          "You are a connection check. Reply with the single word OK.",
-        userMessage: "Reply with the single word OK.",
-        signal: controller.signal,
-        rawSystemPrompt: true,
-      })) {
-        reply += chunk;
-        if (reply.length > 200) break;
+      const rawVariables = selectedAIProvider?.variables || {};
+      const rawKey = rawVariables?.api_key || rawVariables?.API_KEY;
+      const typedKey = rawKey && !rawKey.includes("*") ? rawKey : "";
+      let outcome;
+      if (!typedKey && selectedAIProvider.provider) {
+        try {
+          outcome = await providerTestSaved(selectedAIProvider.provider);
+        } catch {
+          outcome = undefined;
+        }
       }
-      if (controller.signal.aborted) {
-        throw new Error("Timed out after 30 s");
+      if (!outcome) {
+        const extracted = templateFromCurl(selectedProvider.curl, {
+          responseContentPath: selectedProvider.responseContentPath ?? null,
+          streaming: false,
+          scrubSecrets: true,
+        });
+        const vars: Record<string, string> = {};
+        for (const [key, value] of Object.entries(rawVariables)) {
+          if (typeof value !== "string" || key.toLowerCase() === "api_key") continue;
+          vars[key.toUpperCase()] = value;
+        }
+        outcome = await providerTestDraft({
+          providerId: selectedProvider.id,
+          template: extracted.template,
+          variables: vars,
+          apiKey: typedKey || extracted.apiKey || null,
+        });
       }
-      const text = reply.trim();
-      if (!text) throw new Error("Provider returned an empty response");
+      if (!outcome.ok) {
+        throw new Error(outcome.message || "Provider returned an empty response");
+      }
       setConnectionResult({
         ok: true,
-        message: `✓ ${text.slice(0, 80)} (${Math.round(
+        message: `✓ ${outcome.message || outcome.models?.slice(0, 1).join("") || "OK"} (${Math.round(
           performance.now() - started
         )} ms)`,
       });
@@ -119,7 +130,6 @@ export const Providers = ({
         message: `✗ ${error instanceof Error ? error.message : String(error)}`,
       });
     } finally {
-      window.clearTimeout(timeout);
       setTestingConnection(false);
     }
   };
@@ -133,6 +143,8 @@ export const Providers = ({
     if (!apiKeyVar || !selectedAIProvider?.variables) return "";
     return selectedAIProvider?.variables?.[apiKeyVar.key] || "";
   };
+  const apiKeyValue = getApiKeyValue();
+  const apiKeyIsMasked = apiKeyValue.includes("*");
 
   return (
     <div className="space-y-4">
@@ -159,7 +171,14 @@ export const Providers = ({
         <div className="space-y-2">
           <Header title="API Key" description="" />
           <ApiKeyInput
-            value={getApiKeyValue()}
+            value={apiKeyIsMasked ? "" : apiKeyValue}
+            placeholder={apiKeyIsMasked ? apiKeyValue : "**********"}
+            hideReveal={apiKeyIsMasked}
+            onCopy={
+              apiKeyIsMasked && selectedAIProvider.provider
+                ? async () => providerCopySecret(selectedAIProvider.provider)
+                : undefined
+            }
             onChange={(value) => {
               if (!apiKeyVar || !selectedAIProvider) return;
               onSetSelectedAIProvider({
