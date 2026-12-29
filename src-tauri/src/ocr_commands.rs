@@ -40,11 +40,37 @@ impl ScreenOcrEngine for WindowsOcrEngine {
 }
 
 #[cfg(windows)]
-fn recognize_windows(image: &OcrImage) -> windows::core::Result<String> {
+fn create_english_ocr_engine() -> windows::core::Result<windows::Media::Ocr::OcrEngine> {
+    use hyperly_core::ocr::is_english_ocr_language_tag;
     use windows::core::HSTRING;
     use windows::Globalization::Language;
-    use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
+
+    if let Ok(language) = Language::CreateLanguage(&HSTRING::from("en-US")) {
+        if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&language) {
+            return Ok(engine);
+        }
+    }
+
+    let languages = OcrEngine::AvailableRecognizerLanguages()?;
+    for language in &languages {
+        let tag = language.LanguageTag()?.to_string();
+        if is_english_ocr_language_tag(&tag) {
+            if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&language) {
+                return Ok(engine);
+            }
+        }
+    }
+
+    Err(windows::core::Error::new(
+        windows::Win32::Foundation::E_FAIL,
+        "No local English OCR language pack is installed",
+    ))
+}
+
+#[cfg(windows)]
+fn recognize_windows(image: &OcrImage) -> windows::core::Result<String> {
+    use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Storage::Streams::DataWriter;
 
     // M32-1: the OCR command runs on a spawn_blocking thread that has no
@@ -58,16 +84,10 @@ fn recognize_windows(image: &OcrImage) -> windows::core::Result<String> {
         .ok()?;
     }
 
-    // Local Windows.Media.Ocr, English profile. Prefer en-US; if that language
-    // pack is missing, fall back to the user's installed OCR profile languages.
-    // A missing OCR engine/language pack returns a WinRT error mapped to
-    // ErrorCode::Unavailable by recognize().
-    let engine = match Language::CreateLanguage(&HSTRING::from("en-US"))
-        .and_then(|language| OcrEngine::TryCreateFromLanguage(&language))
-    {
-        Ok(engine) => engine,
-        Err(_) => OcrEngine::TryCreateFromUserProfileLanguages()?,
-    };
+    // Local Windows.Media.Ocr, English profile. Prefer en-US, then fall back
+    // only to an installed English recognizer language (e.g. en-GB); never
+    // blindly use the user's profile language, which may not be English.
+    let engine = create_english_ocr_engine()?;
 
     // Windows.Media.Ocr wants Bgra8; convert RGBA -> BGRA in memory.
     let mut bgra = Vec::with_capacity(image.rgba.len());

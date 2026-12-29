@@ -13,7 +13,7 @@
 //   5. Listen attaches OCR text like a `.txt` attachment and consumes it with
 //      the same pending lifecycle as screenshots without touching transcript
 //      blocks;
-//   6. Windows-only gating, en-US fallback, and clean failure handling;
+//   6. Windows-only gating, English-only fallback, and clean failure handling;
 //   7. default shortcut binding does not conflict with existing shortcuts.
 //
 // Run with:  node --experimental-strip-types scripts/screen-ocr-check.ts
@@ -276,15 +276,17 @@ expect(
   "overlay label 'main' is included in OCR_COMMANDS policy"
 );
 
-// Windows-only gating + en-US fallback + clean Unavailable error.
+// Windows-only gating + English-only fallback + clean Unavailable error.
 expect(
-  ocrCommands.includes('TryCreateFromLanguage(&language)') &&
-    ocrCommands.includes("TryCreateFromUserProfileLanguages") &&
+  ocrCommands.includes("TryCreateFromLanguage(&language)") &&
+    ocrCommands.includes("AvailableRecognizerLanguages") &&
+    ocrCommands.includes("is_english_ocr_language_tag") &&
+    !ocrCommands.includes("TryCreateFromUserProfileLanguages") &&
     /#\[cfg\(not\(target_os = "windows"\)\)\][\s\S]{0,220}ErrorCode::Unavailable/.test(
       ocrCommands
     ),
   "ocr_commands.rs",
-  "Windows OCR prefers en-US, falls back to profile languages, and non-Windows gates cleanly"
+  "Windows OCR prefers en-US, falls back only to installed English recognizer languages, and non-Windows gates cleanly"
 );
 expect(
   /AppError::new\(\s*ErrorCode::Unavailable/.test(ocrCommands),
