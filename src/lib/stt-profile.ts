@@ -8,7 +8,6 @@
  * detail view carries only `secretMask`. Only non-secret profile fields and
  * variables are persisted in `__stt_batch` / `__stt_stream` variables.
  */
-import curl2Json from "@bany/curl-to-json";
 import { SPEECH_TO_TEXT_PROVIDERS } from "../config/stt.constants.ts";
 import {
   STT_VARIABLE_KEYS,
@@ -358,233 +357,48 @@ export const detailToSttProvider = (detail: ProviderDetail): TYPE_PROVIDER => {
   return record;
 };
 
-const substitutePlaceholders = (
-  input: string,
-  vars: Record<string, string>
-): string =>
-  input.replace(/\{\{([A-Za-z0-9_]+)\}\}/g, (match, name: string) => {
-    const value =
-      vars[name] ?? vars[name.toUpperCase()] ?? vars[name.toLowerCase()];
-    return value === undefined ? match : value;
-  });
-
-const substituteJson = (
-  value: unknown,
-  vars: Record<string, string>
-): unknown => {
-  if (typeof value === "string") {
-    return substitutePlaceholders(value, vars).replace(
-      /\{\{AUDIO\}\}/g,
-      "{{AUDIO_BASE64}}"
-    );
-  }
-  if (Array.isArray(value)) return value.map((item) => substituteJson(item, vars));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, val]) => [
-        key,
-        substituteJson(val, vars),
-      ])
-    );
-  }
-  return value;
-};
-
-const isCredentialParam = (name: string): boolean => {
-  const lower = name.trim().toLowerCase();
-  return (
-    lower === "key" ||
-    lower === "api_key" ||
-    lower === "apikey" ||
-    lower === "api-key" ||
-    lower === "auth" ||
-    lower === "authorization" ||
-    lower === "token" ||
-    lower === "access_token" ||
-    lower === "password" ||
-    lower === "secret" ||
-    lower.endsWith("_key") ||
-    lower.endsWith("-key") ||
-    lower.endsWith("_token") ||
-    lower.endsWith("-token") ||
-    lower.includes("subscription")
-  );
-};
-
-const normalizeHeader = (name: string): string =>
-  name.trim().toUpperCase().replace(/[-_]/g, "");
-
 /**
- * Convert a legacy curl-template custom STT provider into the structured Rust
- * batch profile. Fixes deferred m/33 notes: skips empty/header form fields,
- * falls back to curl params when no raw http(s) URL is present, and strips a
- * query-auth key out of the stored URL into the structured auth fields.
+ * Built-in batch profile (Groq is the only batch-capable built-in). Mirrors
+ * the Rust registry endpoint without parsing any legacy curl template.
  */
-export const buildCurlBatchProfile = (
+const buildBuiltinBatchProfile = (
   provider: TYPE_PROVIDER,
   variables: Record<string, string>
 ): SttBatchProfileInput => {
-  const curl = provider.curl || "";
-  let curlJson: any = {};
-  try {
-    curlJson = curl2Json(curl);
-  } catch {
-    curlJson = {};
+  const model =
+    getSttVariable(variables, STT_VARIABLE_KEYS.model) ||
+    getDefaultSttModel(provider.id)?.id ||
+    "";
+  if (provider.id !== "groq" || !provider.curl?.trim()) {
+    return { url: "", model };
   }
-  const allVars: Record<string, string> = Object.fromEntries(
-    Object.entries(variables).map(([key, value]) => [key.toUpperCase(), value])
-  );
-  allVars.AUDIO_BASE64 = "{{AUDIO_BASE64}}";
-  const rawUrlMatch = curl.match(/https?:\/\/[^\s"'\\]+/);
-  let url = substitutePlaceholders(curlJson.url || "", allVars);
-  if (rawUrlMatch) url = substitutePlaceholders(rawUrlMatch[0], allVars);
-
-  let authType = "none";
-  let authHeader = "";
-  let authPrefix = "";
-  let apiKey = "";
-
-  // Query-auth keys stay out of the stored URL; keep them in the structured
-  // auth fields so the key can move to the keychain and be redacted in errors.
-  if (/^https?:\/\//i.test(url)) {
-    try {
-      const parsed = new URL(url);
-      const credentialNames = Array.from(
-        new Set(parsed.searchParams.keys())
-      ).filter(isCredentialParam);
-      for (const name of credentialNames) {
-        const value = parsed.searchParams.get(name) ?? "";
-        if (!apiKey && !isMaskedSecretValue(value) && value.trim()) {
-          authType = "query";
-          authHeader = name;
-          apiKey = value.trim();
-        }
-        parsed.searchParams.delete(name);
-      }
-      url = parsed.toString();
-    } catch {
-      // Keep the substituted string; Rust URL validation will report it.
-    }
-  }
-
-  if (!rawUrlMatch && curlJson.params && typeof curlJson.params === "object") {
-    const params: Record<string, string> = {};
-    for (const [key, value] of Object.entries(curlJson.params)) {
-      let decoded = typeof value === "string" ? value : "";
-      try {
-        decoded = decodeURIComponent(decoded);
-      } catch {
-        // keep raw
-      }
-      const substituted = substitutePlaceholders(decoded, allVars);
-      if (!isCredentialParam(key) && substituted.trim()) {
-        params[key] = substituted;
-      }
-    }
-    const queryString = new URLSearchParams(params).toString();
-    if (queryString) {
-      url += (url.includes("?") ? "&" : "?") + queryString;
-    }
-  }
-
-  const extraHeaders: string[] = [];
-  const headerKeys = new Set<string>();
-  for (const [name, rawValue] of Object.entries(curlJson.header || {})) {
-    const value = substitutePlaceholders(String(rawValue), allVars);
-    headerKeys.add(normalizeHeader(name));
-    const lower = name.toLowerCase();
-    const credentialHeader =
-      lower === "authorization" ||
-      lower === "proxy-authorization" ||
-      lower === "x-api-key" ||
-      lower === "api-key" ||
-      lower === "xi-api-key" ||
-      lower === "api-subscription-key" ||
-      lower === "x-goog-api-key" ||
-      isCredentialParam(name);
-    if (credentialHeader) {
-      if (authType !== "query") {
-        authType = "header";
-        authHeader = name;
-        const parts = value.split(/\s+/);
-        if (parts.length > 1 && /^(bearer|token|basic|key)$/i.test(parts[0])) {
-          authPrefix = parts[0];
-          const rest = parts.slice(1).join(" ");
-          apiKey = rest.includes("{{") ? "" : rest;
-        } else {
-          apiKey = value.includes("{{") ? "" : value;
-        }
-      }
-    } else if (lower !== "content-type") {
-      extraHeaders.push(`${name}: ${value}`);
-    }
-  }
-
   const language =
     getSttVariable(variables, STT_VARIABLE_KEYS.languageMode) === "single"
       ? getSttVariable(variables, STT_VARIABLE_KEYS.language)
       : "";
   const prompt =
     getSttVariable(variables, "prompt") || getSttVariable(variables, "stt_prompt");
-  const profile: SttBatchProfileInput = {
-    url,
-    apiKey,
-    model: getSttVariable(variables, "model"),
-    authType,
-    authHeader,
-    authPrefix,
-    extraHeaders: extraHeaders.join("; "),
-    responseType: provider.responseContentPath ? "json" : "text",
+  const fields = [
+    "model={{MODEL}}",
+    "response_format=text",
+    "temperature=0",
+  ];
+  if (language) fields.push("language={{LANGUAGE}}");
+  if (prompt) fields.push("prompt={{PROMPT}}");
+  return {
+    url: "https://api.groq.com/openai/v1/audio/transcriptions",
+    model,
+    authType: "header",
+    authHeader: "Authorization",
+    authPrefix: "Bearer",
+    bodyType: "multipart",
+    audioField: "file",
+    extraFields: fields.join("; "),
+    responseType: "text",
     responseTextPath: provider.responseContentPath || "text",
     ...(language ? { language } : {}),
     ...(prompt ? { prompt } : {}),
   };
-
-  const isForm = curl.includes("-F ") || curl.includes("--form");
-  if (isForm) {
-    profile.bodyType = "multipart";
-    profile.audioField = "file";
-    const fields: string[] = [];
-    const form = curlJson.form;
-    const entries: Array<[string, string]> = Array.isArray(form)
-      ? form.map((item): [string, string] => {
-          const text = String(item);
-          const index = text.indexOf("=");
-          return index >= 0
-            ? [text.slice(0, index), text.slice(index + 1)]
-            : [text, ""];
-        })
-      : form && typeof form === "object"
-        ? Object.entries(form as Record<string, unknown>).map(([key, value]) => [
-            key,
-            String(value ?? ""),
-          ])
-        : [];
-    for (const [key, raw] of entries) {
-      const substituted = substitutePlaceholders(raw, allVars);
-      if (raw.includes("{{AUDIO}}") || key === "file") {
-        profile.audioField = key;
-        continue;
-      }
-      if (!substituted.trim()) continue;
-      if (headerKeys.has(normalizeHeader(key))) continue;
-      fields.push(`${key}=${substituted}`);
-    }
-    if (!fields.some((field) => field.startsWith("model=")) && profile.model) {
-      fields.push("model={{MODEL}}");
-    }
-    profile.extraFields = fields.join("; ");
-  } else if (curl.includes("--data-binary")) {
-    profile.bodyType = "binary";
-  } else {
-    profile.bodyType = "json";
-    const bodyObj =
-      curlJson.data && typeof curlJson.data === "object" ? curlJson.data : {};
-    profile.jsonTemplate = JSON.stringify(
-      substituteJson(bodyObj, allVars)
-    ).replace(/"\{\{AUDIO_BASE64\}\}"/g, '"{{AUDIO_BASE64}}"');
-  }
-  return profile;
 };
 
 const buildByokBatchProfile = (
@@ -798,9 +612,7 @@ export const buildSttProviderSaveInput = (
   let stream: SttStreamDraft | null = null;
 
   if (isBuiltin) {
-    profile = provider.curl?.trim()
-      ? buildCurlBatchProfile(provider, nonSecret)
-      : { url: "", model: getSttVariable(nonSecret, "model") };
+    profile = buildBuiltinBatchProfile(provider, nonSecret);
     stream = buildBuiltinStreamDraft(provider, nonSecret);
   } else if (provider.customStt) {
     profile = buildCustomBatchProfile(provider, nonSecret);
@@ -812,7 +624,10 @@ export const buildSttProviderSaveInput = (
     profile = buildByokBatchProfile(provider, nonSecret);
     stream = buildByokStreamDraft(provider, nonSecret);
   } else {
-    profile = buildCurlBatchProfile(provider, nonSecret);
+    profile = {
+      url: "",
+      model: getSttVariable(nonSecret, STT_VARIABLE_KEYS.model),
+    };
   }
 
   if (profile.apiKey) profile.apiKey = "";

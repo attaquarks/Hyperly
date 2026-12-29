@@ -24,15 +24,6 @@ export type SttSelectionResult =
   | { ok: true; selection: ResolvedSttSelection }
   | { ok: false; error: string };
 
-export type SttRequestResult =
-  | {
-      ok: true;
-      provider: TYPE_PROVIDER;
-      variables: Record<string, string>;
-      selection: ResolvedSttSelection;
-    }
-  | { ok: false; error: string };
-
 const RESERVED_KEYS = new Set<string>([
   STT_VARIABLE_KEYS.model,
   STT_VARIABLE_KEYS.languageMode,
@@ -45,9 +36,9 @@ const IGNORED_KEYS = new Set<string>(
 );
 
 /**
- * Built-in providers that only transcribe over the realtime WebSocket
- * (`streaming-stt`). A batch (single-request) transcription is disabled for
- * them, so `buildSttRequest` refuses instead of producing a curl.
+ * Built-in providers that transcribe only over the realtime WebSocket
+ * (`streaming-stt`). Batch transcription is disabled for them, so the batch
+ * adapter refuses before calling Rust.
  */
 export const STREAMING_ONLY_STT_PROVIDER_IDS = [
   "deepgram-stt",
@@ -71,10 +62,20 @@ export const getSttVariable = (
   return "";
 };
 
+/** Drop retired multilingual/hint variables before forwarding/saving them. */
+export const stripLegacySttVariables = (
+  variables: Record<string, string> | undefined
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(variables ?? {}).filter(
+      ([key]) => !IGNORED_KEYS.has(key.toLowerCase())
+    )
+  );
+
 /**
- * Resolve + validate the stored variables for a built-in provider.
- * Custom/BYOK providers have no registry entry and are returned untouched by
- * `buildSttRequest`; this function returns an error for them.
+ * Resolve + validate the stored variables for a built-in provider. This is the
+ * config-time validator shared by the STT forms and the Rust batch adapter;
+ * custom/BYOK providers have no registry entry and return an error here.
  */
 export const resolveSttSelection = (
   provider: TYPE_PROVIDER,
@@ -171,113 +172,3 @@ export const resolveSttSelection = (
   };
 };
 
-const curlFromLines = (lines: string[]): string =>
-  lines.map((line, index) => (index === lines.length - 1 ? line : `${line} \\`)).join("\n");
-
-/**
- * Build the effective provider + variables for one request. Built-in
- * providers go through the registry (validated model + language + advanced
- * params); custom/BYOK providers keep their stored curl untouched.
- *
- * Built-in providers that only transcribe over a realtime WebSocket return an
- * explicit error: their batch path is disabled, so no curl is ever produced.
- */
-export const buildSttRequest = (
-  provider: TYPE_PROVIDER,
-  selectedVariables: Record<string, string> | undefined
-): SttRequestResult => {
-  const providerDef = getSttProviderDefinition(provider.id);
-  if (!providerDef) {
-    return {
-      ok: true,
-      provider,
-      variables: { ...(selectedVariables ?? {}) },
-      selection: {
-        providerId: provider.id ?? "custom",
-        model: {
-          id: getSttVariable(selectedVariables, STT_VARIABLE_KEYS.model) || "custom",
-          providerId: provider.id ?? "custom",
-          label: "Custom",
-          languages: [],
-          languageModes: [],
-          defaultMode: "auto",
-          languageListVerified: false,
-          capabilities: {
-            languageDetection: { status: "unsupported" },
-            multilingualTranscription: { status: "unsupported" },
-            codeSwitching: { status: "unsupported" },
-            urdu: { status: "unsupported" },
-            nativeScript: { status: "unsupported" },
-            streaming: { status: "unsupported" },
-            interimResults: { status: "unsupported" },
-            diarization: { status: "unsupported" },
-            wordTimestamps: { status: "unsupported" },
-          },
-        },
-        languageMode: "auto",
-        advanced: {},
-      },
-    };
-  }
-
-  const resolved = resolveSttSelection(provider, selectedVariables);
-  if (!resolved.ok) return resolved;
-  const { selection } = resolved;
-  const { model, languageMode, language, advanced } = selection;
-  // Legacy hint/multilingual variables are never emitted: they are dropped
-  // here so no request can carry them again.
-  const vars: Record<string, string> = Object.fromEntries(
-    Object.entries(selectedVariables ?? {}).filter(
-      ([key]) => !IGNORED_KEYS.has(key.toLowerCase())
-    )
-  );
-  const setVar = (name: string, value: string) => {
-    vars[name] = value;
-    return `{{${name}}}`;
-  };
-
-  if (
-    (STREAMING_ONLY_STT_PROVIDER_IDS as readonly string[]).includes(
-      providerDef.providerId
-    )
-  ) {
-    return {
-      ok: false,
-      error: `${providerDef.displayName} uses streaming transcription only; batch requests are disabled.`,
-    };
-  }
-
-  let curl = "";
-  let responseContentPath = provider.responseContentPath || "text";
-
-  switch (providerDef.providerId) {
-    case "groq": {
-      const lines = [
-        `curl -X POST https://api.groq.com/openai/v1/audio/transcriptions`,
-        `-H "Authorization: bearer {{API_KEY}}"`,
-        `-F "file={{AUDIO}}"`,
-        `-F "model=${model.id}"`,
-        `-F "temperature=0"`,
-        `-F "response_format=text"`,
-      ];
-      if (languageMode === "single" && language) lines.push(`-F "language=${language}"`);
-      const prompt = advanced.stt_prompt ?? "";
-      if (prompt) lines.push(`-F "prompt=${setVar("STT_PROMPT", prompt)}"`);
-      curl = curlFromLines(lines);
-      responseContentPath = provider.responseContentPath || "text";
-      break;
-    }
-    default:
-      return {
-        ok: false,
-        error: `No request builder for provider "${providerDef.providerId}".`,
-      };
-  }
-
-  return {
-    ok: true,
-    provider: { ...provider, curl, responseContentPath },
-    variables: vars,
-    selection,
-  };
-};

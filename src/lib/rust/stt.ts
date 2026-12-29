@@ -4,9 +4,8 @@
  * Callers use these wrappers instead of a WebView HTTP path (the plugin-HTTP
  * path was removed with the SEC01 final part 2 lockdown, ADR-0006): every STT
  * network request runs in Rust and secrets resolve from the origin-bound OS
- * keychain. The remaining STT02 slice 2b cutover (UI/hooks/context and the
- * saved-profile streaming runtime) is tracked as STT02/STT03 in
- * docs/rust-native-migration.
+ * keychain. STT02/STT03 removed the legacy WebView STT runtime; callers use
+ * these typed wrappers and the Rust provider store exclusively.
  */
 import { invoke } from "@tauri-apps/api/core";
 

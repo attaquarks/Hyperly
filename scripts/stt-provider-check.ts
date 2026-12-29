@@ -343,17 +343,36 @@ check(
 );
 const sttFunction = code(read("src/lib/functions/stt.function.ts"));
 check(
-  "fetchSTT delegates to the Rust STT service and strips secret variables",
+  "fetchSTT delegates to the Rust STT service, validates registry config and strips secret/legacy variables",
   /sttTranscribeBatch\(/.test(sttFunction) &&
+    /sttCancelBatch\(/.test(sttFunction) &&
     /filterSecretVariables\(/.test(sttFunction) &&
-    /buildSttRequest\(provider, selectedProvider\.variables\)/.test(sttFunction) &&
-    !/plugin-http|tauriFetch/.test(sttFunction)
+    /stripLegacySttVariables\(/.test(sttFunction) &&
+    /resolveSttSelection\(/.test(sttFunction) &&
+    !/buildSttRequest|buildCurlProfile|curl2Json|curl-to-json|plugin-http|tauriFetch/.test(
+      sttFunction
+    )
 );
 check(
   "fetchSTT never sends a WebView-built custom profile or secret key",
   !/custom:\s*\{/.test(sttFunction) &&
     !/\bapiKey\s*:/.test(sttFunction) &&
     !/plugin-http/.test(sttFunction)
+);
+const sttRequestSource = code(read("src/lib/stt-request.ts"));
+check(
+  "stt-request.ts keeps config-time selection helpers only (no curl runtime builder)",
+  /resolveSttSelection/.test(sttRequestSource) &&
+    /stripLegacySttVariables/.test(sttRequestSource) &&
+    !/buildSttRequest|curlFromLines|plugin-http|tauriFetch/.test(
+      sttRequestSource
+    )
+);
+const sttProfileSource = code(read("src/lib/stt-profile.ts"));
+check(
+  "stt-profile.ts builds structured profiles only (no legacy curl parser)",
+  /buildSttProviderSaveInput/.test(sttProfileSource) &&
+    !/curl2Json|curl-to-json|buildCurlBatchProfile/.test(sttProfileSource)
 );
 
 for (const file of [
