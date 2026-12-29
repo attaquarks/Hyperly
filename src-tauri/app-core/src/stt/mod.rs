@@ -18,7 +18,10 @@ pub use batch::{
     SttBatchProfileInput, SttResponseSpec, MAX_AUDIO_BYTES, MAX_RESPONSE_BYTES,
     REQUEST_TIMEOUT_SECS,
 };
-pub use legacy::{import_legacy_stt, LegacySttImport, LegacySttReport, LEGACY_STT_IMPORT_VERSION};
+pub use legacy::{
+    clear_legacy_import_marker, import_legacy_stt, LegacySttImport, LegacySttReport,
+    LEGACY_STT_IMPORT_VERSION,
+};
 pub use stream::{
     build_builtin_stream_config, build_custom_stream_config, validate_stream_url,
     SttCustomStreamConfig, SttStreamDraft, SttStreamSessionConfig,
@@ -220,16 +223,16 @@ mod endpoint_override_tests {
             "https://localhost:8443/v1/audio/transcriptions"
         )
         .is_ok());
-        assert!(validate_loopback_endpoint_override(
-            "http://[::1]:4567/v1/audio/transcriptions"
-        )
-        .is_ok());
+        assert!(
+            validate_loopback_endpoint_override("http://[::1]:4567/v1/audio/transcriptions")
+                .is_ok()
+        );
 
         // Arbitrary https hosts must be rejected (key exfiltration guard).
-        assert!(validate_loopback_endpoint_override(
-            "https://example.com/v1/audio/transcriptions"
-        )
-        .is_err());
+        assert!(
+            validate_loopback_endpoint_override("https://example.com/v1/audio/transcriptions")
+                .is_err()
+        );
         assert!(validate_loopback_endpoint_override(
             "http://api.example.com/v1/audio/transcriptions"
         )
