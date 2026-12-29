@@ -15,6 +15,13 @@
  * override and production test-only commands are not allowed, so old-timestamp
  * rows cannot be seeded and asserted across a real app boot here.
  *
+ * CSP connect-src lockdown (SEC01 final part 2 / m/45): the WebView production
+ * CSP allows `connect-src 'self' ipc: http://ipc.localhost` only. From the live
+ * page context a direct fetch to a remote origin and to a loopback non-IPC
+ * origin must be blocked by CSP (quick rejection + a `securitypolicyviolation`
+ * event for connect-src), while a Tauri command invoke (`get_app_version`)
+ * still succeeds through the IPC channel.
+ *
  * Every seeded row uses unique ids; created conversations and dead-letter
  * audio are cleaned up. The after hook leaves the dashboard on /chats.
  */
@@ -106,6 +113,73 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
       expect(rejected).toBe(true);
       expect(error).not.toBeNull();
     }
+  });
+
+  it("blocks remote and loopback non-IPC fetches via CSP while IPC invoke still works", async () => {
+    await focusDashboardWindow();
+
+    type CspProbeResult = {
+      settled: boolean;
+      status: number | null;
+      elapsedMs: number;
+      violation: string | null;
+    };
+
+    const probeCspFetch = async (url: string): Promise<CspProbeResult> =>
+      (await browser.execute(
+        (target: string) =>
+          new Promise<CspProbeResult>((resolve) => {
+            let violation: string | null = null;
+            const onViolation = (event: SecurityPolicyViolationEvent) => {
+              violation = `${event.violatedDirective}|${event.blockedURI}`;
+            };
+            document.addEventListener("securitypolicyviolation", onViolation);
+            const started = Date.now();
+            const finish = (status: number | null) => {
+              const elapsedMs = Date.now() - started;
+              // Give the async securitypolicyviolation event a tick to land.
+              setTimeout(() => {
+                document.removeEventListener(
+                  "securitypolicyviolation",
+                  onViolation
+                );
+                resolve({ settled: status !== null, status, elapsedMs, violation });
+              }, 100);
+            };
+            void fetch(target, { method: "GET", cache: "no-store" })
+              .then((response) => finish(response.status))
+              .catch(() => finish(null));
+          }),
+        url
+      )) as unknown as CspProbeResult;
+
+    const targets = ["https://example.com/", "http://127.0.0.1:9/"];
+    for (const target of targets) {
+      const probe = await probeCspFetch(target);
+      expect(probe.settled).toBe(false);
+      expect(probe.status).toBeNull();
+      expect(probe.elapsedMs).toBeLessThan(15_000);
+      expect(probe.violation).not.toBeNull();
+      expect(probe.violation).toContain("connect-src");
+      expect(probe.violation).toContain(target.replace(/\/$/, ""));
+    }
+
+    // IPC is not governed by connect-src: a Tauri command still answers.
+    const version = (await browser.execute(
+      () =>
+        (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (
+                command: string,
+                args?: Record<string, unknown>
+              ) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__.invoke("get_app_version")
+    )) as string;
+    expect(typeof version).toBe("string");
+    expect(version.length).toBeGreaterThan(0);
   });
 
   it("clears stored dead-letter audio from Audio Settings UI with count feedback", async () => {
