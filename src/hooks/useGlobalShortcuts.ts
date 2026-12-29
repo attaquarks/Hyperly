@@ -8,6 +8,7 @@ let globalEventListeners: {
   focus?: UnlistenFn;
   audio?: UnlistenFn;
   screenshot?: UnlistenFn;
+  screenOcr?: UnlistenFn;
   systemAudio?: UnlistenFn;
   customShortcut?: UnlistenFn;
   registrationError?: UnlistenFn;
@@ -15,10 +16,12 @@ let globalEventListeners: {
 
 // Global debounce for screenshot events to prevent duplicates
 let lastScreenshotEventTime = 0;
+let lastScreenOcrEventTime = 0;
 
 // Global callback refs.
 let globalAudioCallback: (() => void) | null = null;
 let globalScreenshotCallback: (() => void | Promise<void>) | null = null;
+let globalScreenOcrCallback: (() => void | Promise<void>) | null = null;
 // D10: Listen registers its own screenshot capture here. Ask and Listen both
 // stay mounted in every mode, so both screenshot callbacks are live at once —
 // the single debounced `trigger-screenshot` listener below picks between them
@@ -90,6 +93,15 @@ export const useGlobalShortcuts = () => {
     []
   );
 
+  // OCR01: one shared overlay-screen-OCR handler, called by both the global
+  // shortcut event and the overlay header button (registered in app/index).
+  const registerScreenOcrCallback = useCallback(
+    (callback: (() => void | Promise<void>) | null) => {
+      globalScreenOcrCallback = callback;
+    },
+    []
+  );
+
   // D10: register Listen's screenshot callback. Separate from Ask's
   // `registerScreenshotCallback` because both rooms stay mounted; the debounced
   // listener routes between the two via `registerScreenshotPanel`.
@@ -154,6 +166,13 @@ export const useGlobalShortcuts = () => {
             globalEventListeners.screenshot();
           } catch (error) {
             console.warn("Error cleaning up screenshot listener:", error);
+          }
+        }
+        if (globalEventListeners.screenOcr) {
+          try {
+            globalEventListeners.screenOcr();
+          } catch (error) {
+            console.warn("Error cleaning up screen OCR listener:", error);
           }
         }
         if (globalEventListeners.systemAudio) {
@@ -244,6 +263,28 @@ export const useGlobalShortcuts = () => {
         });
         globalEventListeners.screenshot = unlistenScreenshot;
 
+        // OCR01 screen-OCR trigger (debounced like screenshot). Both the
+        // global shortcut and overlay button resolve to the same callback.
+        const unlistenScreenOcr = await listen("trigger-screen-ocr", () => {
+          const now = Date.now();
+          if (now - lastScreenOcrEventTime < 300) {
+            return;
+          }
+          lastScreenOcrEventTime = now;
+          if (!globalScreenOcrCallback) {
+            console.warn("Screen OCR triggered but no handler registered.");
+            return;
+          }
+          try {
+            Promise.resolve(globalScreenOcrCallback()).catch((error) => {
+              console.error("Screen OCR shortcut callback failed:", error);
+            });
+          } catch (error) {
+            console.error("Failed to run screen OCR shortcut callback:", error);
+          }
+        });
+        globalEventListeners.screenOcr = unlistenScreenOcr;
+
         // Listen for system audio toggle event
         const unlistenSystemAudio = await listen("toggle-system-audio", () => {
           if (globalSystemAudioCallback) {
@@ -305,6 +346,7 @@ export const useGlobalShortcuts = () => {
       const handles = [
         globalEventListeners.audio,
         globalEventListeners.screenshot,
+        globalEventListeners.screenOcr,
         globalEventListeners.systemAudio,
         globalEventListeners.customShortcut,
         globalEventListeners.registrationError,
@@ -326,6 +368,7 @@ export const useGlobalShortcuts = () => {
       unlistens.length = 0;
       globalEventListeners.audio = undefined;
       globalEventListeners.screenshot = undefined;
+      globalEventListeners.screenOcr = undefined;
       globalEventListeners.systemAudio = undefined;
       globalEventListeners.customShortcut = undefined;
       globalEventListeners.registrationError = undefined;
@@ -338,6 +381,7 @@ export const useGlobalShortcuts = () => {
     updateShortcuts,
     registerAudioCallback,
     registerScreenshotCallback,
+    registerScreenOcrCallback,
     registerListenScreenshotCallback,
     registerScreenshotPanel,
     registerSystemAudioCallback,

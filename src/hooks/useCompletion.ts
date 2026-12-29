@@ -23,6 +23,14 @@ import {
 } from "@/lib";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  SCREEN_OCR_EVENT,
+  SCREEN_OCR_INSTRUCTION,
+  appendSystemPromptSection,
+  screenOcrInstructionBlock,
+  screenOcrErrorMessage,
+  type ScreenOcrEventDetail,
+} from "@/lib/screen-ocr";
 
 // Types for completion
 interface AttachedFile {
@@ -176,7 +184,11 @@ export const useCompletion = (capturing: boolean = false) => {
   }, []);
 
   const submit = useCallback(
-    async (speechText?: string, extraImagesBase64: string[] = []) => {
+    async (
+      speechText?: string,
+      extraImagesBase64: string[] = [],
+      systemPromptAppend?: string
+    ) => {
       const input = speechText || state.input;
 
       if (!input.trim()) {
@@ -255,13 +267,16 @@ export const useCompletion = (capturing: boolean = false) => {
         const promptWithKnowledge = knowledge
           ? `${systemPrompt ?? ""}\n\nKnowledge from "${knowledge.name}":\n${knowledge.text}`
           : systemPrompt || undefined;
+        const systemPromptWithOcr = systemPromptAppend
+          ? appendSystemPromptSection(promptWithKnowledge, systemPromptAppend)
+          : promptWithKnowledge;
 
         try {
           // Use the fetchAIResponse function with signal
           for await (const chunk of fetchAIResponse({
             provider,
             selectedProvider: selectedAIProvider,
-            systemPrompt: promptWithKnowledge,
+            systemPrompt: systemPromptWithOcr,
             history: messageHistory,
             userMessage: input,
             imagesBase64,
@@ -1164,6 +1179,30 @@ export const useCompletion = (capturing: boolean = false) => {
     return () =>
       window.removeEventListener("hyperly:focus-ask-input", focusComposer);
   }, []);
+
+  // Ask-mode OCR01: the shared overlay handler dispatches captured text to the
+  // active room. Ask sends the fixed instruction as the user turn and appends
+  // the OCR text (with that exact instruction) to the system prompt, reusing
+  // the normal submit/screenshot lifecycle (no OCR-only store).
+  useEffect(() => {
+    const onScreenOcr = (event: Event) => {
+      const detail = (event as CustomEvent<ScreenOcrEventDetail>).detail;
+      if (!detail || detail.mode !== "ask") return;
+      if (detail.error) {
+        setState((prev) => ({
+          ...prev,
+          error: screenOcrErrorMessage(detail.error),
+          isLoading: false,
+        }));
+        return;
+      }
+      if (!detail.text) return;
+      const systemPromptAppend = screenOcrInstructionBlock(detail.text);
+      void submit(SCREEN_OCR_INSTRUCTION, [], systemPromptAppend);
+    };
+    window.addEventListener(SCREEN_OCR_EVENT, onScreenOcr);
+    return () => window.removeEventListener(SCREEN_OCR_EVENT, onScreenOcr);
+  }, [submit]);
 
   // register callbacks for global shortcuts
   useEffect(() => {

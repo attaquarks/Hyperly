@@ -120,6 +120,7 @@ pub fn handle_shortcut_action<R: Runtime>(app: &AppHandle<R>, action_id: &str) {
         "move_window_right" => handle_move_window(app, "right"),
         "audio_recording" => handle_audio_shortcut(app),
         "screenshot" => handle_screenshot_shortcut(app),
+        "screen_ocr" => handle_screen_ocr_shortcut(app),
         "system_audio" => handle_system_audio_shortcut(app),
         custom_action => {
             // Emit custom action event for frontend to handle
@@ -372,6 +373,31 @@ fn handle_screenshot_shortcut<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Handle screen-OCR shortcut (OCR01, Windows-only v1). The frontend's one
+/// shared handler owns capture/OCR/attachment routing, so the shortcut and the
+/// overlay button take the exact same path.
+fn handle_screen_ocr_shortcut<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            // If the overlay is already visible, leave its z-order/stealth state
+            // untouched (the OCR path re-asserts capture protection itself). If
+            // hidden, surface it through the same non-activating show path as
+            // the other overlay shortcuts so the result is visible.
+            if !window.is_visible().unwrap_or(false) {
+                show_main_window(app);
+            }
+            if let Err(e) = window.emit("trigger-screen-ocr", json!({})) {
+                eprintln!("Failed to emit screen OCR event: {}", e);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+}
+
 /// Handle system audio shortcut
 fn handle_system_audio_shortcut<R: Runtime>(app: &AppHandle<R>) {
     show_main_window(app);
@@ -413,6 +439,10 @@ pub fn update_shortcuts<R: Runtime>(
     // always available to the user.
 
     for (action_id, binding) in &config.bindings {
+        // OCR01 v1 is Windows-only; do not register its shortcut elsewhere.
+        if action_id == "screen_ocr" && !cfg!(target_os = "windows") {
+            continue;
+        }
         if binding.enabled && !binding.key.is_empty() {
             if action_id == "move_window" {
                 let modifiers = binding.key.trim();

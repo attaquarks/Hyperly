@@ -1,6 +1,7 @@
 /**
- * OCR01 (slice 1) — typed wrapper for the Rust `ocr_scan_screen` command.
- * No UI wiring yet; the overlay button/shortcut land in a later slice.
+ * OCR01 — typed wrapper for the Rust `ocr_scan_screen` command.
+ * The overlay shortcut/button and Ask/Listen routing live in the shared
+ * `screen-ocr` helpers + overlay app shell.
  */
 import { invoke } from "@tauri-apps/api/core";
 

@@ -7,12 +7,19 @@ import {
 } from "./components";
 import { useApp, useGlobalShortcuts } from "@/hooks";
 import { useApp as useAppContext } from "@/contexts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { ErrorLayout } from "@/layouts";
 import { getPlatform } from "@/lib";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { ocrScanScreen } from "@/lib/rust/ocr";
+import {
+  SCREEN_OCR_EVENT,
+  normalizeScreenOcrResult,
+  screenOcrErrorMessage,
+  type ScreenOcrEventDetail,
+} from "@/lib/screen-ocr";
 
 const App = () => {
   // Declared before `useApp` so the active panel can be passed into it: Listen
@@ -22,8 +29,11 @@ const App = () => {
   const { isHidden, systemAudio } = useApp({ listenActive: mode === "listen" });
   const { customizable } = useAppContext();
   const platform = getPlatform();
+  const isWindows = platform === "windows";
   // D10: supplies the screenshot-panel routing getter (see the effect below).
   const globalShortcuts = useGlobalShortcuts();
+  const [isScreenOcrBusy, setIsScreenOcrBusy] = useState(false);
+  const screenOcrBusyRef = useRef(false);
 
   // Ambient glass is a pure CSS material: aurora ambient layer + translucent
   // glass shell + rim + sheen + grain, honoring the user's transparency
@@ -64,6 +74,39 @@ const App = () => {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+
+  // OCR01: ONE shared handler for both triggers (global Ctrl+Shift+O shortcut
+  // and the overlay header button). It invokes the single Rust command once and
+  // routes the result to the room that is visible at trigger time.
+  const handleScreenOcr = useCallback(async () => {
+    if (!isWindows || screenOcrBusyRef.current) return;
+    screenOcrBusyRef.current = true;
+    setIsScreenOcrBusy(true);
+    const scanMode = modeRef.current;
+    const dispatch = (detail: ScreenOcrEventDetail) => {
+      window.dispatchEvent(
+        new CustomEvent<ScreenOcrEventDetail>(SCREEN_OCR_EVENT, { detail })
+      );
+    };
+    try {
+      const result = await ocrScanScreen();
+      const normalized = normalizeScreenOcrResult(result);
+      if (normalized.ok) {
+        dispatch({ mode: scanMode, text: normalized.text });
+      } else {
+        dispatch({ mode: scanMode, error: normalized.error });
+      }
+    } catch (error) {
+      dispatch({ mode: scanMode, error: screenOcrErrorMessage(error) });
+    } finally {
+      screenOcrBusyRef.current = false;
+      setIsScreenOcrBusy(false);
+    }
+  }, [isWindows]);
+
+  useEffect(() => {
+    globalShortcuts.registerScreenOcrCallback(handleScreenOcr);
+  }, [globalShortcuts.registerScreenOcrCallback, handleScreenOcr]);
 
   // D10: the global screenshot shortcut routes to whichever panel was visible
   // at fire time. app/index owns the live `mode`, so it feeds the getter that
@@ -151,6 +194,9 @@ const App = () => {
             mode={mode}
             onModeChange={setMode}
             ambientGlass={ambientGlass}
+            showScreenOcr={isWindows}
+            isScreenOcrBusy={isScreenOcrBusy}
+            onScreenOcr={() => void handleScreenOcr()}
             status={
               systemAudio?.isAIProcessing
                 ? "Answering..."

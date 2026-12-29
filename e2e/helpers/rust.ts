@@ -253,6 +253,32 @@ export const openExternalUrl = (url: string): Promise<void> =>
   invoke<void>("open_external_url", { url });
 
 // ---------------------------------------------------------------------------
+// OCR01 screen OCR + shortcut/overlay inspection
+// ---------------------------------------------------------------------------
+
+export interface RustOcrScanResult {
+  text: string;
+  width: number;
+  height: number;
+  lineCount: number;
+  engine: string;
+}
+
+export interface OverlaySurfaceState {
+  visible: boolean;
+  focused: boolean;
+}
+
+export const ocrScanScreen = (): Promise<RustOcrScanResult> =>
+  invoke<RustOcrScanResult>("ocr_scan_screen");
+
+export const getRegisteredShortcuts = (): Promise<Record<string, string>> =>
+  invoke<Record<string, string>>("get_registered_shortcuts");
+
+export const overlaySurfaceState = (): Promise<OverlaySurfaceState> =>
+  invoke<OverlaySurfaceState>("overlay_surface_state");
+
+// ---------------------------------------------------------------------------
 // Provider store + secrets (AI01)
 // ---------------------------------------------------------------------------
 

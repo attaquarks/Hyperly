@@ -3,14 +3,15 @@
 //! Privacy/stealth invariants:
 //! - pixels stay in an in-memory `OcrImage` (no file, no temp file, no clipboard);
 //! - the overlay window is never shown/hidden/focused and no extra window is
-//!   created; the monitor is chosen from the overlay's current monitor;
+//!   created; the monitor is chosen from the overlay's current monitor/geometry;
 //! - OCR is local only (Windows.Media.Ocr on Windows; Unavailable elsewhere).
 
-use hyperly_core::ocr::{
-    run_screen_ocr, OcrImage, OcrScanResult, ScreenOcrEngine, UnavailableOcrEngine,
-};
+#[cfg(target_os = "windows")]
+use hyperly_core::ocr::{run_screen_ocr, OcrImage, ScreenOcrEngine};
+use hyperly_core::ocr::OcrScanResult;
 use hyperly_core::{AppError, ErrorCode};
 use tauri::WebviewWindow;
+#[cfg(target_os = "windows")]
 use xcap::Monitor;
 
 #[cfg(windows)]
@@ -57,10 +58,16 @@ fn recognize_windows(image: &OcrImage) -> windows::core::Result<String> {
         .ok()?;
     }
 
-    // Local Windows.Media.Ocr, English profile. A missing OCR engine or
-    // language pack returns a WinRT error mapped to ErrorCode::Unavailable.
-    let language = Language::CreateLanguage(&HSTRING::from("en-US"))?;
-    let engine = OcrEngine::TryCreateFromLanguage(&language)?;
+    // Local Windows.Media.Ocr, English profile. Prefer en-US; if that language
+    // pack is missing, fall back to the user's installed OCR profile languages.
+    // A missing OCR engine/language pack returns a WinRT error mapped to
+    // ErrorCode::Unavailable by recognize().
+    let engine = match Language::CreateLanguage(&HSTRING::from("en-US"))
+        .and_then(|language| OcrEngine::TryCreateFromLanguage(&language))
+    {
+        Ok(engine) => engine,
+        Err(_) => OcrEngine::TryCreateFromUserProfileLanguages()?,
+    };
 
     // Windows.Media.Ocr wants Bgra8; convert RGBA -> BGRA in memory.
     let mut bgra = Vec::with_capacity(image.rgba.len());
@@ -89,12 +96,28 @@ fn platform_engine() -> Box<dyn ScreenOcrEngine> {
     Box::new(WindowsOcrEngine)
 }
 
-#[cfg(not(windows))]
-fn platform_engine() -> Box<dyn ScreenOcrEngine> {
-    Box::new(UnavailableOcrEngine::default())
+/// Same monitor geometry inputs as `capture_to_base64`: the overlay's outer
+/// rect when available, otherwise its current/primary monitor rect. The
+/// capture helper picks the monitor with the largest overlap.
+#[cfg(windows)]
+fn window_target_rect(window: &WebviewWindow) -> Option<(i32, i32, u32, u32)> {
+    if let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) {
+        return Some((position.x, position.y, size.width, size.height));
+    }
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .map(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            (position.x, position.y, size.width, size.height)
+        })
 }
 
 /// Capture the monitor under the overlay, in memory only.
+#[cfg(windows)]
 fn capture_monitor_image(target: Option<(i32, i32, u32, u32)>) -> Result<OcrImage, AppError> {
     let monitors = Monitor::all().map_err(|error| {
         AppError::new(
@@ -148,30 +171,41 @@ fn capture_monitor_image(target: Option<(i32, i32, u32, u32)>) -> Result<OcrImag
 pub async fn ocr_scan_screen(window: WebviewWindow) -> Result<OcrScanResult, AppError> {
     crate::command_auth::require_command_window(&window, "ocr_scan_screen")?;
 
-    let target = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten())
-        .map(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            (position.x, position.y, size.width, size.height)
-        });
+    // Windows-only v1: do not capture anything on other platforms; return the
+    // same typed Unavailable error the frontend maps to a clean message.
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        Err(AppError::new(
+            ErrorCode::Unavailable,
+            "Screen OCR is only available on Windows in this build",
+        ))
+    }
 
-    let image = tauri::async_runtime::spawn_blocking(move || capture_monitor_image(target))
+    #[cfg(target_os = "windows")]
+    {
+        // The overlay is visible and protected by WDA_EXCLUDEFROMCAPTURE (the
+        // existing stealth rule) whenever it is on screen; re-assert that before
+        // capturing so the overlay's own pixels stay out of the monitor image.
+        if window.is_visible().unwrap_or(false) {
+            crate::win_activation::set_capture_protection(&window, true);
+        }
+        let target = window_target_rect(&window);
+
+        let image = tauri::async_runtime::spawn_blocking(move || capture_monitor_image(target))
+            .await
+            .map_err(|error| {
+                AppError::new(
+                    ErrorCode::Internal,
+                    format!("OCR capture task failed: {error}"),
+                )
+            })??;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let engine = platform_engine();
+            run_screen_ocr(engine.as_ref(), &image)
+        })
         .await
-        .map_err(|error| {
-            AppError::new(
-                ErrorCode::Internal,
-                format!("OCR capture task failed: {error}"),
-            )
-        })??;
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let engine = platform_engine();
-        run_screen_ocr(engine.as_ref(), &image)
-    })
-    .await
-    .map_err(|error| AppError::new(ErrorCode::Internal, format!("OCR task failed: {error}")))?
+        .map_err(|error| AppError::new(ErrorCode::Internal, format!("OCR task failed: {error}")))?
+    }
 }
