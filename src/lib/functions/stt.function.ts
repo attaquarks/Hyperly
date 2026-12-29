@@ -2,9 +2,13 @@ import { blobToBase64 } from "./common.function.ts";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type { TYPE_PROVIDER } from "@/types";
 import { getSttProviderDefinition } from "../../config/stt.models";
-import { buildSttRequest, getSttVariable } from "../stt-request";
+import {
+  resolveSttSelection,
+  STREAMING_ONLY_STT_PROVIDER_IDS,
+  stripLegacySttVariables,
+  getSttVariable,
+} from "../stt-request";
 import { filterSecretVariables } from "../secret-variables.ts";
-import { buildCurlBatchProfile } from "../stt-profile.ts";
 import {
   sttTranscribeBatch,
   sttCancelBatch,
@@ -47,9 +51,6 @@ const failed = (message: string): SttResult => ({ status: "error", message });
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Kept as a named export for guards/tests of legacy curl conversion. */
-export const buildCurlProfile = buildCurlBatchProfile;
-
 export async function fetchSTT(params: STTParams): Promise<SttResult> {
   const { provider, selectedProvider, audio, signal, invokeImpl = tauriInvoke } =
     params;
@@ -81,13 +82,26 @@ export async function fetchSTT(params: STTParams): Promise<SttResult> {
     let transliterateOutput = false;
 
     if (isBuiltIn) {
-      // Built-in registry validation happens here (including refusing batch on
-      // streaming-only providers). Only non-secret variables are forwarded;
-      // Rust injects the keychain secret bound to the built-in origin.
-      const built = buildSttRequest(provider, selectedProvider.variables);
-      if (!built.ok) return failed(built.error);
+      // Registry validation happens here (model/language/advanced params,
+      // including refusing batch on streaming-only providers). Only
+      // non-secret variables are forwarded; Rust injects the keychain secret
+      // bound to the built-in origin and owns the request.
+      const resolved = resolveSttSelection(provider, selectedProvider.variables);
+      if (!resolved.ok) return failed(resolved.error);
+      if (
+        (STREAMING_ONLY_STT_PROVIDER_IDS as readonly string[]).includes(
+          provider.id
+        )
+      ) {
+        const definition = getSttProviderDefinition(provider.id);
+        return failed(
+          `${definition?.displayName ?? provider.id} uses streaming transcription only; batch requests are disabled.`
+        );
+      }
       transliterateOutput = true;
-      const variables = filterSecretVariables(selectedProvider.variables);
+      const variables = stripLegacySttVariables(
+        filterSecretVariables(selectedProvider.variables)
+      );
       const prompt = getSttVariable(selectedProvider.variables, "stt_prompt");
       if (prompt) variables.prompt = prompt;
       request = {

@@ -8,12 +8,14 @@
 // rejected) and covered by Rust url_policy/gateway tests.
 //
 // THIS SCRIPT asserts, on the real tree:
-//   A. the AI/vision provider request paths delegate to the Rust gateway (no
-//      plugin-http/tauriFetch or legacy curl runtime in the WebView);
-//   B. the Rust URL policy still allows loopback BYOM ports and private HTTP
-//      only with opt-in (CAPABILITY grants are owned by SEC01/m/45, so this
-//      guard does not require or forbid any plugin-http capability here).
-import { readFileSync } from "node:fs";
+//   A. the AI/vision/STT provider request paths delegate to the Rust gateway /
+//      STT service (no plugin-http/tauriFetch or legacy curl runtime in the
+//      WebView, and no runtime TS imports @tauri-apps/plugin-http);
+//   B. the Rust URL policy and STT modules keep loopback BYOM ports reachable
+//      while rejecting public plaintext/userinfo/non-loopback ws (CAPABILITY
+//      grants are owned by SEC01/m/45, so this guard does not require or
+//      forbid any plugin-http capability here).
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,10 +41,58 @@ const assert = (condition: boolean, message: string): void => {
 const stt = read("src/lib/functions/stt.function.ts");
 assert(
   /sttTranscribeBatch\(/.test(stt) &&
+    /sttCancelBatch\(/.test(stt) &&
     /@\/lib\/rust\/stt/.test(stt) &&
+    /resolveSttSelection\(/.test(stt) &&
     !/@tauri-apps\/plugin-http/.test(stt) &&
-    !/tauriFetch/.test(stt),
-  "stt.function.ts: STT requests must delegate to the Rust STT service (stt_transcribe_batch), not plugin-http"
+    !/tauriFetch/.test(stt) &&
+    !/curl2Json|curl-to-json|buildSttRequest|buildCurlProfile/.test(stt),
+  "stt.function.ts: STT requests must delegate to the Rust STT service (stt_transcribe_batch), not plugin-http/legacy curl runtime"
+);
+const sttRequest = read("src/lib/stt-request.ts");
+assert(
+  /resolveSttSelection/.test(sttRequest) &&
+    !/buildSttRequest|curlFromLines|@tauri-apps\/plugin-http|tauriFetch/.test(
+      sttRequest
+    ),
+  "stt-request.ts: config-time selection helpers only (no runtime curl/request builder)"
+);
+const sttProfile = read("src/lib/stt-profile.ts");
+assert(
+  /buildSttProviderSaveInput/.test(sttProfile) &&
+    !/curl2Json|curl-to-json|buildCurlBatchProfile/.test(sttProfile),
+  "stt-profile.ts: structured save mapping only (no legacy curl parser)"
+);
+const walk = (relDir: string): string[] => {
+  const out: string[] = [];
+  const visit = (rel: string): void => {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(resolvePath(ROOT, rel));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const child = `${rel}/${entry}`;
+      let isDir = false;
+      try {
+        isDir = statSync(resolvePath(ROOT, child)).isDirectory();
+      } catch {
+        continue;
+      }
+      if (isDir) visit(child);
+      else if (/\.(ts|tsx)$/.test(child)) out.push(child);
+    }
+  };
+  visit(relDir);
+  return out;
+};
+const pluginHttpImporters = walk("src").filter((file) =>
+  /from\s+["']@tauri-apps\/plugin-http["']/.test(read(file))
+);
+assert(
+  pluginHttpImporters.length === 0,
+  `no runtime TS file may import @tauri-apps/plugin-http (found: ${pluginHttpImporters.join(", ")})`
 );
 const ai = read("src/lib/functions/ai-response.function.ts");
 assert(
@@ -87,6 +137,40 @@ assert(
   /UrlPolicy::strict\(\)/.test(gateway) && /UrlPolicy::strict\(\)/.test(models),
   "Rust AI gateway/models: outbound requests must enforce the Rust URL policy"
 );
+const sttBatch = read("src-tauri/app-core/src/stt/batch.rs");
+const sttStream = read("src-tauri/app-core/src/stt/stream.rs");
+const sttMod = read("src-tauri/app-core/src/stt/mod.rs");
+const sttCommands = read("src-tauri/src/stt_commands.rs");
+assert(
+  /pub fn from_profile\(/.test(sttBatch) &&
+    /validate_url\(&url, UrlPolicy::strict\(\)\)/.test(sttBatch) &&
+    /pub fn builtin_batch_config\(/.test(sttBatch) &&
+    /pub async fn execute_batch\(/.test(sttBatch) &&
+    /json_profile_renders_template_and_path_and_rejects_bad_urls\(/.test(
+      sttBatch
+    ) &&
+    /http:\/\/127\.0\.0\.1:9000\/stt/.test(sttBatch) &&
+    /http:\/\/api\.example\.com\/stt/.test(sttBatch) &&
+    /pub fn validate_stream_url\(/.test(sttStream) &&
+    /custom_draft_round_trips_wire_config_and_enforces_url_policy\(/.test(
+      sttStream
+    ) &&
+    /ws:\/\/localhost:9000\/ws/.test(sttStream) &&
+    /ws:\/\/api\.example\.com\/ws/.test(sttStream) &&
+    /wss:\/\/user:pw@api\.example\.com\/ws/.test(sttStream),
+  "Rust STT batch/stream: outbound requests must enforce strict URL policy (loopback HTTP/ws allowed, public plaintext/userinfo rejected)"
+);
+assert(
+  /pub fn validate_loopback_endpoint_override\(/.test(sttMod) &&
+    /fn endpoint_override_allows_only_loopback_http_or_https\(/.test(sttMod) &&
+    /fn stored_key_override_is_rejected_and_transient_key_loopback_allowed\(/.test(
+      sttMod
+    ) &&
+    /stt_transcribe_batch/.test(sttCommands) &&
+    /resolve_saved_batch_config\(/.test(sttCommands) &&
+    /validate_stream_url\(/.test(sttCommands),
+  "Rust STT loopback endpoint override/key binding and command resolution invariants missing"
+);
 
 if (failures.length > 0) {
   console.error(`FAIL - BYOM scope invariants broken (${failures.length}):`);
@@ -95,7 +179,7 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "PASS - BYOM connectivity: AI/vision requests route through the Rust gateway\n" +
-    "       and Rust url_policy/gateway tests keep loopback BYOM ports reachable\n" +
-    "       with private/LAN HTTP opt-in (SEC01 owns capability grants)."
+  "PASS - BYOM connectivity: AI/vision/STT requests route through Rust only\n" +
+    "       and Rust url_policy/STT tests keep loopback BYOM ports reachable\n" +
+    "       while rejecting public plaintext/userinfo/non-loopback ws."
 );

@@ -387,32 +387,43 @@ console.log("\nB. the provider contracts");
 }
 
 {
-  // m/33 deferred fix: the legacy curl-template converter must isolate the
-  // {{AUDIO}} field into audioField (never send the placeholder as text) and
-  // skip header/empty form fields, returning a structured batch profile.
-  const dataFile = formProvider({
+  // Structured custom batch profiles carry the audio field/extra fields to
+  // Rust without a legacy curl-template converter in the WebView.
+  const sttProfile = await import("../src/lib/stt-profile.ts");
+  const customUi = {
     id: "test-data-file",
-    curl: `curl -X POST "https://api.example.com/jobs" \
-      -H "Authorization: Bearer {{API_KEY}}" \
-      -F "data_file={{AUDIO}}" \
-      -F 'config={"type": "transcription", "transcription_config": {"language": "en"}}' \
-      -F "empty=" \
-      -F "Authorization: Bearer {{API_KEY}}"`,
+    name: "Data file custom",
+    isCustom: true,
+    curl: "",
+    responseContentPath: "text",
+    streaming: false,
+    customStt: {
+      autoDetectLanguage: false,
+      batch: {
+        ...sttProfile.DEFAULT_STT_BATCH_SETTINGS,
+        enabled: true,
+        url: "https://api.example.com/jobs",
+        model: "whisper-1",
+        bodyType: "multipart",
+        audioField: "data_file",
+        extraFields:
+          'config={"type":"transcription"}; model={{MODEL}}',
+      },
+    },
+  };
+  const saved = sttProfile.buildSttProviderSaveInput(customUi, {
+    api_key: "k",
+    model: "whisper-1",
   });
-  const custom = (await import("../src/lib/functions/stt.function.ts"))
-    .buildCurlProfile(dataFile, {
-      api_key: "k",
-      model: "whisper-1",
-    });
   check(
-    "the {{AUDIO}} field becomes custom.audioField and is never sent as text",
-    custom.bodyType === "multipart" &&
-      custom.audioField === "data_file" &&
-      !String(custom.extraFields ?? "").includes("{{AUDIO}}") &&
-      String(custom.extraFields ?? "").includes("config=") &&
-      !/authorization/i.test(String(custom.extraFields ?? "")) &&
-      !/empty=/.test(String(custom.extraFields ?? "")),
-    () => `custom=${JSON.stringify(custom)}`
+    "the structured custom batch profile keeps its {{AUDIO}} field out of extraFields",
+    saved.profile.bodyType === "multipart" &&
+      saved.profile.audioField === "data_file" &&
+      !String(saved.profile.extraFields ?? "").includes("{{AUDIO}}") &&
+      String(saved.profile.extraFields ?? "").includes("config=") &&
+      !/authorization/i.test(String(saved.profile.extraFields ?? "")) &&
+      !/empty=/.test(String(saved.profile.extraFields ?? "")),
+    () => `profile=${JSON.stringify(saved.profile)}`
   );
 }
 
@@ -775,6 +786,51 @@ check(
   "stt does not select the CORS-bound browser client",
   !/includes\("http"\)\s*\?\s*fetch\s*:\s*tauriFetch/.test(stripComments(sttSource)),
   () => "the CORS-bound browser client is still selected for http(s)"
+);
+check(
+  "stt adapter routes through Rust commands with no legacy curl/HTTP runtime",
+  /sttTranscribeBatch\(/.test(stripComments(sttSource)) &&
+    /sttCancelBatch\(/.test(stripComments(sttSource)) &&
+    !/plugin-http|tauriFetch|curl2Json|curl-to-json|buildSttRequest|buildCurlProfile/.test(
+      stripComments(sttSource)
+    ),
+  () => "STT adapter still contains legacy WebView networking/curl code"
+);
+const sttRequestSource = readSource("src/lib/stt-request.ts");
+const sttProfileSource = readSource("src/lib/stt-profile.ts");
+check(
+  "STT config helpers carry no runtime request builder or curl parser",
+  !/buildSttRequest|curlFromLines|curl2Json|curl-to-json|buildCurlBatchProfile/.test(
+    stripComments(sttRequestSource) + stripComments(sttProfileSource)
+  ),
+  () => "legacy STT curl/request builder remains in the WebView"
+);
+const rustSttCommands = readSource("src-tauri/src/stt_commands.rs");
+const rustSttMod = readSource("src-tauri/app-core/src/stt/mod.rs");
+const rustSttBatch = readSource("src-tauri/app-core/src/stt/batch.rs");
+check(
+  "Rust STT returns typed SttResult errors and maps provider failures away from text",
+  /pub enum SttResult/.test(rustSttMod) &&
+    /#\[serde\(tag = "status", rename_all = "snake_case"\)\]/.test(
+      rustSttMod
+    ) &&
+    /pub async fn stt_transcribe_batch\([\s\S]*?\) -> Result<SttResult, AppError>/.test(
+      rustSttCommands
+    ) &&
+    /pub async fn execute_batch\([\s\S]*?\) -> Result<SttResult, AppError>/.test(
+      rustSttBatch
+    ) &&
+    /SttResult::error\(/.test(rustSttBatch) &&
+    /fn errors_are_typed_redacted_and_cancel_short_circuits\(/.test(
+      rustSttBatch
+    ) &&
+    /fn config_validation_errors_and_echoed_request_errors_redact_stt_secrets\(/.test(
+      rustSttBatch
+    ) &&
+    /if \(result\.status === "ok"\)/.test(stripComments(sttSource)) &&
+    /return failed\(message\)/.test(stripComments(sttSource)) &&
+    !/ok\(\s*result\.message\s*\)/.test(stripComments(sttSource)),
+  () => "Rust STT typed-error boundary or TS error mapping regressed"
 );
 for (const [name, source] of [
   ["ai-response", aiSource],

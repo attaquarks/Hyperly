@@ -108,18 +108,20 @@ describe("STT service (STT01/H01)", () => {
     } catch {
       // Best-effort cleanup; the marker only affects a re-run.
     }
-    try {
-      await focusDashboardWindow();
-      const chatsNav = await $(
-        '//button[contains(normalize-space(.), "Chats")]'
-      );
-      if (await chatsNav.isExisting()) {
-        await chatsNav.click();
-        await browser.pause(400);
+    // Leave the dashboard on /chats so later specs can identify the overlay.
+    await focusDashboardWindow();
+    const chatsNav = await $(
+      '//button[contains(normalize-space(.), "Chats")]'
+    );
+    await chatsNav.waitForExist({ timeout: 30_000 });
+    await chatsNav.click();
+    await browser.waitUntil(
+      async () => String(await browser.getUrl()).includes("/chats"),
+      {
+        timeout: 15_000,
+        timeoutMsg: "dashboard did not return to /chats after stt-service",
       }
-    } catch {
-      // Best-effort cleanup.
-    }
+    );
   });
 
   it("transcribes through the built-in groq multipart request and returns a typed SttResult", async () => {

@@ -20,7 +20,7 @@
 // Run with: node --experimental-strip-types scripts/stt-config-check.ts
 
 import { register } from "node:module";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -541,76 +541,55 @@ await rejectsBeforeNetwork(
   );
 }
 
-// --- Deferred m/33 curl-profile conversion notes ---
+// --- Built-in Groq save profile is generated from structured config ---
 {
-  const formProfile = sttFunction.buildCurlProfile(
-    {
-      id: "legacy-form",
-      curl: `curl -X POST "https://api.example.com/stt" \
-        -H "Authorization: Bearer {{API_KEY}}" \
-        -F "file={{AUDIO}}" \
-        -F "model={{MODEL}}" \
-        -F "Authorization: Bearer {{API_KEY}}" \
-        -F "empty="`,
-      responseContentPath: "text",
-    },
-    { api_key: "legacy-key", model: "m1" }
-  );
+  const saved = sttProfile.buildSttProviderSaveInput(providerById("groq"), {
+    model: "whisper-large-v3",
+    stt_language_mode: "single",
+    stt_language: "en",
+    prompt: "product names",
+  });
+  const fields = String(saved.profile.extraFields ?? "");
   check(
-    "buildCurlProfile skips empty and header-colliding form fields",
-    formProfile.bodyType === "multipart" &&
-      formProfile.audioField === "file" &&
-      formProfile.apiKey === "legacy-key" &&
-      String(formProfile.extraFields).includes("model=m1") &&
-      !/authorization/i.test(String(formProfile.extraFields)) &&
-      !/empty=/.test(String(formProfile.extraFields)),
-    () => `profile=${JSON.stringify(formProfile)}`
+    "Groq save profile maps to the structured multipart endpoint without curl parsing",
+    saved.profile.url === "https://api.groq.com/openai/v1/audio/transcriptions" &&
+      saved.profile.authType === "header" &&
+      saved.profile.authHeader === "Authorization" &&
+      saved.profile.authPrefix === "Bearer" &&
+      saved.profile.bodyType === "multipart" &&
+      saved.profile.audioField === "file" &&
+      saved.profile.model === "whisper-large-v3" &&
+      saved.profile.language === "en" &&
+      saved.profile.prompt === "product names" &&
+      fields.includes("model={{MODEL}}") &&
+      fields.includes("language={{LANGUAGE}}") &&
+      fields.includes("prompt={{PROMPT}}") &&
+      fields.includes("response_format=text") &&
+      saved.stream == null,
+    () => `saved=${JSON.stringify(saved)}`
   );
-
-  const queryProfile = sttFunction.buildCurlProfile(
-    {
-      id: "legacy-query",
-      curl: `curl -X POST "https://api.example.com/stt?api_key={{API_KEY}}&model={{MODEL}}" \
-        -H "Content-Type: application/json" \
-        -d '{"audio":"{{AUDIO_BASE64}}"}'`,
-      responseContentPath: "text",
-    },
-    { api_key: "query-secret", model: "m2" }
-  );
+  const auto = sttProfile.buildSttProviderSaveInput(providerById("groq"), {
+    model: "whisper-large-v3-turbo",
+    stt_language_mode: "auto",
+  });
   check(
-    "buildCurlProfile strips a query-auth key into structured auth fields",
-    queryProfile.authType === "query" &&
-      queryProfile.authHeader === "api_key" &&
-      queryProfile.apiKey === "query-secret" &&
-      !String(queryProfile.url).includes("query-secret") &&
-      !String(queryProfile.url).includes("api_key") &&
-      String(queryProfile.url).includes("model=m2"),
-    () => `profile=${JSON.stringify(queryProfile)}`
-  );
-
-  const paramsProfile = sttFunction.buildCurlProfile(
-    {
-      id: "legacy-params",
-      curl: `curl -X POST "wss://api.example.com/stt?foo={{MODEL}}&bar=baz" \
-        -F "file={{AUDIO}}"`,
-      responseContentPath: "text",
-    },
-    { model: "m3" }
-  );
-  check(
-    "buildCurlProfile falls back to curl params when no raw http(s) URL is present",
-    paramsProfile.bodyType === "multipart" &&
-      paramsProfile.audioField === "file" &&
-      String(paramsProfile.url).includes("foo=m3") &&
-      String(paramsProfile.url).includes("bar=baz"),
-    () => `profile=${JSON.stringify(paramsProfile)}`
+    "Groq auto save omits the language form field",
+    !String(auto.profile.extraFields ?? "").includes("language=") &&
+      auto.profile.language === undefined,
+    () => `profile=${JSON.stringify(auto.profile)}`
   );
 }
 
 {
-  // Legacy hint/multilingual variables are silently ignored, never emitted.
-  const result = sttRequest.buildSttRequest(providerById("groq"), {
-    api_key: "k",
+  // Legacy hint/multilingual variables are dropped before the Rust call.
+  const { result, calls } = await runFetch("groq", {
+    model: "whisper-large-v3",
+    stt_language_mode: "auto",
+    stt_language_hints: "en,ur",
+    stt_multilingual_mode: "true",
+  });
+  const request = calls[0]?.args?.request;
+  const selection = sttRequest.resolveSttSelection(providerById("groq"), {
     model: "whisper-large-v3",
     stt_language_mode: "auto",
     stt_language_hints: "en,ur",
@@ -618,10 +597,11 @@ await rejectsBeforeNetwork(
   });
   check(
     "legacy stt_language_hints / stt_multilingual_mode are ignored",
-    result.ok &&
-      !JSON.stringify(result.variables).includes("language_hints") &&
-      !JSON.stringify(result.variables).includes("multilingual_mode"),
-    () => `result=${JSON.stringify(result.ok ? result.variables : result)}`
+    result.status === "ok" &&
+      selection.ok &&
+      !JSON.stringify(request?.variables ?? {}).includes("language_hints") &&
+      !JSON.stringify(request?.variables ?? {}).includes("multilingual_mode"),
+    () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
   );
 }
 
@@ -1048,6 +1028,122 @@ console.log("=".repeat(72));
       `en=${englishQuestion} ur?=${urduQuestion} urStatement=${urduStatement} urOpener=${urduOpener}`
   );
 }
+
+console.log("=".repeat(72));
+console.log("F. Rust STT module owns request config/execution; legacy TS runtime removed");
+console.log("=".repeat(72));
+
+const readSource = (rel: string): string =>
+  readFileSync(resolvePath(ROOT, rel), "utf8");
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+const sttRequestSource = stripComments(readSource("src/lib/stt-request.ts"));
+const sttFunctionSource = stripComments(
+  readSource("src/lib/functions/stt.function.ts")
+);
+const sttProfileSource = stripComments(readSource("src/lib/stt-profile.ts"));
+check(
+  "stt-request.ts is config-only selection helpers (no curl builder/runtime request)",
+  /export const resolveSttSelection/.test(sttRequestSource) &&
+    /export const stripLegacySttVariables/.test(sttRequestSource) &&
+    !/buildSttRequest|curlFromLines|plugin-http|tauriFetch/.test(
+      sttRequestSource
+    ),
+  () => "stt-request.ts still contains a runtime curl/request builder"
+);
+check(
+  "stt.function.ts delegates to the Rust command layer with no legacy curl runtime",
+  /sttTranscribeBatch\(/.test(sttFunctionSource) &&
+    /sttCancelBatch\(/.test(sttFunctionSource) &&
+    /resolveSttSelection\(/.test(sttFunctionSource) &&
+    /filterSecretVariables\(/.test(sttFunctionSource) &&
+    !/buildSttRequest|buildCurlProfile|curl2Json|curl-to-json|@tauri-apps\/plugin-http|tauriFetch/.test(
+      sttFunctionSource
+    ),
+  () => "stt.function.ts still carries legacy curl/HTTP runtime code"
+);
+check(
+  "stt-profile.ts uses structured profiles only (no curl parsing)",
+  /buildSttProviderSaveInput/.test(sttProfileSource) &&
+    /buildBuiltinBatchProfile/.test(sttProfileSource) &&
+    !/curl2Json|curl-to-json|buildCurlBatchProfile/.test(sttProfileSource),
+  () => "stt-profile.ts still parses legacy curl templates"
+);
+const rustBatchSource = readSource("src-tauri/app-core/src/stt/batch.rs");
+const rustModSource = readSource("src-tauri/app-core/src/stt/mod.rs");
+const rustStreamSource = readSource("src-tauri/app-core/src/stt/stream.rs");
+const rustLegacySource = readSource("src-tauri/app-core/src/stt/legacy.rs");
+const rustSttCommands = readSource("src-tauri/src/stt_commands.rs");
+const rustLibSource = readSource("src-tauri/src/lib.rs");
+const rustSttLib = stripComments(readSource("src/lib/rust/stt.ts"));
+check(
+  "Rust batch module owns built-in Groq parity, profile validation, execution and redaction",
+  /pub fn builtin_batch_config\(/.test(rustBatchSource) &&
+    /pub fn from_profile\(/.test(rustBatchSource) &&
+    /validate_url\(&url, UrlPolicy::strict\(\)\)/.test(rustBatchSource) &&
+    /pub async fn execute_batch\(/.test(rustBatchSource) &&
+    /SttResult::error\(/.test(rustBatchSource) &&
+    /fn builtin_groq_parity_and_streaming_only_refusal\(/.test(
+      rustBatchSource
+    ) &&
+    /fn multipart_profile_builds_headers_fields_and_response_spec\(/.test(
+      rustBatchSource
+    ) &&
+    /fn json_profile_renders_template_and_path_and_rejects_bad_urls\(/.test(
+      rustBatchSource
+    ) &&
+    /fn executes_multipart_json_and_binary_against_loopback_mock\(/.test(
+      rustBatchSource
+    ) &&
+    /fn errors_are_typed_redacted_and_cancel_short_circuits\(/.test(
+      rustBatchSource
+    ) &&
+    /fn config_validation_errors_and_echoed_request_errors_redact_stt_secrets\(/.test(
+      rustBatchSource
+    ) &&
+    /http:\/\/127\.0\.0\.1:9000\/stt/.test(rustBatchSource),
+  () => "Rust batch config/executor tests or URL policy anchors are missing"
+);
+check(
+  "Rust STT module pins typed results, loopback endpoint overrides and streaming URL policy",
+  /#\[serde\(tag = "status", rename_all = "snake_case"\)\]/.test(
+    rustModSource
+  ) &&
+    /pub enum SttResult/.test(rustModSource) &&
+    /pub fn validate_loopback_endpoint_override\(/.test(rustModSource) &&
+    /fn endpoint_override_allows_only_loopback_http_or_https\(/.test(
+      rustModSource
+    ) &&
+    /fn stored_key_override_is_rejected_and_transient_key_loopback_allowed\(/.test(
+      rustModSource
+    ) &&
+    /pub fn validate_stream_url\(/.test(rustStreamSource) &&
+    /fn six_builtin_streaming_providers_match_registry_protocols\(/.test(
+      rustStreamSource
+    ) &&
+    /fn custom_draft_round_trips_wire_config_and_enforces_url_policy\(/.test(
+      rustStreamSource
+    ) &&
+    /ws:\/\/localhost:9000\/ws/.test(rustStreamSource) &&
+    /fn scrub_query_params_handles_non_first_pairs_and_preserves_structure\(/.test(
+      rustLegacySource
+    ),
+  () => "Rust STT module/stream/legacy tests or anchors are missing"
+);
+check(
+  "Tauri STT command wrappers and command layer drive Rust batch/stream/provider commands",
+  ["stt_transcribe_batch", "stt_cancel_batch", "stt_provider_save", "configure_stt_streaming"].every(
+    (command) => rustSttLib.includes(command)
+  ) &&
+    /pub async fn stt_transcribe_batch\(/.test(rustSttCommands) &&
+    /pub async fn stt_cancel_batch\(/.test(rustSttCommands) &&
+    /pub async fn stt_provider_save\(/.test(rustSttCommands) &&
+    /resolve_batch_request\(/.test(rustSttCommands) &&
+    /run_batch_with_cancel\(/.test(rustSttCommands) &&
+    /async fn configure_stt_streaming\(/.test(rustLibSource) &&
+    /resolve_stream_config_for_command\(/.test(rustLibSource),
+  () => "STT TS wrappers/commands no longer map to the Rust command layer"
+);
 
 console.log("=".repeat(72));
 if (failures.length === 0) {
