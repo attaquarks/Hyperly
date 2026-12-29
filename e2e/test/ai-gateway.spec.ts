@@ -609,6 +609,7 @@ const chatViaChannel = async (args: {
   }, args);
 
 describe("AI gateway service E2E (AI03 slice 2)", () => {
+  const KEY = "e2e-gateway-key";
   const providerId = uniqueId("e2e-ai-gateway");
   let server: MockProviderServer;
 
