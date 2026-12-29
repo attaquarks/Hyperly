@@ -60,8 +60,14 @@ and the capture engine never starts on its own.
   stream over WebSockets (shared by Ask and Listen), with auto or a specific
   language; Groq Whisper is the one explicit batch provider. No silent fallback.
 - **Private by architecture** — chats, meetings, transcripts and files live in a
-  local SQLite database on your machine; provider keys stay in local settings.
-  There is no Hyperly cloud, and nothing you write trains anything.
+  local SQLite database on your machine, accessed only through the Rust backend.
+  The Rust provider store keeps API keys in the OS credential store (Windows
+  Credential Manager, macOS Keychain, Linux Secret Service) with origin binding
+  and fail-closed behaviour when the store is unavailable. The final frontend
+  cutover to the Rust AI/STT commands (AI03/STT02) and removal of the legacy
+  plugin-http/localStorage paths are pending before the V01 release gate; see
+  [SECURITY.md](./SECURITY.md). There is no Hyperly cloud, and nothing you write
+  trains anything.
 - **Keyboard-first** — global hotkeys summon it from inside any app (table below),
   and single keys scroll the answer or transcript once the overlay has focus.
 - **Everything else** — light and dark themes, a relay panel with searchable
@@ -122,7 +128,10 @@ npm run guards      # full regression-guard suite (needs Node >= 22.6)
 npx tsc --noEmit    # type-check
 ```
 
-CI runs both of those plus `cargo check`. All three green = the checkout is sound.
+CI runs `npm run build` (`tsc` + Vite), `npm run guards`, `cargo check` and
+`cargo test -p hyperly-core`. The Desktop E2E workflow additionally runs the
+`streaming-stt` crate tests, the Rust unit tests, and the WDIO suite against both
+the embedded bundle and the Vite dev-server mode.
 
 ### 6. Build an installer
 
@@ -161,14 +170,75 @@ No account is needed, and there is no auto-updater — new builds appear on Rele
 
 ---
 
+## Architecture
+
+Hyperly is a React/TypeScript WebView over a Rust core with a thin Tauri command
+layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
+
+- **WebView UI (`src/`)** — React pages, hooks and contexts. Rust-backed state
+  is reached through typed command wrappers under `src/lib/rust/` (SQLite
+  repositories, STT and OCR; additional wrappers land with the settings/AI/STT
+  cutovers). Runtime TypeScript never opens SQLite: `@tauri-apps/plugin-sql` is
+  removed from the JS dependencies and neither capability file grants `sql:*`
+  (`scripts/rust-boundary-check.ts`).
+- **Tauri command layer (`src-tauri/src/`)** — window and capture lifecycle,
+  shortcuts, command authorization (`command_auth.rs` +
+  `hyperly_core::command_auth`), the Rust-owned external-link opener, AI/STT
+  commands, the OCR command, and registration of `tauri-plugin-sql` that owns
+  the SQLite preload and migrations. Rust repositories borrow the plugin's pool;
+  the WebView only sees Rust commands.
+- **Tauri-free domain crate (`src-tauri/app-core/`, crate `hyperly-core`)** —
+  errors, URL/redirect policy, redaction, SSE/JSON-path/template primitives,
+  provider/STT registries, SQLite repositories (conversations, messages,
+  prompts, settings, transcripts, providers), secret-store and origin-binding
+  abstractions, and AI/STT/OCR core logic. It has no Tauri dependency, so
+  `cargo test -p hyperly-core` runs without WebView2. `streaming-stt/` is a
+  second Tauri-free workspace crate for the WebSocket STT engine.
+- **Persistence, settings and legacy import** — local SQLite holds
+  conversations, messages, prompts, provider metadata and durable transcript
+  events/dead-letter audio. Non-secret settings live in the Rust settings store
+  (`app_settings`) and migrate once through a versioned, transactional
+  `state_import_legacy` import. The Rust provider store keeps provider secrets in
+  the OS credential store, with origin binding and fail-closed behaviour; only
+  non-secret provider variables and masked metadata leave Rust. The legacy UI
+  cutover to that store is pending (see below).
+- **Window-scoped command authorization** — protected commands are allowlisted
+  by exact window label: `main` and `dashboard` may invoke database, settings,
+  provider, OCR and external-open commands; `history-wing` may only list
+  conversations; `library-wing`, capture overlays and unknown labels are denied.
+  The SEC01 final pass (R6 remainder) extends this policy to the remaining
+  AI/STT/network and capture commands and adds a drift guard over
+  `generate_handler![]`.
+- **Verification** — `npm run guards` auto-discovers every
+  `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.
+  settings/transcripts/provider state, retention, URL policy, redaction). The
+  `e2e/` WDIO suite drives the real Tauri app against both the embedded bundle
+  and the Vite dev server in CI. Decision records live in
+  [`docs/decisions/`](./docs/decisions/).
+
+> **V01 pending (not yet claimed complete):** the final frontend cutover to the
+> Rust AI/STT cache/gateway/keychain commands (AI03 slice 2, STT02 slice 2b),
+> SEC01 remainder window authorization plus removal of the legacy
+> `http:default` capability and broad CSP `connect-src`, and the legacy-import
+> / origin-binding hardening findings R1/R2/R3 are tracked for the V01 release
+> pass. Until they land, legacy TypeScript AI/STT flows still use
+> `@tauri-apps/plugin-http` and old localStorage provider maps, and the
+> capability/CSP grant is not final. See [SECURITY.md](./SECURITY.md).
+
+---
+
 ## Repository layout
 
 | Path | What it holds |
 |---|---|
-| `src/` | React + TypeScript frontend (overlay, dashboard, settings) |
-| `src-tauri/` | Rust backend — audio capture, VAD loop, windows, SQLite |
+| `src/` | React + TypeScript frontend (overlay, dashboard, settings) and `src/lib/rust/` command wrappers |
+| `src-tauri/src/` | Tauri command layer — windows, capture, shortcuts, command authz, SQLite registration, AI/STT/OCR commands |
+| `src-tauri/app-core/` | `hyperly-core` Tauri-free crate — domain primitives, repositories, secrets, AI/STT/OCR/retention core |
+| `src-tauri/streaming-stt/` | Tauri-free WebSocket streaming-STT engine crate |
 | `scripts/` | Regression guards behind `npm run guards` |
+| `e2e/` | WDIO desktop end-to-end suite (embedded bundle + dev-server mode) |
 | `public/vad/` | Bundled speech runtime (Silero VAD, ONNX runtime, worklet) |
+| `docs/decisions/` | Short architecture decision records |
 | `BUILD.md` | Toolchain setup and troubleshooting |
 
 ---
@@ -200,5 +270,3 @@ Hyperly. If you fork it, pick your own name and identifiers (`productName` and
 - **Repository:** [github.com/attaquarks/Hyperly](https://github.com/attaquarks/Hyperly)
 - **Issues:** [GitHub Issues](https://github.com/attaquarks/Hyperly/issues)
 - **Releases:** [GitHub Releases](https://github.com/attaquarks/Hyperly/releases)
-
-4. **Then** — Listen → *Start*, or focus the Ask panel and press *Space*.
