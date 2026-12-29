@@ -386,6 +386,16 @@ check(
     /builtin_stream_url\.as_deref\(\) != Some\(url\)/.test(rustStt)
 );
 check(
+  "saved built-in streaming rows resolve through the registry builder (HTTPS registry endpoints), not ws-only draft validation",
+  /fn builtin_stream_variables\(/.test(rustStt) &&
+    /builtin_stream_variables\(&row\.variables, draft\.as_ref\(\)\)/.test(
+      rustStt
+    ) &&
+    /resolve_stream_config\(Some\(provider_id\), &variables, secret\.as_deref\(\), None\)/.test(
+      rustStt
+    )
+);
+check(
   "legacy STT import writes the marker only on a complete import and migrates built-in STT rows",
   /let complete = skipped\.is_empty\(\) && needs_reentry\.is_empty\(\)/.test(
     rustLegacy
