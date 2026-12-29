@@ -12,22 +12,20 @@
 // A second, invisible source (the legacy SYSTEM_AUDIO_CONTEXT override, whose UI
 // no longer exists) could silently replace the prompt with old text.
 //
-// THIS SCRIPT ENFORCES
-//   1. the composition contract, driven through the REAL pure composer:
-//      personal context FIRST, then the base prompt, then the response-style
-//      length prompt, then language, then markdown rules;
-//   2. every response-length option actually contributes its prompt;
+// THIS SCRIPT ENFORCES (Rust composer owns the AI request path after AI04)
+//   1. the Rust prompt composer contract: personal context FIRST, then the
+//      base prompt, then response length, language, markdown rules;
+//   2. every response-length option contributes its prompt (Rust tests);
 //   3. the dashboard edit PERSISTS the effective prompt to the Rust settings
 //      store (both keys) so the overlay updates live and a restart reads it;
 //   4. a sole prompt with no stored selection is auto-selected (edits apply);
 //   5. the overlay reloads on Rust settings-changed events;
 //   6. the legacy invisible override is gone from every Listen prompt site;
-//   7. request-time reads: the builder reads the Rust settings cache at CALL
-//      time (refreshed on every settings-changed event), and fetchAIResponse
-//      builds the prompt inside the request;
+//   7. request-time reads: Rust chat_start reads a fresh settings snapshot per
+//      request and composes via PromptComposer; fetchAIResponse forwards the
+//      base prompt + rawSystemPrompt flag (no TS composer/stale localStorage);
 //   8. the responses-page controls write the same Rust setting the request reads.
-//
-// Run with:  node scripts/context-freshness-check.ts
+//// Run with:  node scripts/context-freshness-check.ts
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -55,89 +53,68 @@ const expect = (cond: boolean, where: string, what: string): void => {
 };
 
 // ---------------------------------------------------------------------------
-// 1+2. The composition, through the real pure composer and the real options.
+// 1+2. The Rust prompt composer contract (F08/AI04 cutover).
 // ---------------------------------------------------------------------------
-const { composeEnhancedSystemPrompt } = await import(
-  "file://" + join(ROOT, "src/lib/system-prompt-composer.ts")
+const rustPrompt = read("src-tauri/app-core/src/ai/prompt.rs");
+const rustPresets = read("src-tauri/app-core/src/ai/presets.rs");
+const rustCommands = read("src-tauri/src/ai_commands.rs");
+
+expect(
+  /pub fn compose_enhanced_system_prompt/.test(rustPrompt) &&
+    /find_prompt\(&input\.length_prompts/.test(rustPrompt) &&
+    /find_prompt\(&input\.language_prompts/.test(rustPrompt) &&
+    /sections\.push\(input\.markdown_instructions/.test(rustPrompt),
+  "Rust prompt composer",
+  "the Rust composer must implement context + base + length + language + markdown"
 );
-const { RESPONSE_LENGTHS, LANGUAGES } = await import(
-  "file://" + join(ROOT, "src/lib/response-settings.constants.ts")
+
+const rustPromptOrder = [
+  "if !context.is_empty()",
+  "find_prompt(&input.length_prompts",
+  "find_prompt(&input.language_prompts",
+  "sections.push(input.markdown_instructions",
+].map((needle) => rustPrompt.indexOf(needle));
+expect(
+  rustPromptOrder.every((position) => position !== -1) &&
+    rustPromptOrder.every(
+      (position, index) => index === 0 || position > rustPromptOrder[index - 1]
+    ),
+  "Rust prompt composer order",
+  "personal context must be first, then response length, language, markdown"
 );
 
-const MARKDOWN = "MARKDOWN-RULES";
-const compose = (overrides: Record<string, unknown> = {}) =>
-  composeEnhancedSystemPrompt({
-    baseSystemPrompt: "BASE-PROMPT",
-    personalContext: "PERSONAL-CONTEXT",
-    contextEnabled: true,
-    settings: { responseLength: "medium", language: "english" },
-    lengthPrompts: RESPONSE_LENGTHS,
-    languagePrompts: LANGUAGES,
-    markdownInstructions: MARKDOWN,
-    ...overrides,
-  } as never);
+expect(
+  rustPrompt.includes("fn full_prompt_order_is_context_base_length_language_markdown") &&
+    rustPrompt.includes("fn every_response_length_option_selects_its_own_prompt") &&
+    rustPrompt.includes("fn every_language_option_selects_its_own_prompt") &&
+    rustPrompt.includes("fn disabled_or_blank_context_is_omitted") &&
+    rustPrompt.includes("fn composer_build_prompt_raw_bypasses_composition"),
+  "Rust prompt composer tests",
+  "Rust tests must cover ordering, every response length/language, disabled context and raw bypass"
+);
 
-{
-  const text = compose();
-  expect(
-    text.indexOf("PERSONAL-CONTEXT") === 0 &&
-      text.indexOf("PERSONAL-CONTEXT") < text.indexOf("BASE-PROMPT") &&
-      text.indexOf("BASE-PROMPT") < text.indexOf("MARKDOWN-RULES"),
-    "composer order",
-    "personal context first, then the base prompt, then the style rules"
-  );
-  const mediumPrompt = (
-    RESPONSE_LENGTHS as Array<{ id: string; prompt: string }>
-  ).find((option) => option.id === "medium")!.prompt;
-  expect(
-    text.includes(mediumPrompt),
-    "composer response length",
-    "the selected response-length prompt must be in the composed system prompt"
-  );
-  expect(
-    text.trim().endsWith(MARKDOWN),
-    "composer markdown last",
-    "formatting rules render last"
-  );
-  expect(
-    text.includes("Respond in English."),
-    "composer language",
-    "the selected language prompt must be included"
-  );
-}
+expect(
+  /include_str!\([^)]*prompt-presets\.json/.test(rustPresets) &&
+    /pub fn length_options/.test(rustPresets) &&
+    /pub fn language_options/.test(rustPresets) &&
+    /pub fn markdown_instructions/.test(rustPresets),
+  "Rust prompt presets",
+  "Rust must use the shared prompt-presets JSON for length/language/markdown"
+);
 
-{
-  // EVERY response-length option contributes its own prompt (the settings the
-  // user configures must actually reach the model).
-  for (const option of RESPONSE_LENGTHS as Array<{
-    id: string;
-    prompt: string;
-  }>) {
-    const text = compose({
-      settings: { responseLength: option.id, language: "english" },
-    });
-    expect(
-      text.includes(option.prompt),
-      `composer length:${option.id}`,
-      `responseLength "${option.id}" must inject its prompt`
-    );
-  }
-}
-
-{
-  const text = compose({ contextEnabled: false });
-  expect(
-    !text.includes("PERSONAL-CONTEXT") && text.includes("BASE-PROMPT"),
-    "composer context disabled",
-    "disabling the personal context must exclude it"
-  );
-  const emptyBase = compose({ baseSystemPrompt: "" });
-  expect(
-    emptyBase.startsWith("PERSONAL-CONTEXT"),
-    "composer empty base",
-    "with no base prompt the personal context stands alone (then style rules)"
-  );
-}
+expect(
+  /pub async fn chat_start\([\s\S]*?settings::settings_snapshot\(&pool\)\.await\?/.test(
+    rustCommands
+  ) &&
+    /PromptComposer::new\(/.test(rustCommands) &&
+    /presets::length_options\(\)/.test(rustCommands) &&
+    /presets::language_options\(\)/.test(rustCommands) &&
+    /presets::markdown_instructions\(\)/.test(rustCommands) &&
+    /request\.raw_system_prompt/.test(rustCommands) &&
+    /build_prompt\(&base_prompt, false\)/.test(rustCommands),
+  "ai_commands chat_start",
+  "chat_start must read settings fresh per request and compose via the Rust PromptComposer (honoring rawSystemPrompt)"
+);
 
 // ---------------------------------------------------------------------------
 // 3+4+5. Effective-prompt persistence and cross-window freshness.
@@ -205,23 +182,17 @@ expect(
 // 7. Request-time reads.
 // ---------------------------------------------------------------------------
 const requestModule = read("src/lib/functions/ai-response.function.ts");
-const builder = read("src/lib/system-prompt-builder.ts");
 expect(
-  /export async function\* fetchAIResponse[\s\S]*?buildEnhancedSystemPrompt\(systemPrompt\)/.test(
-    requestModule
-  ),
+  /chatStart\(/.test(requestModule) &&
+    /baseSystemPrompt: systemPrompt \?\? ""/.test(requestModule) &&
+    /rawSystemPrompt: rawSystemPrompt === true/.test(requestModule) &&
+    !/buildEnhancedSystemPrompt|system-prompt-builder|system-prompt-composer|getResponseSettings|getPersonalContext|safeLocalStorage|localStorage/.test(
+      requestModule
+    ) &&
+    !read("src/lib/system-prompt-builder.ts") &&
+    !read("src/lib/system-prompt-composer.ts"),
   "ai-response.function",
-  "the system prompt must be composed INSIDE the request (fresh per turn)"
-);
-expect(
-  /getResponseSettings\(\)/.test(builder) &&
-    /getPersonalContext\(\)/.test(builder) &&
-    /isInterviewContextEnabled\(\)/.test(builder) &&
-    /MARKDOWN_FORMATTING_INSTRUCTIONS/.test(builder) &&
-    /RESPONSE_LENGTHS/.test(builder) &&
-    /LANGUAGES/.test(builder),
-  "system-prompt-builder",
-  "every input must be read at call time from storage/config"
+  "fetchAIResponse must pass the base prompt + raw flag to Rust chat_start; no stale TS composer/localStorage prompt source"
 );
 
 // ---------------------------------------------------------------------------

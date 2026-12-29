@@ -78,6 +78,70 @@ fn content_is_isolated_from_variable_expansion() {
 }
 
 #[test]
+fn no_secret_placeholders_expand_in_user_content() {
+    let template = ProviderTemplate {
+        method: "POST".into(),
+        url: "https://api.example.com/v1/chat/completions".into(),
+        headers: BTreeMap::from([(
+            "Authorization".to_string(),
+            "Bearer {{API_KEY}}".to_string(),
+        )]),
+        body: Some(json!({
+            "model": "{{MODEL}}",
+            "messages": [
+                {"role": "system", "content": "{{SYSTEM_PROMPT}}"},
+                "{{HISTORY}}",
+                {"role": "user", "content": [
+                    {"type": "text", "text": "{{TEXT}}"},
+                    {"type": "image_url", "image_url": {"url": "{{IMAGE}}"}}
+                ]}
+            ]
+        })),
+        response_content_path: Some("choices[0].message.content".into()),
+        streaming: true,
+    };
+    let secret = "SECRET-CONTENT-LEAK";
+    let model_secret = "secret-model-leak";
+    let variables = vars(&[("API_KEY", secret), ("MODEL", model_secret)]);
+    let content = TemplateContent {
+        text: "user content keeps {{API_KEY}} and {{MODEL}} literal".into(),
+        system_prompt: "system keeps {{API_KEY}} literal".into(),
+        history: vec![ChatMessage {
+            role: "user".into(),
+            content: json!("old turn {{API_KEY}} {{MODEL}}"),
+        }],
+        images: vec!["data:image/png;base64,{{MODEL}}".into()],
+    };
+    let rendered = render_template(&template, &variables, &content).unwrap();
+    assert_eq!(
+        rendered.headers,
+        vec![(
+            "Authorization".to_string(),
+            format!("Bearer {secret}")
+        )]
+    );
+    let body = rendered.body.unwrap();
+    assert_eq!(body["model"], model_secret);
+    let messages = &body["messages"];
+    assert_eq!(messages[0]["content"], "system keeps {{API_KEY}} literal");
+    assert_eq!(
+        messages[1]["content"],
+        "old turn {{API_KEY}} {{MODEL}}"
+    );
+    assert_eq!(
+        messages[2]["content"][0]["text"],
+        "user content keeps {{API_KEY}} and {{MODEL}} literal"
+    );
+    assert_eq!(
+        messages[2]["content"][1]["image_url"]["url"],
+        "data:image/png;base64,{{MODEL}}"
+    );
+    let messages_text = messages.to_string();
+    assert!(!messages_text.contains(secret), "{messages_text}");
+    assert!(!messages_text.contains(model_secret), "{messages_text}");
+}
+
+#[test]
 fn replacement_values_are_not_rescanned_and_dollar_is_literal() {
     let template = ProviderTemplate {
         method: "POST".into(),
