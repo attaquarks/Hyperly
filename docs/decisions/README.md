@@ -24,3 +24,5 @@ Short, durable records of Hyperly's architecture and privacy boundaries.
 | [0003](./0003-transcript-retention-policy.md) | Orphan-only transcript retention and dead-letter cap; conversation-owned rows kept |
 | [0004](./0004-turn-finalization-boundary.md) | Single resettable turn-finalization boundary (`TURN_HANGOVER_MS`, currently 3000 ms) |
 | [0005](./0005-ocr01-screen-ocr-privacy-contract.md) | OCR01 screen-OCR privacy contract (memory-only capture, local OCR, Ask/Listen parity) |
+| [0006](./0006-rust-only-egress-and-csp-lockdown.md) | Rust-only network egress, HTTP plugin/capability removal and locked-down CSP |
+| [0007](./0007-window-command-authorization.md) | Window command authorization policy classes, public allowlist and drift guard |
