@@ -29,6 +29,8 @@ import {
   getRegisteredShortcuts,
   ocrScanScreen,
   overlaySurfaceState,
+  settingsGetAll,
+  settingsSet,
 } from "../helpers/rust.ts";
 
 const PROVIDER_KEY = "curl_custom_ai_providers";
@@ -93,6 +95,7 @@ const systemAndUserText = (
 describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
   let server: MockProviderServer;
   const originals: Record<string, string | null> = {};
+  const originalSettings: Record<string, unknown> = {};
 
   before(async () => {
     server = await startMockProviderServer({
@@ -102,6 +105,12 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     await focusMainWindow();
     for (const key of [PROVIDER_KEY, SELECTED_KEY, VARIABLES_KEY]) {
       originals[key] = await lsGet(key);
+    }
+    // F07 moved selected AI provider + non-secret variables to the Rust settings
+    // store; localStorage seeding for these two keys is no longer read.
+    const snapshot = await settingsGetAll();
+    for (const key of [SELECTED_KEY, VARIABLES_KEY]) {
+      originalSettings[key] = snapshot.values[key];
     }
 
     const providerId = uniqueId("e2e-ocr-provider");
@@ -119,14 +128,10 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
         },
       ])
     );
-    await lsSet(
-      SELECTED_KEY,
-      JSON.stringify({ provider: providerId, variables: { model: "mock-model" } })
-    );
-    await lsSet(
-      VARIABLES_KEY,
-      JSON.stringify({ [providerId]: { model: "mock-model" } })
-    );
+    await lsRemove(SELECTED_KEY);
+    await lsRemove(VARIABLES_KEY);
+    await settingsSet(VARIABLES_KEY, { [providerId]: { model: "mock-model" } });
+    await settingsSet(SELECTED_KEY, providerId);
     await reloadApp();
   });
 
@@ -137,6 +142,17 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
       for (const key of [PROVIDER_KEY, SELECTED_KEY, VARIABLES_KEY]) {
         if (originals[key] === null) await lsRemove(key);
         else await lsSet(key, originals[key] as string);
+      }
+      for (const key of [SELECTED_KEY, VARIABLES_KEY]) {
+        const value = originalSettings[key];
+        if (value === undefined) {
+          await settingsSet(
+            key,
+            key === SELECTED_KEY ? "" : {}
+          );
+        } else {
+          await settingsSet(key, value);
+        }
       }
       await reloadApp();
     } catch {
