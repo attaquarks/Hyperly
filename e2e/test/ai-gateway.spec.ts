@@ -381,6 +381,52 @@ describe("Rust AI gateway through mock provider (AI02/H01)", () => {
     expect(await chatCancel(uniqueId("missing-chat"))).toBe(false);
   });
 
+  it("cancels an in-flight non-streaming request promptly and reports a typed cancelled event", async () => {
+    // Slow non-streaming JSON: without cancellation the terminal event only
+    // arrives after the full 6s delay (or the non-stream timeout). Cancelling
+    // mid-flight must abort the pending send well before that.
+    server.setChat({
+      kind: "json",
+      content: "late non-stream answer",
+      delayMs: 6_000,
+    });
+
+    const session = await chatStart({
+      providerId,
+      variables: { MODEL },
+      userText: "cancel non-stream",
+      rawSystemPrompt: true,
+      streaming: false,
+    });
+    try {
+      const deadline = Date.now() + 10_000;
+      while (server.requestsFor("/v1/chat/completions").length === 0) {
+        if (Date.now() >= deadline) {
+          throw new Error("mock provider did not receive the non-streaming chat request");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const request = server.requestsFor("/v1/chat/completions")[0];
+      expect(request?.headers.authorization).toBe(`Bearer ${secretKey}`);
+      expect(request?.rawBody).not.toContain(secretKey);
+
+      const cancelStartedAt = Date.now();
+      expect(await chatCancel(session.requestId)).toBe(true);
+      const events = await session.waitForTerminal(4_000);
+      const cancelElapsedMs = Date.now() - cancelStartedAt;
+      expect(cancelElapsedMs).toBeLessThan(3_000);
+      const error = chatError(events);
+      expect(error).toBeDefined();
+      expect(error?.code).toBe("cancelled");
+      expect(error?.message).toBe("Request was cancelled");
+      expect(chatDone(events)).toBeUndefined();
+      expect(chatDeltas(events)).toHaveLength(0);
+      expect(JSON.stringify(events)).not.toContain(secretKey);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it("reports typed redacted provider errors for 401 and 500 without leaking the API key", async () => {
     for (const status of [401, 500]) {
       server.reset();
@@ -493,12 +539,14 @@ describe("Rust AI gateway through mock provider (AI02/H01)", () => {
     expect(noSlot.message).toContain("no image input slot");
     expect(server.requestsFor("/v1/chat/completions")).toHaveLength(0);
 
-    server.setChat({ kind: "json", content: "blue" });
+    server.setChat({ kind: "json", content: `blue ${secretKey}` });
     const wrongColor = await providerTestVisionSaved(providerId);
     expect(wrongColor.status).toBe("unsupported");
     expect(wrongColor.ok).toBe(false);
     expect(wrongColor.message).toContain("Vision not verified");
+    expect(wrongColor.message).toContain("[redacted]");
     expect(wrongColor.message).not.toContain(secretKey);
+    expect(JSON.stringify(wrongColor)).not.toContain(secretKey);
     expect(server.requestsFor("/v1/chat/completions")).toHaveLength(1);
   });
 });
@@ -561,6 +609,7 @@ const chatViaChannel = async (args: {
   }, args);
 
 describe("AI gateway service E2E (AI03 slice 2)", () => {
+  const KEY = "e2e-gateway-key";
   const providerId = uniqueId("e2e-ai-gateway");
   let server: MockProviderServer;
 
