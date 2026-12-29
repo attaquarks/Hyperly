@@ -17,10 +17,14 @@
  *
  * CSP connect-src lockdown (SEC01 final part 2 / m/45): the WebView production
  * CSP allows `connect-src 'self' ipc: http://ipc.localhost` only. From the live
- * page context a direct fetch to a remote origin and to a loopback non-IPC
- * origin must be blocked by CSP (quick rejection + a `securitypolicyviolation`
- * event for connect-src), while a Tauri command invoke (`get_app_version`)
- * still succeeds through the IPC channel.
+ * page context a direct fetch to a remote origin (and, on the embedded
+ * production CSP, to a loopback non-IPC origin) must be blocked by CSP (quick
+ * rejection + a `securitypolicyviolation` event for connect-src), while a Tauri
+ * command invoke (`get_app_version`) still succeeds through the IPC channel.
+ * The dev-server CSP (`devCsp`) deliberately allows `http://localhost:*` for the
+ * Vite HMR socket, and Chromium matches `127.0.0.1` to `localhost`, so the
+ * loopback probe is asserted only when the page is not served from a localhost
+ * dev server (remote probes are asserted in both modes).
  *
  * Every seeded row uses unique ids; created conversations and dead-letter
  * audio are cleaned up. The after hook leaves the dashboard on /chats.
@@ -153,7 +157,21 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
         url
       )) as unknown as CspProbeResult;
 
-    const targets = ["https://example.com/", "http://127.0.0.1:9/"];
+    // Remote origins are blocked by connect-src in both the embedded CSP and
+    // the dev-server CSP. The loopback probe is only meaningful on the embedded
+    // production CSP: devCsp allows http://localhost:* and Chromium treats
+    // 127.0.0.1 as localhost, so in dev it reaches the (closed) port instead of
+    // being CSP-blocked.
+    const pageOrigin = (await browser.execute(
+      () => window.location.origin
+    )) as string;
+    const servedFromDevServer = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+      pageOrigin
+    );
+    const targets = ["https://example.com/", "http://example.org/"];
+    if (!servedFromDevServer) {
+      targets.push("http://127.0.0.1:9/");
+    }
     for (const target of targets) {
       const probe = await probeCspFetch(target);
       expect(probe.settled).toBe(false);
