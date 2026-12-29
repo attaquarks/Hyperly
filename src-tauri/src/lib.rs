@@ -145,6 +145,7 @@ pub(crate) fn teardown_stt_streaming_sessions(app: &tauri::AppHandle) {
 /// INDEPENDENT: tearing down "system" never touches "microphone".
 #[tauri::command]
 async fn configure_stt_streaming(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     config: Option<stt_stream::SttStreamConfig>,
     channel: String,
@@ -152,6 +153,8 @@ async fn configure_stt_streaming(
     variables: Option<std::collections::BTreeMap<String, String>>,
     draft: Option<hyperly_core::stt::SttStreamDraft>,
 ) -> Result<(), String> {
+    crate::command_auth::require_command_window(&window, "configure_stt_streaming")
+        .map_err(|error| error.message)?;
     validate_stt_channel(&channel)?;
     // STT01: when no prebuilt config is passed (new frontend path), build the
     // streaming session in Rust from the shared registry / provider row /
@@ -257,10 +260,13 @@ async fn configure_stt_streaming(
 /// inside the Rust capture loop and never comes through here.
 #[tauri::command]
 fn feed_stt_streaming_audio(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     channel: String,
     audio_b64: String,
 ) -> Result<(), String> {
+    crate::command_auth::require_command_window(&window, "feed_stt_streaming_audio")
+        .map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let samples = decode_stream_pcm(&audio_b64)?;
     let state = app.state::<AudioState>();
@@ -282,7 +288,13 @@ fn feed_stt_streaming_audio(
 /// drive their own boundaries and ignore it. Fire-and-forget from the
 /// frontend VAD boundaries.
 #[tauri::command]
-fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+fn commit_stt_streaming(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    channel: String,
+) -> Result<(), String> {
+    crate::command_auth::require_command_window(&window, "commit_stt_streaming")
+        .map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let state = app.state::<AudioState>();
     let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
@@ -296,6 +308,7 @@ fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), St
 /// provider, surfaced as the dashboard's green/red light.
 #[tauri::command]
 async fn byok_test_streaming(
+    window: tauri::WebviewWindow,
     base_url: String,
     api_key: String,
     model: String,
@@ -306,6 +319,8 @@ async fn byok_test_streaming(
     prompt: Option<String>,
     keywords: Option<Vec<String>>,
 ) -> Result<stt_stream::StreamingSupport, String> {
+    crate::command_auth::require_command_window(&window, "byok_test_streaming")
+        .map_err(|e| e.message)?;
     let config = stt_stream::SttStreamConfig {
         base_url,
         api_key,

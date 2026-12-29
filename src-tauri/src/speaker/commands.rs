@@ -1,4 +1,5 @@
 // Hyperly AI Speech Detection, and capture system audio (speaker output) as a stream of f32 samples.
+use crate::command_auth::require_command_window;
 use crate::speaker::{AudioDevice, ReferenceFrame, ReferenceStream, ReferenceTap, SpeakerInput};
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -59,10 +60,12 @@ impl Default for VadConfig {
 
 #[tauri::command]
 pub async fn start_system_audio_capture(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     vad_config: Option<VadConfig>,
     device_id: Option<String>,
 ) -> Result<(), String> {
+    require_command_window(&window, "start_system_audio_capture").map_err(|e| e.message)?;
     let state = app.state::<crate::AudioState>();
     let _lifecycle = state.capture_lifecycle.lock().await;
 
@@ -190,9 +193,11 @@ pub async fn start_system_audio_capture(
 /// any point while that capture is running.
 #[tauri::command]
 pub async fn start_aec_reference(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     channel: Channel<ReferenceFrame>,
 ) -> Result<(), String> {
+    require_command_window(&window, "start_aec_reference").map_err(|e| e.message)?;
     let state = app.state::<crate::AudioState>();
     let is_capturing = *state
         .is_capturing
@@ -223,7 +228,11 @@ pub async fn start_aec_reference(
 
 /// Stop the reference tee without stopping system-audio transcription.
 #[tauri::command]
-pub async fn stop_aec_reference(app: AppHandle) -> Result<(), String> {
+pub async fn stop_aec_reference(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "stop_aec_reference").map_err(|e| e.message)?;
     let state = app.state::<crate::AudioState>();
     stop_reference_tap(&state);
     Ok(())
@@ -985,7 +994,11 @@ fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, Stri
 }
 
 #[tauri::command]
-pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
+pub async fn stop_system_audio_capture(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "stop_system_audio_capture").map_err(|e| e.message)?;
     let state = app.state::<crate::AudioState>();
     // Serialize with start: a new start waits until this stop has fully
     // released the old task and state, so it can never be cleared by it.
@@ -1061,7 +1074,11 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn check_system_audio_access(_app: AppHandle) -> Result<bool, String> {
+pub fn check_system_audio_access(
+    window: tauri::WebviewWindow,
+    _app: AppHandle,
+) -> Result<bool, String> {
+    require_command_window(&window, "check_system_audio_access").map_err(|e| e.message)?;
     match SpeakerInput::new() {
         Ok(_) => Ok(true),
         Err(e) => {
@@ -1072,7 +1089,11 @@ pub fn check_system_audio_access(_app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn request_system_audio_access(app: AppHandle) -> Result<(), String> {
+pub async fn request_system_audio_access(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "request_system_audio_access").map_err(|e| e.message)?;
     #[cfg(target_os = "macos")]
     {
         app.shell()
@@ -1115,7 +1136,12 @@ pub async fn request_system_audio_access(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), String> {
+pub async fn update_vad_config(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    config: VadConfig,
+) -> Result<(), String> {
+    require_command_window(&window, "update_vad_config").map_err(|e| e.message)?;
     // Validate config
     if config.sensitivity_rms < 0.0 || config.sensitivity_rms > 1.0 {
         return Err("Invalid sensitivity_rms: must be 0.0-1.0".to_string());
@@ -1137,7 +1163,11 @@ pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), 
 }
 
 #[tauri::command]
-pub async fn get_capture_status(app: AppHandle) -> Result<bool, String> {
+pub async fn get_capture_status(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<bool, String> {
+    require_command_window(&window, "get_capture_status").map_err(|e| e.message)?;
     let state = app.state::<crate::AudioState>();
     let _lifecycle = state.capture_lifecycle.lock().await;
     let task_running = state
@@ -1153,7 +1183,8 @@ pub async fn get_capture_status(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn get_output_devices() -> Result<Vec<AudioDevice>, String> {
+pub fn get_output_devices(window: tauri::WebviewWindow) -> Result<Vec<AudioDevice>, String> {
+    require_command_window(&window, "get_output_devices").map_err(|e| e.message)?;
     crate::speaker::list_output_devices().map_err(|e| {
         error!("Failed to get output devices: {}", e);
         format!("Failed to get output devices: {}", e)

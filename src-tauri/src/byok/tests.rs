@@ -59,7 +59,7 @@ async fn bare_base_discovers_v1_and_probes_v1_chat() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         format!("{}/", server.base_url()),
         KEY.to_string(),
         Some("ai".to_string()),
@@ -96,7 +96,7 @@ async fn base_ending_in_v1_does_not_duplicate_v1_on_probe() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         format!("{}/v1", server.base_url()),
         KEY.to_string(),
         Some("ai".to_string()),
@@ -128,7 +128,7 @@ async fn stt_probe_uses_v1_root_and_lowercases_kind() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         format!("{}/v1", server.base_url()),
         KEY.to_string(),
         Some("STT".to_string()),
@@ -161,7 +161,7 @@ async fn bare_base_stt_falls_back_to_root_models_and_root_probe() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         server.base_url(),
         KEY.to_string(),
         Some("stt".to_string()),
@@ -191,7 +191,7 @@ async fn same_origin_redirect_is_followed_and_root_derived_from_final_url() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         server.base_url(),
         KEY.to_string(),
         Some("ai".to_string()),
@@ -217,7 +217,7 @@ async fn cross_origin_redirect_is_blocked() {
     let other = MockServer::start(|_| MockResponse::json(200, models_json())).await;
     let target = format!("{}/v1/models", other.base_url());
     let server = MockServer::start(move |_| MockResponse::redirect(302, &target)).await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         server.base_url(),
         KEY.to_string(),
         Some("ai".to_string()),
@@ -242,7 +242,7 @@ async fn api_key_is_redacted_from_discovery_error_body() {
     let server =
         MockServer::start(move |_| MockResponse::text(401, format!("invalid credential {KEY}")))
             .await;
-    let result = byok_test_connection(server.base_url(), KEY.to_string(), None, None)
+    let result = byok_test_connection_inner(server.base_url(), KEY.to_string(), None, None)
         .await
         .unwrap();
     assert!(!result.ok);
@@ -258,7 +258,7 @@ async fn api_key_is_redacted_from_probe_error_body() {
         _ => MockResponse::empty(404),
     })
     .await;
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         server.base_url(),
         KEY.to_string(),
         Some("ai".to_string()),
@@ -272,7 +272,7 @@ async fn api_key_is_redacted_from_probe_error_body() {
 
 #[tokio::test]
 async fn non_loopback_http_is_rejected_before_any_request() {
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         "http://example.com/v1".to_string(),
         KEY.to_string(),
         None,
@@ -286,7 +286,7 @@ async fn non_loopback_http_is_rejected_before_any_request() {
 
 #[tokio::test]
 async fn unsupported_scheme_and_userinfo_are_rejected() {
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         "ftp://example.com/v1".to_string(),
         KEY.to_string(),
         None,
@@ -301,7 +301,7 @@ async fn unsupported_scheme_and_userinfo_are_rejected() {
         result.message
     );
 
-    let result = byok_test_connection(
+    let result = byok_test_connection_inner(
         "https://user:pw@example.com/v1".to_string(),
         KEY.to_string(),
         None,
@@ -316,7 +316,7 @@ async fn unsupported_scheme_and_userinfo_are_rejected() {
         result.message
     );
 
-    let result = byok_test_connection(String::new(), KEY.to_string(), None, None)
+    let result = byok_test_connection_inner(String::new(), KEY.to_string(), None, None)
         .await
         .unwrap();
     assert!(!result.ok);
