@@ -86,3 +86,27 @@ strictly memory-only capture.
   tests; `src-tauri/src/lib.rs` registers the command.
 - Full privacy/UI E2E verification remains part of the pending OCR01 slices;
   this ADR's contract is binding for them.
+
+## Addendum — 2026-12-29 (V01 residual cleanup)
+
+This addendum records the landed state; the decision text above is unchanged.
+
+- **Landed — slice 2 UI/wiring** (`m/34`, merged into integration; review
+  finding R-OCR-1 fixed in `11cae1b`): the overlay global shortcut
+  `Ctrl+Shift+O` (`src/config/shortcuts.ts`) and the overlay header button
+  (`src/pages/app/components/OverlayChrome.tsx`) share one handler in
+  `src/pages/app/index.tsx` that invokes `ocr_scan_screen` once. Ask appends the
+  OCR text to the system prompt with the exact instruction
+  `Analyze this from screen`; Listen attaches it as `screen_ocr.txt`
+  (`text/plain`) through the screenshot attachment lifecycle without touching
+  transcript blocks. Windows OCR recognizer fallback is restricted to English
+  (`11cae1b`).
+- **Landed — verification:** `scripts/screen-ocr-check.ts` pins the two triggers
+  sharing one handler, memory-only capture (no temp file, clipboard, focus or
+  window change), exact Ask instruction, Listen `.txt` attachment parity,
+  Windows-only gating and English-only fallback; `e2e/test/screen-ocr.spec.ts`
+  exercises the real overlay shortcut/button, Ask prompt (including OCR failure)
+  and Listen attachment. An explicit E2E OCR mock seam replaced invoke patching
+  (`3e28d3d`).
+- **Still open:** the OCR contract has no further pending slice; later OCR
+  changes must keep this contract and the guard/E2E coverage green.

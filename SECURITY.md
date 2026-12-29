@@ -24,8 +24,8 @@ For urgent matters, you can also contact us at
 Hyperly is local-first: conversations, messages, prompts and transcripts live
 in a local SQLite database, and the Rust backend owns persistence, secrets,
 network policy, command authorization and retention. This document describes
-the controls present on the integration branch and explicitly marks work that
-is still **pending for the V01 release pass**. Architecture decision records
+the controls present on the integration branch and marks the single remaining
+**pending before V01 final** STT cutover. Architecture decision records
 for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
 
 ### Provider secrets and origin binding
@@ -52,49 +52,44 @@ for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
 - The STT saved-batch path re-checks the requested profile origin against the
   stored binding before using the secret.
 
-**Pending for V01 final (not yet complete on integration):**
+**Hardening landed for V01:** read-time origin verification checks the stored
+origin binding against the rendered template URL and provider variables on the
+AI chat/models/connection/vision paths, and the saved-batch STT path re-checks
+its profile origin. The legacy AI importer extracts literal secrets from URL
+userinfo, sensitive query parameters, credential-like headers and JSON body
+fields into the keychain, marks ambiguous keys `needs_reentry`, and retains
+legacy localStorage keys unless the import completed with no skipped or
+needs-reentry entries (verify-before-delete). The generic boot state importer
+filters secret provider maps; AI03 slice 2 and AI04 moved the AI UI/runtime to
+the Rust gateway/keychain store and removed legacy TS AI networking and prompt
+composition.
 
-- Read-time origin verification for every AI and STT request path — including
-  variable-substituted template URLs and streaming configs — is tracked as
-  migration review findings R1/R2. The AI read path currently reads any bound
-  secret without re-checking the rendered origin.
-- The legacy AI/STT importers (AI01/STT01) extract secrets into the keychain and
-  write versioned import markers, but full verification/scrub of every legacy
-  URL/header/body/STT field (R3) is tracked for V01. The generic boot state
-  importer must not import or delete secret-bearing provider variable maps or
-  selected-provider ids; only the provider importers may delete legacy keys
-  after a verified keychain write (AI03/STT02 boot ordering), with an
-  integration test before deletion is enabled.
-- The frontend cutover to the Rust AI/STT commands (AI03 slice 2, STT02 slice
-  2b) is still pending. Until it lands, legacy TypeScript AI/STT request paths
-  still read/write provider maps in localStorage and send provider requests
-  through the Tauri HTTP plugin; those paths are **not** the final secret
-  boundary. See [ADR-0002](./docs/decisions/0002-keychain-origin-binding-and-legacy-import.md).
+> **Pending before V01 final (STT02 slice 2b + STT03 only):** the STT streaming
+> UI/runtime cutover (STT02 slice 2b) and removal of the legacy STT TS
+> runtime/guard finalization (STT03) remain. Until they land, the STT streaming
+> path is not part of the final secret boundary; see
+> [ADR-0002](./docs/decisions/0002-keychain-origin-binding-and-legacy-import.md).
 
 ### Window-scoped command authorization (SEC01)
 
 - Authorization policy lives in `hyperly-core::command_auth` and is enforced at
   the command entry points by `require_command_window` in
   `src-tauri/src/command_auth.rs`. Matching is exact and case-sensitive; unknown
-  window labels and unknown commands are denied.
-- **Current coverage:** system-prompt CRUD, conversation CRUD/import, transcript
-  and dead-letter commands, settings/legacy-state commands, provider commands,
-  `open_external_url` and `ocr_scan_screen` are restricted to the full app
-  windows `main` and `dashboard`. The `history-wing` may additionally call only
-  `conversations_list`. `library-wing`, `capture-overlay-*` and unknown labels
-  are denied every protected command. The external-URL opener re-validates both
-  URL and caller window in Rust.
-
-**Pending for V01 final (R6 remainder):**
-
-- Legacy AI/STT/network/session commands (`feed_stt_streaming_audio`,
-  `commit_stt_streaming`, BYOK/custom-STT probes and batch/stream tests),
-  `set_mic_consent`, and audio/capture/window/shortcut commands are not yet
-  covered by the window policy. A drift guard tying `generate_handler![]` to
-  `allowed_windows_for_command` is also required before SEC01 can be called
-  final.
-- SEC01 final also removes the remaining `http:default` capability and narrows
-  the CSP after AI03/STT02 finish moving provider requests into Rust.
+  window labels and unknown commands are denied by default.
+- **Policy classes:** `main` and `dashboard` may invoke the full protected
+  command set (database/settings/providers, AI gateway, STT batch/streaming/
+  import, network/consent, window/UI/shortcut/audio, OCR and external open).
+  `history-wing` is limited to `conversations_list` and `close_history_wing`;
+  `library-wing` to `close_library_wing`; `capture-overlay-*` to its own
+  capture/close lifecycle commands. `PUBLIC_COMMANDS` is an explicit five-command
+  pure/public allowlist (`get_app_version`, `log_frontend`,
+  `stt_test_sample_base64`, `transliterate_hinglish`, `overlay_surface_state`).
+  `set_mic_consent` is in `NET_COMMANDS` and restricted to `main`/`dashboard`.
+- **Coverage and drift guard:** all 94 registered `generate_handler![]`
+  commands are accounted for (89 window-policied + 5 public).
+  `scripts/command-authz-drift-check.ts` fails CI if a registered command has no
+  policy/guard entry and is not public. See
+  [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
 
 ### Outbound network, redaction and external links
 
@@ -118,12 +113,17 @@ for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
   other schemes such as `javascript:`, `file:` and `data:`), checks the sender
   window, reports only the scheme on errors, and redacts any opener error text.
   This is verified by `scripts/open-url-security-check.ts`.
-- **Pending for V01 final:** legacy TypeScript AI/STT/model-fetch paths still
-  import `@tauri-apps/plugin-http`; both capability files still grant
-  `http:default` for wildcard `http`/`https` URLs; the CSP `connect-src` still
-  allows `https:`, `http://localhost:*`, `ws:` and `wss:`. Removal of the
-  plugin HTTP path and capability/CSP lockdown are tracked as R11/SEC01
-  after AI03/STT02.
+- **Egress lockdown (SEC01 final):** `@tauri-apps/plugin-http` is removed from
+  JS dependencies/lockfiles, `tauri-plugin-http` is removed from Cargo and the
+  plugin registration, and both capability files grant neither `http:default`
+  nor wildcard `http`/`https` URLs. Runtime TypeScript imports no HTTP plugin;
+  all provider/STT/OCR network egress runs in Rust through the gateway/STT
+  services under the outbound URL policy. Production CSP `connect-src` is
+  `'self' ipc: http://ipc.localhost`; `devCsp` allows only `'self' ipc:
+  http://ipc.localhost http://localhost:* ws://localhost:*` for local Vite HMR;
+  `img-src https:` remains for remote Markdown images. Verified by
+  `scripts/rust-boundary-check.ts` and see
+  [ADR-0006](./docs/decisions/0006-rust-only-egress-and-csp-lockdown.md).
 
 ### Data retention, transcripts and redaction (SEC02)
 
@@ -151,9 +151,8 @@ for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
 - **Microphone consent:** the WebView2 permission handler denies microphone
   requests until the in-app consent setting is granted; the boot path
   re-asserts the stored decision (`sync_mic_consent`) and the UI gate hydrates
-  from the Rust decision (F07 R5 fix, cleared pending merge). Denial clears the
-  gate; capture starts only from an explicit gesture. Window-scoping of
-  `set_mic_consent` remains part of the R6/SEC01 remainder.
+  from the Rust decision (F07 R5). Denial clears the gate; capture starts only
+  from an explicit gesture. `set_mic_consent` is restricted to `main`/`dashboard`.
 - **Overlay stealth:** visible overlay windows use Windows capture protection
   (`WDA_EXCLUDEFROMCAPTURE`) and non-activating show/hide paths. This is
   best-effort OS behavior, not a DRM guarantee; it is not a substitute for the
@@ -162,20 +161,19 @@ for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
   under the overlay followed by local English OCR; no screenshot file/temp
   file, clipboard write, focus change or visible window; Ask appends text with
   the fixed instruction `Analyze this from screen`; Listen attaches it like a
-  `.txt` attachment with the same lifecycle as screenshots. Slice 1 currently
-  provides the Tauri-free OCR core, injectable engine trait, memory-only
-  `ocr_scan_screen` command restricted to `main`/`dashboard`, and a typed TS
-  wrapper. Shortcut/overlay-button UI wiring, Ask/Listen prompt-attachment
-  parity and the privacy E2E guards are pending slice 2. See
-  [ADR-0005](./docs/decisions/0005-ocr01-screen-ocr-privacy-contract.md).
+  `.txt` attachment with the same lifecycle as screenshots. The Tauri-free OCR
+  core, memory-only `ocr_scan_screen` command restricted to `main`/`dashboard`,
+  typed TS wrapper, shortcut/overlay wiring and Ask/Listen parity are present
+  (`src/lib/screen-ocr.ts`, `e2e/test/screen-ocr.spec.ts`); the binding contract
+  is [ADR-0005](./docs/decisions/0005-ocr01-screen-ocr-privacy-contract.md).
 
-### CSP and Tauri capabilities (current vs pending)
+### CSP and Tauri capabilities (locked-down state)
 
 | Surface | Current on integration | Pending before V01 final |
 |---|---|---|
-| Capabilities | `core:default`, macOS permissions (default capability), global-shortcut register/unregister/is-registered, basic window drag/minimize/unminimize/hide/show/set-focus; **no** `sql:*`, **no** `opener:*`/`shell:*`; **still** `http:default` wildcard http/https in both capability files | SEC01 final removes `http:default` and any remaining broad grants after AI03/STT02 cut over |
-| CSP (`tauri.conf.json`) | `default-src 'self'`; `connect-src 'self' ipc: http://ipc.localhost https: http://localhost:* ws: wss:`; images allow `https:`; workers `'self' blob:`; `script-src 'self' 'wasm-unsafe-eval'` (dev adds `'unsafe-inline'`) | Narrow/remove network allowances once the WebView no longer makes provider HTTP/WebSocket requests; remove dev-only exceptions where possible |
-| TS HTTP | `@tauri-apps/plugin-http` is still used by legacy AI/STT/model-fetch functions | Remove dependency and plugin path with AI03/STT02 |
+| Capabilities | `core:default`, macOS permissions (default capability), global-shortcut register/unregister/is-registered, basic window drag/minimize/unminimize/hide/show/set-focus; **no** `sql:*`, **no** `http:default` or wildcard http(s) URL grants, **no** `opener:*`/`shell:*` capability grants | None — STT02 slice 2b/STT03 are runtime/UI cutover only |
+| CSP (`tauri.conf.json`) | production `connect-src 'self' ipc: http://ipc.localhost`; dev `connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:*`; images allow `https:` for remote Markdown images; workers `'self' blob:`; `script-src 'self' 'wasm-unsafe-eval'` (dev adds `'unsafe-inline'`) | None — CSP is locked down |
+| TS HTTP / Rust egress | `@tauri-apps/plugin-http` removed from package/lockfiles/Cargo/registration; runtime TS imports no HTTP plugin; provider/STT/OCR network requests run in Rust; Rust opener/shell registrations stay with no JS plugin deps | STT02 slice 2b/STT03 remove the last legacy STT TS path without widening CSP |
 
 CI additionally runs `npm audit --audit-level=high --omit=dev` for shipped
 dependencies, the regression guard suite (`npm run guards`), and the desktop

@@ -15,6 +15,18 @@
  * override and production test-only commands are not allowed, so old-timestamp
  * rows cannot be seeded and asserted across a real app boot here.
  *
+ * CSP connect-src lockdown (SEC01 final part 2 / m/45): the WebView production
+ * CSP allows `connect-src 'self' ipc: http://ipc.localhost` only. From the live
+ * page context a direct fetch to a remote origin (and, on the embedded
+ * production CSP, to a loopback non-IPC origin) must be blocked by CSP (quick
+ * rejection + a `securitypolicyviolation` event for connect-src), while a Tauri
+ * command invoke (`get_app_version`) still succeeds through the IPC channel.
+ * CSP enforcement is observable only on the embedded production build: the
+ * dev-server WebView (`devCsp`, which allows `http://localhost:*` for Vite HMR
+ * and matches `127.0.0.1` to `localhost`) emits no securitypolicyviolation
+ * event for blocked fetches. The whole fetch/violation probe loop is therefore
+ * gated on production mode; the dev-server job asserts only the IPC invoke.
+ *
  * Every seeded row uses unique ids; created conversations and dead-letter
  * audio are cleaned up. The after hook leaves the dashboard on /chats.
  */
@@ -106,6 +118,91 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
       expect(rejected).toBe(true);
       expect(error).not.toBeNull();
     }
+  });
+
+  it("blocks remote and loopback non-IPC fetches via CSP while IPC invoke still works", async () => {
+    await focusDashboardWindow();
+
+    type CspProbeResult = {
+      settled: boolean;
+      status: number | null;
+      elapsedMs: number;
+      violation: string | null;
+    };
+
+    const probeCspFetch = async (url: string): Promise<CspProbeResult> =>
+      (await browser.execute(
+        (target: string) =>
+          new Promise<CspProbeResult>((resolve) => {
+            let violation: string | null = null;
+            const onViolation = (event: SecurityPolicyViolationEvent) => {
+              violation = `${event.violatedDirective}|${event.blockedURI}`;
+            };
+            document.addEventListener("securitypolicyviolation", onViolation);
+            const started = Date.now();
+            const finish = (status: number | null) => {
+              const elapsedMs = Date.now() - started;
+              // Give the async securitypolicyviolation event a tick to land.
+              setTimeout(() => {
+                document.removeEventListener(
+                  "securitypolicyviolation",
+                  onViolation
+                );
+                resolve({ settled: status !== null, status, elapsedMs, violation });
+              }, 100);
+            };
+            void fetch(target, { method: "GET", cache: "no-store" })
+              .then((response) => finish(response.status))
+              .catch(() => finish(null));
+          }),
+        url
+      )) as unknown as CspProbeResult;
+
+    // CSP enforcement is asserted on the embedded production build only. The
+    // dev-server WebView (devCsp, which also allows http://localhost:* for the
+    // Vite HMR socket and matches 127.0.0.1 to localhost) does not emit a
+    // securitypolicyviolation event for blocked fetches, so enforcing assertions
+    // there would be untestable in this harness. The IPC assertion below runs
+    // in both modes.
+    const pageOrigin = (await browser.execute(
+      () => window.location.origin
+    )) as string;
+    const servedFromDevServer = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+      pageOrigin
+    );
+    if (!servedFromDevServer) {
+      const targets = [
+        "https://example.com/",
+        "http://example.org/",
+        "http://127.0.0.1:9/",
+      ];
+      for (const target of targets) {
+        const probe = await probeCspFetch(target);
+        expect(probe.settled).toBe(false);
+        expect(probe.status).toBeNull();
+        expect(probe.elapsedMs).toBeLessThan(15_000);
+        expect(probe.violation).not.toBeNull();
+        expect(probe.violation).toContain("connect-src");
+        expect(probe.violation).toContain(target.replace(/\/$/, ""));
+      }
+    }
+
+    // IPC is not governed by connect-src: a Tauri command still answers.
+    const version = (await browser.execute(
+      () =>
+        (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (
+                command: string,
+                args?: Record<string, unknown>
+              ) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__.invoke("get_app_version")
+    )) as string;
+    expect(typeof version).toBe("string");
+    expect(version.length).toBeGreaterThan(0);
   });
 
   it("clears stored dead-letter audio from Audio Settings UI with count feedback", async () => {
