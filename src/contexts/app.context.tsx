@@ -376,10 +376,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       }
       const selectedId = resolved.selection.provider;
       const detail = details.find((row) => row.id === selectedId);
-      setSelectedSttProvider({
-        provider: selectedId,
-        variables: detail ? sttVariablesFromDetail(detail) : {},
-      });
+      const nextVariables = detail ? sttVariablesFromDetail(detail) : {};
+      setSelectedSttProvider((prev) =>
+        prev.provider === selectedId && Object.keys(prev.variables).length > 0
+          ? prev
+          : { provider: selectedId, variables: nextVariables }
+      );
     } catch (error) {
       console.warn("Could not load STT providers from Rust", error);
     }
@@ -688,12 +690,20 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
+    const providerChanged = provider !== selectedSttProvider.provider;
     const nextVariables =
-      provider !== selectedSttProvider.provider &&
-      Object.keys(variables).length === 0
+      providerChanged && Object.keys(variables).length === 0
         ? {}
         : variables;
-    void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, provider || "");
+    // Only write the selected-id setting when the selection actually changes:
+    // variable edits must not emit settings-changed and trigger a Rust reload
+    // that can clobber in-flight edits with an older saved row.
+    if (
+      providerChanged ||
+      getSetting<string>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "") !== provider
+    ) {
+      void setSetting(SETTINGS_KEYS.SELECTED_STT_PROVIDER, provider || "");
+    }
     setSelectedSttProvider({ provider, variables: nextVariables });
     if (!provider) return;
 
@@ -708,12 +718,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
 
     // Selecting a provider with no variables in hand: fetch its saved
-    // non-secret variables/mask from Rust instead of inventing defaults.
+    // non-secret variables/mask from Rust instead of inventing defaults. Do
+    // not overwrite edits the user already made while the fetch was in flight.
     void providerGet(provider)
       .then((detail) => {
         if (!detail) return;
         setSelectedSttProvider((prev) =>
-          prev.provider === provider
+          prev.provider === provider && Object.keys(prev.variables).length === 0
             ? { provider, variables: sttVariablesFromDetail(detail) }
             : prev
         );
