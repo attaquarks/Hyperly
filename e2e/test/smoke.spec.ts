@@ -18,11 +18,16 @@ const shot = async (name: string): Promise<void> => {
 
 /**
  * The app pre-creates the dashboard window at startup, and the WebView2
- * driver can attach to either webview. Route the session to the main overlay
- * by URL: it loads index.html at the origin root; the dashboard loads /chats.
+ * driver can attach to any webview. WDIO window handles are Tauri webview
+ * labels, so prefer the exact `main` label and fall back to URL matching only
+ * when opaque handles are returned.
  */
 const focusMainWindow = async (): Promise<void> => {
   const handles = await browser.getWindowHandles();
+  if (handles.includes("main")) {
+    await browser.switchToWindow("main");
+    return;
+  }
   for (const handle of handles) {
     await browser.switchToWindow(handle);
     const url = await browser.getUrl();
@@ -222,11 +227,16 @@ describe("Hyperly startup health", () => {
       throw new Error("history toggle did not light up after opening the wing");
     }
 
-    // The wing is its own webview window loading index.html; the dashboard
-    // (the other non-main handle) loads /chats, so filter it out.
+    // The wing is its own webview window; prefer its exact Tauri label and
+    // fall back to URL matching only for drivers with opaque handles.
     const wingHandle = await browser.waitUntil(
       async () => {
-        for (const handle of await browser.getWindowHandles()) {
+        const handles = await browser.getWindowHandles();
+        if (handles.includes("history-wing")) {
+          await browser.switchToWindow("history-wing");
+          return "history-wing";
+        }
+        for (const handle of handles) {
           if (handle === mainHandle) continue;
           await browser.switchToWindow(handle);
           if (!(await browser.getUrl()).includes("/chats")) return handle;

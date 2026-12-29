@@ -533,6 +533,26 @@ mod tests {
         assert!(rerun.already_imported);
         assert!(rerun.imported.is_empty());
 
+        // No raw STT secret appears in the report, provider rows, or Rust
+        // settings snapshot (R3 invariant).
+        let report_wire = serde_json::to_string(&report).unwrap();
+        assert!(!report_wire.contains("legacy-batch-key"));
+        assert!(!report_wire.contains("legacy-byok-key"));
+        let mut persisted = String::new();
+        for sql in [
+            "SELECT id || ' ' || name || ' ' || COALESCE(template_json, '') || ' ' || COALESCE(variables_json, '') FROM providers",
+            "SELECT key || '=' || value_json FROM app_settings",
+        ] {
+            let rows: Vec<String> = sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap();
+            persisted.push_str(&rows.join("\n"));
+        }
+        assert!(!persisted.contains("legacy-batch-key"), "{persisted}");
+        assert!(!persisted.contains("legacy-byok-key"), "{persisted}");
+        let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+        let snapshot_wire = serde_json::to_string(&snapshot).unwrap();
+        assert!(!snapshot_wire.contains("legacy-batch-key"));
+        assert!(!snapshot_wire.contains("legacy-byok-key"));
+
         cleanup(pool, path).await;
     }
 }

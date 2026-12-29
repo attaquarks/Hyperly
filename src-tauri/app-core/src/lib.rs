@@ -22,6 +22,7 @@ pub mod db;
 pub mod error;
 pub mod json_path;
 pub mod net;
+pub mod ocr;
 pub mod providers;
 pub mod registry;
 pub mod secrets;

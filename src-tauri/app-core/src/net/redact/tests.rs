@@ -113,3 +113,39 @@ fn mask_secret_shows_only_last_four_for_long_secrets() {
     assert_eq!(mask_secret("123456789"), "****6789");
     assert_eq!(mask_secret(""), "****");
 }
+
+#[test]
+fn gateway_error_text_redacts_fake_secrets_in_url_headers_and_body() {
+    let api_key = joined(&["sk-", "gateway-", "fake-", "key1234"]);
+    let url_secret = joined(&["url-", "fake-", "secret5678"]);
+    let header_secret = joined(&["header-", "fake-", "secret3456"]);
+    let body_secret = joined(&["body-", "fake-", "secret9012"]);
+
+    let redactor = Redactor::new(&[
+        api_key.clone(),
+        header_secret.clone(),
+        body_secret.clone(),
+        url_secret.clone(),
+    ]);
+
+    // URL query/userinfo are masked by redact_url even when not known.
+    let raw_url = format!(
+        "https://user:{url_secret}@api.example.com/v1/chat/completions?key={url_secret}&model=gpt"
+    );
+    let safe_url = redactor.redact_url(&raw_url);
+    assert!(!safe_url.contains(&url_secret), "{safe_url}");
+    assert!(safe_url.contains("model=gpt"), "{safe_url}");
+    assert!(safe_url.contains(REDACTED), "{safe_url}");
+
+    // Combined gateway error/status text with secrets in headers and body.
+    let error_text = format!(
+        "request failed for {raw_url}\nAuthorization: Bearer {header_secret}\nresponse body: {{\"error\":\"invalid key {api_key} and echo {body_secret}\"}}"
+    );
+    let safe = redactor.snippet(&error_text, 2000);
+    for secret in [&api_key, &header_secret, &body_secret, &url_secret] {
+        assert!(!safe.contains(secret.as_str()), "leaked secret: {safe}");
+    }
+    assert!(safe.contains(REDACTED), "{safe}");
+    assert!(safe.contains("Authorization: Bearer"), "{safe}");
+    assert!(safe.contains("response body"), "{safe}");
+}

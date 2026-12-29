@@ -4,6 +4,7 @@ mod command_auth;
 mod db;
 mod external_url;
 mod mic_permission;
+mod ocr_commands;
 mod shortcuts;
 mod startup;
 mod window;
@@ -424,6 +425,7 @@ pub fn run() {
             window::log_frontend,
             external_url::open_external_url,
             capture::capture_to_base64,
+            ocr_commands::ocr_scan_screen,
             capture::start_screen_capture,
             capture::capture_selected_area,
             capture::close_overlay_window,
@@ -513,6 +515,9 @@ pub fn run() {
             if let Err(e) = shortcuts::setup_global_shortcuts(app.handle()) {
                 eprintln!("Failed to setup global shortcuts: {}", e);
             }
+            // SEC02: best-effort retention of expired orphan transcript data +
+            // dead-letter audio cap. Non-blocking and safe if the pool is absent.
+            db::commands::spawn_startup_retention(app.handle().clone());
             Ok(())
         });
 
