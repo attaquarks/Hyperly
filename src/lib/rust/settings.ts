@@ -7,6 +7,11 @@
  * `settings-changed { key }` to every window.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { hydrateMicConsent } from "../mic-consent.ts";
+import {
+  filterSecretVariables,
+  hasSecretVariable,
+} from "../secret-variables.ts";
 
 export const SETTINGS_KEYS = {
   SYSTEM_PROMPT: "system_prompt",
@@ -61,8 +66,15 @@ export const stateImportLegacy = (
 ): Promise<LegacyImportReport> =>
   invoke<LegacyImportReport>("state_import_legacy", { payload: { entries } });
 
-export const syncMicConsent = (): Promise<boolean> =>
-  invoke<boolean>("sync_mic_consent");
+export const syncMicConsent = async (): Promise<boolean> => {
+  const granted = await invoke<boolean>("sync_mic_consent");
+  snapshot = {
+    values: { ...snapshot.values, [SETTINGS_KEYS.MIC_CONSENT]: granted },
+  };
+  confirmedValues.set(SETTINGS_KEYS.MIC_CONSENT, granted);
+  hydrateMicConsent(granted);
+  return granted;
+};
 
 export const openConversationInOverlay = (
   conversationId: string
@@ -89,6 +101,8 @@ let snapshot: SettingsSnapshot = { values: {} };
  */
 let writeQueue: Promise<void> = Promise.resolve();
 const pendingWrites = new Map<string, number>();
+/** Last values Rust confirmed persisted (rollback target for failed writes). */
+let confirmedValues = new Map<string, unknown>();
 
 export const getSettingsSnapshot = (): SettingsSnapshot => snapshot;
 
@@ -99,6 +113,7 @@ export const getSetting = <T>(key: SettingsKey, fallback: T): T => {
 
 /** Merge a Rust snapshot, keeping values that still have queued optimistic writes. */
 const applySnapshot = (incoming: SettingsSnapshot): void => {
+  confirmedValues = new Map(Object.entries(incoming.values));
   const values = { ...incoming.values };
   for (const [key, count] of pendingWrites) {
     if (count > 0) values[key] = snapshot.values[key];
@@ -121,8 +136,6 @@ export const setSetting = (
   key: SettingsKey,
   value: unknown
 ): Promise<void> => {
-  const hadPrevious = key in snapshot.values;
-  const previous = snapshot.values[key];
   pendingWrites.set(key, (pendingWrites.get(key) ?? 0) + 1);
   snapshot = { values: { ...snapshot.values, [key]: value } };
 
@@ -140,7 +153,9 @@ export const setSetting = (
       } else {
         pendingWrites.delete(key);
         const values = { ...snapshot.values };
-        if (hadPrevious) values[key] = previous;
+        // Roll back to the last value Rust confirmed, not the previous
+        // optimistic write (which may also have failed).
+        if (confirmedValues.has(key)) values[key] = confirmedValues.get(key);
         else delete values[key];
         snapshot = { values };
       }
@@ -152,10 +167,41 @@ export const setSetting = (
 };
 
 /**
- * Boot legacy import: send every migrated localStorage key verbatim to Rust,
- * then delete those keys only after the import succeeds. Rust's importer is
- * idempotent and validates each entry, so corrupted values are skipped rather
- * than losing the rest of the state.
+ * Strip any secret-named keys that an earlier F07 build may have written to
+ * Rust `app_settings` provider-variable maps.
+ */
+const scrubSecretProviderVariables = async (): Promise<void> => {
+  for (const key of [
+    SETTINGS_KEYS.AI_PROVIDER_VARIABLES,
+    SETTINGS_KEYS.STT_PROVIDER_VARIABLES,
+  ] as const) {
+    const raw = snapshot.values[key];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    let changed = false;
+    const cleaned: Record<string, Record<string, string>> = {};
+    for (const [id, vars] of Object.entries(raw as Record<string, unknown>)) {
+      if (!vars || typeof vars !== "object" || Array.isArray(vars)) continue;
+      const record = vars as Record<string, unknown>;
+      if (hasSecretVariable(record)) changed = true;
+      cleaned[id] = filterSecretVariables(record);
+    }
+    if (!changed) continue;
+    try {
+      await setSetting(key, cleaned);
+    } catch (error) {
+      console.error(`Failed to scrub secrets from '${key}':`, error);
+    }
+  }
+};
+
+/**
+ * Boot legacy import: send every non-provider migrated localStorage key
+ * verbatim to Rust, then delete those keys only after the import succeeds.
+ * Rust's importer is idempotent and validates each entry, so corrupted values
+ * are skipped rather than losing the rest of the state.
+ *
+ * Provider variable maps and selected provider ids are intentionally left in
+ * localStorage for AI03/STT02's verify-before-delete keychain import (R4).
  */
 export const bootstrapSettings = async (): Promise<void> => {
   await refreshSettings();
@@ -166,14 +212,16 @@ export const bootstrapSettings = async (): Promise<void> => {
     const raw = safeItem(key);
     if (raw !== null) entries[key] = raw;
   }
-  if (Object.keys(entries).length === 0) return;
-  try {
-    await stateImportLegacy(entries);
-    for (const key of Object.keys(entries)) safeRemove(key);
-    await refreshSettings();
-  } catch (error) {
-    console.error("Failed to import legacy settings:", error);
+  if (Object.keys(entries).length > 0) {
+    try {
+      await stateImportLegacy(entries);
+      for (const key of Object.keys(entries)) safeRemove(key);
+      await refreshSettings();
+    } catch (error) {
+      console.error("Failed to import legacy settings:", error);
+    }
   }
+  await scrubSecretProviderVariables();
 };
 
 const safeItem = (key: string): string | null => {
@@ -192,7 +240,13 @@ const safeRemove = (key: string): void => {
   } catch {}
 };
 
-/** Legacy localStorage keys mapped by `hyperly_core::db::settings::map_legacy_key`. */
+/**
+ * Legacy localStorage keys mapped by `hyperly_core::db::settings::map_legacy_key`,
+ * minus the provider-state keys (`ai_provider_variables`,
+ * `stt_provider_variables`, `curl_selected_ai_provider`,
+ * `curl_selected_stt_provider`) that AI03/STT02 must import and delete after
+ * moving their secrets into the keychain (F07 R4).
+ */
 export const LEGACY_KEYS = [
   "system_prompt",
   "selected_system_prompt_id",
@@ -208,10 +262,14 @@ export const LEGACY_KEYS = [
   "listen_mic_with_system",
   "shortcuts",
   "ai_provider_vision_overrides",
+  "mic_consent",
+  "hyperly.aec.enabled",
+] as const;
+
+/** Provider-state legacy keys reserved for AI03/STT02 (never boot-imported). */
+export const PROVIDER_LEGACY_KEYS = [
   "ai_provider_variables",
   "stt_provider_variables",
   "curl_selected_ai_provider",
   "curl_selected_stt_provider",
-  "mic_consent",
-  "hyperly.aec.enabled",
 ] as const;

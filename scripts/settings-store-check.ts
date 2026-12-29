@@ -36,18 +36,43 @@ const mapEnd = rustSettings.indexOf("fn parse_legacy_bool");
 const rustKeys = [
   ...rustSettings.slice(mapStart, mapEnd).matchAll(/"([a-z_.]+)" => keys::/g),
 ].map((m) => m[1]);
-const { LEGACY_KEYS, SETTINGS_KEYS } = await import(
-  "file://" + join(ROOT, "src/lib/rust/settings.ts")
-);
+const {
+  LEGACY_KEYS,
+  PROVIDER_LEGACY_KEYS,
+  SETTINGS_KEYS,
+} = await import("file://" + join(ROOT, "src/lib/rust/settings.ts"));
 expect(rustKeys.length > 0, "Rust legacy key map found");
+// F07 R4: provider-state keys stay in localStorage for AI03/STT02's
+// verify-before-delete keychain import; every other mapped key is imported.
+const providerLegacyKeys = [
+  "ai_provider_variables",
+  "stt_provider_variables",
+  "curl_selected_ai_provider",
+  "curl_selected_stt_provider",
+];
+expect(
+  JSON.stringify([...PROVIDER_LEGACY_KEYS]) === JSON.stringify(providerLegacyKeys),
+  "PROVIDER_LEGACY_KEYS lists exactly the secret-bearing provider keys"
+);
 for (const key of rustKeys) {
-  expect(
-    (LEGACY_KEYS as readonly string[]).includes(key),
-    `boot importer includes legacy key '${key}'`
-  );
+  if (providerLegacyKeys.includes(key)) {
+    expect(
+      !(LEGACY_KEYS as readonly string[]).includes(key),
+      `boot importer leaves provider key '${key}' for AI03/STT02`
+    );
+  } else {
+    expect(
+      (LEGACY_KEYS as readonly string[]).includes(key),
+      `boot importer includes legacy key '${key}'`
+    );
+  }
 }
 for (const key of LEGACY_KEYS) {
   expect(rustKeys.includes(key), `Rust maps legacy key '${key}'`);
+  expect(
+    !providerLegacyKeys.includes(key),
+    `LEGACY_KEYS must not contain provider key '${key}'`
+  );
 }
 
 // 2. Boot calls the importer and removes keys only after success.
@@ -57,6 +82,12 @@ expect(
     settingsModule
   ),
   "legacy keys are deleted only after state_import_legacy succeeds"
+);
+expect(
+  /await scrubSecretProviderVariables\(\)/.test(settingsModule) &&
+    /hasSecretVariable\(record\)/.test(settingsModule) &&
+    /filterSecretVariables\(record\)/.test(settingsModule),
+  "boot scrubs any secret-named provider variables already in Rust settings (R4)"
 );
 expect(
   /settings-changed/.test(read("src-tauri/src/db/commands.rs")),
@@ -141,7 +172,8 @@ expect(
   "customizable (transparency/overlay size/cursor) stays local"
 );
 
-// 6. Provider variables live in the Rust settings store, never localStorage.
+// 6. Provider variables live in the Rust settings store, never localStorage,
+// and only non-secret variable entries may be persisted (F07 R4).
 const providerVariables = stripComments(
   read("src/lib/storage/provider-variables.ts")
 );
@@ -153,6 +185,40 @@ expect(
   /getSetting<unknown>\(\s*settingsKey\(kind\)/.test(providerVariables) &&
     /void setSetting\(settingsKey\(kind\), map\)/.test(providerVariables),
   "provider-variables.ts reads/writes ai_provider_variables and stt_provider_variables through Rust settings"
+);
+const { isSecretVariableKey, filterSecretVariables } = await import(
+  "file://" + join(ROOT, "src/lib/secret-variables.ts")
+);
+expect(
+  isSecretVariableKey("api_key") &&
+    isSecretVariableKey("API_KEY") &&
+    isSecretVariableKey("apiKey") &&
+    isSecretVariableKey("X_API_KEY") &&
+    isSecretVariableKey("access_token") &&
+    isSecretVariableKey("client_secret") &&
+    isSecretVariableKey("password") &&
+    !isSecretVariableKey("model") &&
+    !isSecretVariableKey("language") &&
+    !isSecretVariableKey("stt_language"),
+  "secret-variable classifier catches secret names without hiding non-secrets"
+);
+expect(
+  JSON.stringify(
+    filterSecretVariables({
+      model: "m",
+      api_key: "sk-secret",
+      API_KEY: "sk-secret",
+      auth_token: "tok",
+      language: "en",
+    })
+  ) === JSON.stringify({ model: "m", language: "en" }),
+  "filterSecretVariables strips secret entries from Rust provider maps"
+);
+expect(
+  /isSecretVariableKey\(name\)/.test(providerVariables) &&
+    /filterSecretVariables\(/.test(providerVariables) &&
+    /sessionSecrets/.test(providerVariables),
+  "provider-variables.ts keeps secrets in session memory only, never in Rust settings"
 );
 
 // 7. Selected AI/STT provider settings persist string ids only (F06 expects
@@ -274,6 +340,42 @@ expect(
   /\.then\(refreshKnownProviderIds\)[\s\S]*?\.then\(loadData\)/.test(appContextCode) &&
     /rustKnownProviders\(/.test(appContextCode),
   "app.context hydrates Rust provider ids on boot and uses them in selection resolution"
+);
+
+// 9. F07 R10: no side effects inside React state updaters; prompt selection
+// persists through the wrapper exactly once.
+expect(
+  !/set(?:SystemPromptState|SelectedAudioDevicesState|ScreenshotConfigurationState)\(\s*\(prev\)\s*=>\s*\{[^}]*setSetting/.test(
+    appContextCode
+  ) &&
+    /const setSystemPrompt:[\s\S]{0,400}?const next =[\s\S]{0,120}?setSystemPromptState\(next\);[\s\S]{0,120}?void setSetting\(SETTINGS_KEYS\.SYSTEM_PROMPT, next\)/.test(
+      appContextCode
+    ) &&
+    /const setSelectedAudioDevices:[\s\S]{0,400}?const next =[\s\S]{0,120}?setSelectedAudioDevicesState\(next\);[\s\S]{0,120}?void setSetting\(SETTINGS_KEYS\.SELECTED_AUDIO_DEVICES, next\)/.test(
+      appContextCode
+    ) &&
+    /const setScreenshotConfiguration:[\s\S]{0,400}?const next =[\s\S]{0,120}?setScreenshotConfigurationState\(next\);[\s\S]{0,120}?void setSetting\(SETTINGS_KEYS\.SCREENSHOT_CONFIG, next\)/.test(
+      appContextCode
+    ),
+  "app.context persists settings outside React state updaters (R10)"
+);
+const promptsCode = stripComments(read("src/hooks/useSystemPrompts.ts"));
+expect(
+  !/setSetting\(\s*SETTINGS_KEYS\.SYSTEM_PROMPT/.test(promptsCode) &&
+    (promptsCode.match(/setSystemPrompt\(DEFAULT_SYSTEM_PROMPT\);\s*void setSetting/g) ??
+      []).length === 0,
+  "useSystemPrompts has no duplicate SYSTEM_PROMPT writes (R10)"
+);
+const syncConsent = stripComments(read("src/lib/rust/settings-sync.ts"));
+const consentModule = stripComments(read("src/lib/mic-consent.ts"));
+expect(
+  /hydrateMicConsent\(granted\)/.test(syncConsent) &&
+    /export const hydrateMicConsent/.test(consentModule) &&
+    /hydratedConsent !== null\s*\?\s*hydratedConsent/.test(consentModule) &&
+    /hydrateMicConsent\(granted\)/.test(
+      stripComments(read("src/lib/rust/settings.ts"))
+    ),
+  "mic consent gate is hydrated from Rust after sync/reload (R5)"
 );
 
 if (failures.length > 0) {

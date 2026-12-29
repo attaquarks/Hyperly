@@ -222,7 +222,11 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
     const kept = await getSttSettings();
     expect(typeof kept.selected).toBe("string");
     expect(kept.selected).toBe(providerId);
-    expect(kept.variables[providerId]?.api_key).toBe("e2e-state-key");
+    expect(kept.variables[providerId]?.model).toBe("e2e-state-model");
+    // R4: boot strips raw secret-named entries from Rust provider maps.
+    expect(JSON.stringify(kept.variables[providerId] ?? {})).not.toContain(
+      "e2e-state-key"
+    );
     await saveArtifact("q02-selected-custom-stt-survives-reload");
 
     // Delete the SELECTED provider through the UI.

@@ -24,7 +24,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -112,6 +112,66 @@ if (primeStart === -1 || primeConsentAt === -1) {
 // 3. Listen: no mount-effect auto-start, no suppression bookkeeping.
 mustNot("src/hooks/useSystemAudio.ts", /autoListenSuppressedRef/, "auto-start suppression ref (auto-start is gone)");
 mustNot("src/hooks/useSystemAudio.ts", /captureBehavior !== "auto"\)\s*return/, "auto-mode autostart effect guard");
+
+// 4. R5: the UI gate is rehydrated from the Rust decision, so boot deleting
+// the transition localStorage key cannot re-prompt every launch; denial still
+// clears the transition copy.
+must("src/lib/mic-consent.ts", /export const hydrateMicConsent/, "hydrateMicConsent()");
+must("src/lib/mic-consent.ts", /hydratedConsent !== null\s*\?\s*hydratedConsent/, "hasMicConsent reads the hydrated Rust cache");
+must("src/lib/rust/settings.ts", /hydrateMicConsent\(granted\)/, "syncMicConsent hydrates the UI gate from its Rust bool");
+must("src/lib/rust/settings-sync.ts", /hydrateMicConsent\(granted\)/, "settings-changed keeps the consent gate in sync");
+
+const consentStorage = new Map<string, string>();
+const consentStorageApi = {
+  getItem: (key: string) => consentStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => void consentStorage.set(key, value),
+  removeItem: (key: string) => void consentStorage.delete(key),
+};
+Object.defineProperty(globalThis, "window", {
+  value: { localStorage: consentStorageApi },
+  configurable: true,
+  writable: true,
+});
+Object.defineProperty(globalThis, "localStorage", {
+  value: consentStorageApi,
+  configurable: true,
+  writable: true,
+});
+const { hasMicConsent, hydrateMicConsent, answerMicConsent } = await import(
+  pathToFileURL(join(ROOT, "src/lib/mic-consent.ts")).href
+);
+hydrateMicConsent(true);
+// Simulate the boot legacy import deleting localStorage[mic_consent].
+consentStorage.delete("mic_consent");
+if (!hasMicConsent()) {
+  failures.push({
+    where: "src/lib/mic-consent.ts",
+    problem: "hasMicConsent() must stay true after hydration even when boot deletes the localStorage key",
+  });
+}
+hydrateMicConsent(false);
+if (hasMicConsent() || consentStorage.has("mic_consent")) {
+  failures.push({
+    where: "src/lib/mic-consent.ts",
+    problem: "hydrateMicConsent(false) must deny and clear the transition localStorage copy",
+  });
+}
+hydrateMicConsent(true);
+await answerMicConsent(false);
+if (hasMicConsent() || consentStorage.has("mic_consent")) {
+  failures.push({
+    where: "src/lib/mic-consent.ts",
+    problem: "answerMicConsent(false) must deny and clear the transition localStorage copy",
+  });
+}
+hydrateMicConsent(true);
+await answerMicConsent(true);
+if (!hasMicConsent() || consentStorage.get("mic_consent") !== "granted") {
+  failures.push({
+    where: "src/lib/mic-consent.ts",
+    problem: "answerMicConsent(true) must grant and mirror the transition localStorage copy",
+  });
+}
 
 console.log("=".repeat(72));
 console.log("microphone consent - explicit decision, no unattended capture");

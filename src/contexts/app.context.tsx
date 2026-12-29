@@ -105,12 +105,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     getSetting<string>(SETTINGS_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
   );
   // Persist every effective system-prompt change to the Rust settings store.
+  // Keep the write outside the React state updater so StrictMode/dev cannot
+  // double-invoke it (F07 R10).
   const setSystemPrompt: typeof setSystemPromptState = (value) => {
-    setSystemPromptState((prev) => {
-      const next = typeof value === "function" ? value(prev) : value;
-      void setSetting(SETTINGS_KEYS.SYSTEM_PROMPT, next);
-      return next;
-    });
+    const next =
+      typeof value === "function" ? value(systemPrompt) : value;
+    setSystemPromptState(next);
+    void setSetting(SETTINGS_KEYS.SYSTEM_PROMPT, next);
   };
 
   const [selectedAudioDevices, setSelectedAudioDevicesState] = useState<{
@@ -125,11 +126,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const setSelectedAudioDevices: typeof setSelectedAudioDevicesState = (
     value
   ) => {
-    setSelectedAudioDevicesState((prev) => {
-      const next = typeof value === "function" ? value(prev) : value;
-      void setSetting(SETTINGS_KEYS.SELECTED_AUDIO_DEVICES, next);
-      return next;
-    });
+    const next =
+      typeof value === "function" ? value(selectedAudioDevices) : value;
+    setSelectedAudioDevicesState(next);
+    void setSetting(SETTINGS_KEYS.SELECTED_AUDIO_DEVICES, next);
   };
 
   // AI Providers
@@ -165,11 +165,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const setScreenshotConfiguration: typeof setScreenshotConfigurationState = (
     value
   ) => {
-    setScreenshotConfigurationState((prev) => {
-      const next = typeof value === "function" ? value(prev) : value;
-      void setSetting(SETTINGS_KEYS.SCREENSHOT_CONFIG, next);
-      return next;
-    });
+    const next =
+      typeof value === "function" ? value(screenshotConfiguration) : value;
+    setScreenshotConfigurationState(next);
+    void setSetting(SETTINGS_KEYS.SCREENSHOT_CONFIG, next);
   };
 
   // Unified Customizable State

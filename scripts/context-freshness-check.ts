@@ -147,15 +147,20 @@ const appContext = read("src/contexts/app.context.tsx");
 
 expect(
   /const applyEffectivePrompt = useCallback\(/.test(promptsHook) &&
-    /void setSetting\(SETTINGS_KEYS\.SYSTEM_PROMPT, prompt\.prompt\)/.test(
-      promptsHook
-    ) &&
+    /setSystemPrompt\(prompt\.prompt\);/.test(promptsHook) &&
     /void setSetting\(\s*\n?\s*SETTINGS_KEYS\.SELECTED_SYSTEM_PROMPT_ID, prompt\.id\)/.test(
       promptsHook
-    ),
+    ) &&
+    /void setSetting\(SETTINGS_KEYS\.SYSTEM_PROMPT, next\)/.test(appContext),
   "useSystemPrompts",
-  "making a prompt effective must persist BOTH Rust settings keys (the overlay and " +
-    "a restart read SYSTEM_PROMPT — the edit-invisibility bug)"
+  "making a prompt effective must persist BOTH Rust settings keys (SYSTEM_PROMPT " +
+    "through the app-context setter; the edit-invisibility bug)"
+);
+expect(
+  !/setSetting\(\s*SETTINGS_KEYS\.SYSTEM_PROMPT/.test(promptsHook),
+  "useSystemPrompts",
+  "applyEffectivePrompt must not duplicate the SYSTEM_PROMPT write (R10: " +
+    "setSystemPrompt already persists it)"
 );
 expect(
   /applyEffectivePrompt\(selectedPrompt\);/.test(promptsHook),

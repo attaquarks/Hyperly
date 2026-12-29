@@ -163,7 +163,6 @@ export const useSystemPrompts = () => {
     (prompt: SystemPrompt) => {
       setSystemPrompt(prompt.prompt);
       setSelectedPromptId(prompt.id);
-      void setSetting(SETTINGS_KEYS.SYSTEM_PROMPT, prompt.prompt);
       void setSetting(SETTINGS_KEYS.SELECTED_SYSTEM_PROMPT_ID, prompt.id);
       // Clear any selected Hyperly preset when an explicit prompt wins.
       window.localStorage.removeItem("selected_hyperly_prompt");
@@ -205,7 +204,6 @@ export const useSystemPrompts = () => {
     );
     if (!currentPrompt) {
       setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
-      void setSetting(SETTINGS_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT);
     }
   }, [prompts, selectedPromptId, setSystemPrompt, applyEffectivePrompt]);
 

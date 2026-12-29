@@ -8,9 +8,12 @@
  *   1. a `screenshot_config` written from the main overlay reaches the open
  *      dashboard `/screenshot` page through `settings-changed` WITHOUT a reload,
  *      and still renders after a reload (boot hydration reads Rust);
- *   2. selecting built-in AI/STT providers and editing their variables through
- *      the dashboard persists STRING provider ids + variable maps in Rust and
- *      survives a reload.
+ *   2. selecting built-in AI/STT providers and editing their non-secret
+ *      variables through the dashboard persists STRING provider ids +
+ *      non-secret variable maps in Rust and survives a reload; raw provider
+ *      API keys never reach settings_get_all() or localStorage (R4);
+ *   3. persisted microphone consent rehydrates the backend + UI gate after a
+ *      reload without prompting again (R5).
  *
  * No external network is touched (no API key is valid; model fetch stays idle).
  * Every mutated setting is captured first and restored in after(), which leaves
@@ -22,7 +25,11 @@ import {
   reloadApp,
   uniqueId,
 } from "../helpers/app.ts";
-import { settingsGetAll, settingsSet } from "../helpers/rust.ts";
+import {
+  settingsGetAll,
+  settingsSet,
+  syncMicConsent,
+} from "../helpers/rust.ts";
 
 type ScreenshotConfig = {
   mode: "auto" | "manual";
@@ -38,6 +45,7 @@ const MUTATED_KEYS = [
   "curl_selected_stt_provider",
   "ai_provider_variables",
   "stt_provider_variables",
+  "mic_consent",
 ] as const;
 
 const goToChats = async (): Promise<void> => {
@@ -195,7 +203,7 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     );
   });
 
-  it("persists selected AI/STT provider ids and provider variables across reload", async () => {
+  it("persists selected AI/STT provider ids and non-secret variables across reload without persisting raw keys", async () => {
     await focusDashboardWindow();
     await openDashboardPage("AI Provider", "#ai-providers");
     await $("#stt-providers").waitForExist({ timeout: 20_000 });
@@ -222,8 +230,34 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
       currentStt === "elevenlabs-stt" ? "deepgram-stt" : "elevenlabs-stt";
     const targetSttLabel =
       targetStt === "elevenlabs-stt" ? "ElevenLabs" : "Deepgram";
+    // Each built-in STT provider has a default model plus a legacy alternate;
+    // pick the alternate so the persisted non-secret model change is distinct.
+    const targetSttModelId =
+      targetStt === "elevenlabs-stt" ? "scribe_v2_realtime" : "nova-2";
+    const targetSttAltModelLabel =
+      targetStt === "elevenlabs-stt"
+        ? "Scribe v2 Realtime (legacy)"
+        : "Nova-2 (legacy)";
     const uniqueModel = uniqueId("e2e-model");
-    const uniqueSttKey = uniqueId("e2e-stt-key");
+    const uniqueAiSecret = uniqueId("e2e-ai-secret");
+    const uniqueSttSecret = uniqueId("e2e-stt-secret");
+
+    const assertSecretNotPersisted = async (secret: string): Promise<void> => {
+      await browser.pause(250);
+      const persistedSnapshot = await settingsGetAll();
+      expect(JSON.stringify(persistedSnapshot)).not.toContain(secret);
+      const leakedInLocalStorage = await browser.execute((needle: string) => {
+        const hits: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (!key) continue;
+          const value = window.localStorage.getItem(key) ?? "";
+          if (value.includes(needle)) hits.push(key);
+        }
+        return hits;
+      }, secret);
+      expect(leakedInLocalStorage).toEqual([]);
+    };
 
     // Select the AI provider through the real dropdown.
     const aiCombo = await $("#ai-providers button[role='combobox']");
@@ -257,6 +291,14 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
       }
     );
 
+    // Type an API key through the UI: it must never land in Rust settings or
+    // localStorage (R4 — secrets wait for AI03's keychain import).
+    const aiKeyInput = await $("#ai-providers input[type='password']");
+    await aiKeyInput.waitForExist({ timeout: 15_000 });
+    await aiKeyInput.setValue(uniqueAiSecret);
+    expect(await aiKeyInput.getValue()).toBe(uniqueAiSecret);
+    await assertSecretNotPersisted(uniqueAiSecret);
+
     // Select the STT provider through the real dropdown.
     const sttCombo = await $("#stt-providers button[role='combobox']");
     await sttCombo.waitForExist({ timeout: 10_000 });
@@ -276,18 +318,34 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
       }
     );
 
-    const sttKeyInput = await $("#stt-providers input[type='password']");
-    await sttKeyInput.waitForExist({ timeout: 15_000 });
-    await sttKeyInput.setValue(uniqueSttKey);
+    // Edit the non-secret STT model through the real model dropdown. The
+    // combobox order is [provider, model, language mode].
+    const sttModelCombo = (
+      await $$("#stt-providers button[role='combobox']")
+    )[1];
+    await sttModelCombo.waitForExist({ timeout: 15_000 });
+    await sttModelCombo.click();
+    const sttModelOption = await $(
+      `//*[@role="option" and contains(normalize-space(.), "${targetSttAltModelLabel}")]`
+    );
+    await sttModelOption.waitForExist({ timeout: 10_000 });
+    await sttModelOption.click();
     await browser.waitUntil(
       async () =>
-        (await variablesMap("stt_provider_variables"))[targetStt]?.api_key ===
-        uniqueSttKey,
+        (await variablesMap("stt_provider_variables"))[targetStt]?.model ===
+        targetSttModelId,
       {
         timeout: 15_000,
-        timeoutMsg: "STT provider variables did not persist to Rust settings",
+        timeoutMsg: "non-secret STT provider variables did not persist to Rust settings",
       }
     );
+
+    // Type an STT key through the UI: it must never be persisted either.
+    const sttKeyInput = await $("#stt-providers input[type='password']");
+    await sttKeyInput.waitForExist({ timeout: 15_000 });
+    await sttKeyInput.setValue(uniqueSttSecret);
+    expect(await sttKeyInput.getValue()).toBe(uniqueSttSecret);
+    await assertSecretNotPersisted(uniqueSttSecret);
 
     // Rust F06 validates these keys as STRING ids, never {provider, variables}.
     const persisted = await settingsGetAll();
@@ -295,9 +353,17 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     expect(persisted.values.curl_selected_ai_provider).toBe(targetAi);
     expect(typeof persisted.values.curl_selected_stt_provider).toBe("string");
     expect(persisted.values.curl_selected_stt_provider).toBe(targetStt);
+    const persistedSttVars = await variablesMap("stt_provider_variables");
+    expect(Object.keys(persistedSttVars[targetStt] ?? {})).not.toContain(
+      "api_key"
+    );
+    const persistedAiVars = await variablesMap("ai_provider_variables");
+    expect(Object.keys(persistedAiVars[targetAi] ?? {})).not.toContain(
+      "api_key"
+    );
 
     // Reload from /chats and confirm the dashboard hydrates both providers and
-    // their per-provider variables from the Rust settings store.
+    // their per-provider non-secret variables from the Rust settings store.
     await goToChats();
     await reloadApp();
     await openDashboardPage("AI Provider", "#ai-providers");
@@ -312,13 +378,21 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
             const aiModel = document.querySelector(
               "#ai-providers input[placeholder='Enter model']"
             ) as HTMLInputElement | null;
+            const aiKey = document.querySelector(
+              "#ai-providers input[type='password']"
+            ) as HTMLInputElement | null;
+            const sttCombos = Array.from(
+              document.querySelectorAll("#stt-providers button[role='combobox']")
+            );
             const sttKey = document.querySelector(
               "#stt-providers input[type='password']"
             ) as HTMLInputElement | null;
             return {
               aiTrigger: trigger("#ai-providers button[role='combobox']"),
-              sttTrigger: trigger("#stt-providers button[role='combobox']"),
+              sttTrigger: sttCombos[0]?.textContent?.trim() ?? "",
+              sttModelTrigger: sttCombos[1]?.textContent?.trim() ?? "",
               aiModel: aiModel?.value ?? null,
+              aiKey: aiKey?.value ?? null,
               sttKey: sttKey?.value ?? null,
               sttHasLabel: (
                 document.querySelector("#stt-providers")?.textContent ?? ""
@@ -332,14 +406,85 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
           dom.sttTrigger.includes(targetSttLabel) &&
           dom.sttHasLabel &&
           dom.aiModel === uniqueModel &&
-          dom.sttKey === uniqueSttKey
+          dom.sttModelTrigger.includes(targetSttAltModelLabel) &&
+          dom.aiKey !== uniqueAiSecret &&
+          dom.sttKey !== uniqueSttSecret
         );
       },
       {
         timeout: 20_000,
         timeoutMsg:
-          "selected AI/STT providers or provider variables did not survive reload",
+          "selected AI/STT providers or non-secret provider variables did not survive reload",
       }
     );
+  });
+
+  it("rehydrates persisted mic consent across reload without re-prompting (R5)", async () => {
+    await focusMainWindow();
+    const originalConsent = (await settingsGetAll()).values.mic_consent === true;
+    const originalLocal = await browser.execute(() =>
+      window.localStorage.getItem("mic_consent")
+    );
+    try {
+      await settingsSet("mic_consent", true);
+      // Ensure ChatAudio's voice-input button is configured so clicking it
+      // reaches getMicrophoneStream -> requestMicConsent().
+      await settingsSet("curl_selected_stt_provider", "deepgram-stt");
+      await reloadApp();
+      await $(".hyperly-overlay-shell").waitForExist({ timeout: 60_000 });
+
+      // Backend gate is re-asserted from the stored Rust decision.
+      expect(await syncMicConsent()).toBe(true);
+      // The UI gate's transition copy is hydrated from that Rust bool, so
+      // hasMicConsent() is true even though boot deleted the legacy key.
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(() =>
+            window.localStorage.getItem("mic_consent")
+          )) === "granted",
+        {
+          timeout: 10_000,
+          timeoutMsg:
+            "boot did not hydrate localStorage mic_consent from Rust (R5)",
+        }
+      );
+
+      // Trigger a capture path that calls requestMicConsent(): it must pass
+      // the UI gate immediately without showing the consent dialog again.
+      const askTab = await $(".hyperly-tab:first-child");
+      if (await askTab.isExisting()) {
+        await askTab.click();
+      }
+      const voiceButton = await $(
+        'button[data-original-title="Voice input"], button[title="Voice input"]'
+      );
+      await voiceButton.waitForExist({ timeout: 20_000 });
+      await voiceButton.click();
+      await browser.pause(1500);
+
+      const dialogText = await browser.execute(() => document.body.innerText);
+      const prompted = dialogText.includes("Use your microphone?");
+      // Clean up any recorder/dialog before asserting so a failure is tidy.
+      const stopButton = await $(
+        'button[data-original-title="Stop recording"], button[title="Stop recording"]'
+      );
+      if (await stopButton.isExisting()) {
+        await stopButton.click();
+      }
+      if (prompted) {
+        const notNow = await $('//button[normalize-space(.)="Not now"]');
+        if (await notNow.isExisting()) await notNow.click();
+      }
+      expect(prompted).toBe(false);
+    } finally {
+      await settingsSet("mic_consent", originalConsent);
+      await browser.execute(
+        (value: string | null) => {
+          if (value === null) window.localStorage.removeItem("mic_consent");
+          else window.localStorage.setItem("mic_consent", value);
+        },
+        originalLocal
+      );
+    }
   });
 });

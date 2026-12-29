@@ -18,7 +18,7 @@ import {
   knownProviderIdsFromList,
   setKnownProviderIds,
 } from "@/lib/rust/provider-ids";
-import { safeLocalStorage } from "@/lib/storage/helper";
+import { hydrateMicConsent } from "@/lib/mic-consent";
 
 const RUST_SETTINGS_CHANGED = "rust-settings-changed";
 
@@ -64,11 +64,11 @@ const ensureSettingsListener = (): Promise<() => void> => {
       const key = event.payload?.key ?? "*";
       await refreshSettings();
       await refreshKnownProviderIds();
-      // Keep the transition-only localStorage consent copy in step with Rust.
+      // Keep the transition-in-memory consent cache + localStorage copy in
+      // step with Rust (another window may have answered the prompt).
       if (key === "*" || key === SETTINGS_KEYS.MIC_CONSENT) {
         const granted = getSetting<boolean>(SETTINGS_KEYS.MIC_CONSENT, false);
-        if (granted) safeLocalStorage.setItem("mic_consent", "granted");
-        else safeLocalStorage.removeItem("mic_consent");
+        hydrateMicConsent(granted);
       }
       emitChanged(key);
       window.dispatchEvent(
