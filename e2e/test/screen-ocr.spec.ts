@@ -141,11 +141,11 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     );
     await lsSet(
       SELECTED_KEY,
-      JSON.stringify({ provider: providerId, variables: { MODEL: "mock-model" } })
+      JSON.stringify({ provider: providerId, variables: { model: "mock-model" } })
     );
     await lsSet(
       VARIABLES_KEY,
-      JSON.stringify({ [providerId]: { MODEL: "mock-model" } })
+      JSON.stringify({ [providerId]: { model: "mock-model" } })
     );
     await reloadApp();
   });
