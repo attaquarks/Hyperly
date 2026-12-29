@@ -94,6 +94,18 @@ pub fn run_screen_ocr(
     })
 }
 
+/// True when a BCP-47 language tag is an English OCR recognizer language
+/// (`en` or `en-*`). OCR01 v1 is local English OCR only; never fall back to a
+/// non-English profile language.
+pub fn is_english_ocr_language_tag(tag: &str) -> bool {
+    let tag = tag.trim();
+    tag.eq_ignore_ascii_case("en")
+        || tag
+            .as_bytes()
+            .get(..3)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"en-"))
+}
+
 /// Fallback engine used on non-Windows builds (and available to tests).
 pub struct UnavailableOcrEngine {
     pub reason: &'static str,
@@ -211,6 +223,19 @@ mod tests {
             run_screen_ocr(&engine, &too_wide).unwrap_err().code,
             ErrorCode::InvalidInput
         );
+    }
+
+    #[test]
+    fn english_ocr_language_tags_are_restricted_to_english() {
+        for tag in ["en", "en-US", "en-GB", "EN-gb", " en-AU "] {
+            assert!(is_english_ocr_language_tag(tag), "{tag} should be English");
+        }
+        for tag in ["", "eng", "fr-FR", "de-DE", "en_US", "ja-JP"] {
+            assert!(
+                !is_english_ocr_language_tag(tag),
+                "{tag} must not be treated as English"
+            );
+        }
     }
 
     #[test]

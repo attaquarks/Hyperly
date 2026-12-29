@@ -180,70 +180,192 @@ fn scrub_body_secrets(value: &mut Value, found: &mut Vec<String>) {
     }
 }
 
-fn scrub_url_secrets(url: &str, found: &mut Vec<String>) -> String {
-    let mut result = url.to_string();
-    // Remove userinfo (`user:pass@`) and retain the credential as the key.
-    if let Some(scheme_end) = result.find("://") {
-        let prefix_end = scheme_end + 3;
-        let after = result[prefix_end..].to_string();
-        let authority_end = after
-            .find(|ch| ch == '/' || ch == '?' || ch == '#')
-            .unwrap_or(after.len());
-        let authority = &after[..authority_end];
-        if let Some(at) = authority.rfind('@') {
-            let userinfo = &authority[..at];
-            let host = &authority[at + 1..];
-            let (_, password) = userinfo.split_once(':').unwrap_or(("", userinfo));
-            let secret = if password.is_empty() { userinfo } else { password };
-            if !secret.trim().is_empty() && !secret.contains("{{") {
-                push_unique(found, secret);
-            }
-            let scheme = result[..scheme_end].to_string();
-            result = format!("{scheme}://{host}{}", &after[authority_end..]);
-        }
+fn is_secret_query_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "key" | "api_key" | "apikey" | "api-key" | "token" | "access_token" | "auth"
+            | "authorization" | "secret" | "password" | "x-api-key" | "x-goog-api-key"
+    )
+}
+
+fn looks_like_secret_literal(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains("{{") {
+        return false;
     }
-    // Scrub sensitive query parameters while keeping `{{API_KEY}}` literal.
-    let fragment = result
-        .find('#')
-        .map(|index| result[index..].to_string())
-        .unwrap_or_default();
-    let before_fragment = result
-        .split('#') .next() .unwrap_or("") .to_string();
-    if let Some(query_index) = before_fragment.find('?') {
-        let base = &before_fragment[..query_index];
-        let query = &before_fragment[query_index + 1..];
-        let mut changed = false;
-        let pairs: Vec<String> = query
-            .split('&')
-            .map(|pair| {
-                if let Some((key, value)) = pair.split_once('=') {
-                    if is_secret_field(key) && !value.trim().is_empty() && !value.contains("{{") {
-                        push_unique(found, value);
-                        changed = true;
-                        return format!("{key}={{{{API_KEY}}}}");
-                    }
+    const PREFIXES: [&str; 6] = ["sk-", "sk_", "gsk_", "xai-", "AIza", "pplx-"];
+    if PREFIXES.iter().any(|prefix| trimmed.starts_with(prefix)) {
+        return true;
+    }
+    trimmed.len() >= 32
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '=' | '+'))
+}
+
+fn is_credential_like_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("auth")
+        || lower.contains("credential")
+        || lower.contains("signature")
+}
+
+/// Strip userinfo and scrub sensitive URL query values into `{{API_KEY}}`.
+fn scrub_url_secrets(url: &mut String, found: &mut Vec<String>) {
+    let mut out = url.clone();
+    if let Some(scheme_end) = out.find("://") {
+        let rest = &out[scheme_end + 3..];
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].find('@') {
+            let creds = &rest[..at];
+            if let Some((username, password)) = creds.split_once(':') {
+                if !password.is_empty() {
+                    push_unique(found, password);
                 }
-                pair.to_string()
-            })
-            .collect();
-        if changed {
-            result = format!("{base}?{}{fragment}", pairs.join("&"));
+                if looks_like_secret_literal(username) {
+                    push_unique(found, username);
+                }
+            } else if looks_like_secret_literal(creds) {
+                push_unique(found, creds);
+            }
+            out = format!("{}{}", &out[..scheme_end + 3], &rest[at + 1..]);
         }
     }
-    result
+    if let Some(qpos) = out.find('?') {
+        let (base, query_frag) = out.split_at(qpos + 1);
+        let (query, frag) = match query_frag.split_once('#') {
+            Some((q, f)) => (q, Some(f)),
+            None => (query_frag, None),
+        };
+        let mut pairs = Vec::new();
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if (is_secret_query_name(k) || looks_like_secret_literal(v))
+                    && !v.contains("{{")
+                    && !v.is_empty()
+                {
+                    push_unique(found, v);
+                    pairs.push(format!("{k}={{{{API_KEY}}}}"));
+                    continue;
+                }
+            }
+            pairs.push(pair.to_string());
+        }
+        let mut rebuilt = format!("{}{}", base, pairs.join("&"));
+        if let Some(frag) = frag {
+            rebuilt.push('#');
+            rebuilt.push_str(frag);
+        }
+        out = rebuilt;
+    }
+    *url = out;
+}
+
+/// Replace every already-discovered literal secret in a JSON string tree.
+fn replace_found_literals(value: &mut Value, found: &[String]) {
+    match value {
+        Value::String(text) => {
+            for secret in found {
+                if !secret.is_empty() && text.contains(secret.as_str()) {
+                    *text = text.replace(secret.as_str(), "{{API_KEY}}");
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                replace_found_literals(item, found);
+            }
+        }
+        Value::Object(map) => {
+            for val in map.values_mut() {
+                replace_found_literals(val, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scrub_body_patterns(value: &mut Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if looks_like_secret_literal(text) {
+                push_unique(found, text);
+                *text = "{{API_KEY}}".to_string();
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                scrub_body_patterns(item, found);
+            }
+        }
+        Value::Object(map) => {
+            for val in map.values_mut() {
+                scrub_body_patterns(val, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn scrub_template_secrets(template: &mut ProviderTemplate) -> Vec<String> {
     let mut found = Vec::new();
-    template.url = scrub_url_secrets(&template.url, &mut found);
+    scrub_url_secrets(&mut template.url, &mut found);
+    const SAFE_HEADERS: [&str; 14] = [
+        "content-type",
+        "accept",
+        "accept-language",
+        "user-agent",
+        "anthropic-version",
+        "anthropic-dangerous-direct-browser-access",
+        "openai-beta",
+        "openai-organization",
+        "openai-project",
+        "api-version",
+        "http-referer",
+        "x-title",
+        "origin",
+        "referer",
+    ];
     let mut new_headers = BTreeMap::new();
     for (name, value) in std::mem::take(&mut template.headers) {
-        let scrubbed = scrub_header_secret(&name, &value, &mut found);
+        let lower = name.to_ascii_lowercase();
+        let mut scrubbed = value.clone();
+        if !SAFE_HEADERS.contains(&lower.as_str())
+            && !value.contains("{{")
+            && !value.trim().is_empty()
+        {
+            let is_auth_header = is_secret_header(&name) || is_credential_like_header(&name);
+            let trimmed = value.trim();
+            let prefixed = trimmed
+                .split_once(' ')
+                .map(|(_prefix, rest)| {
+                    let rest = rest.trim();
+                    !rest.is_empty()
+                        && !rest.contains(' ')
+                        && (is_auth_header || looks_like_secret_literal(rest))
+                })
+                .unwrap_or(false);
+            if prefixed {
+                let (prefix, rest) = trimmed.split_once(' ').unwrap();
+                push_unique(&mut found, rest.trim());
+                scrubbed = format!("{prefix} {{{{API_KEY}}}}");
+            } else if is_auth_header || looks_like_secret_literal(trimmed) {
+                push_unique(&mut found, trimmed);
+                scrubbed = "{{API_KEY}}".to_string();
+            }
+        }
         new_headers.insert(name, scrubbed);
     }
     template.headers = new_headers;
     if let Some(body) = template.body.as_mut() {
         scrub_body_secrets(body, &mut found);
+        scrub_body_patterns(body, &mut found);
+        let found_snapshot = found.clone();
+        replace_found_literals(body, &found_snapshot);
     }
     found
 }
@@ -453,18 +575,19 @@ pub async fn import_legacy_ai(
         }
 
         let needs_reentry = distinct.len() != 1;
-        let binding = providers::template_origin_binding(Some(&template));
+        let binding = providers::template_origin_binding(Some(&template), &cleaned_vars);
         if distinct.len() == 1 {
             crate::secrets::write_provider_secret(store, &id, &distinct[0], &binding)?;
         }
         let now = now_ms();
         let streaming = template.streaming;
+        let stored_template = if needs_reentry { None } else { Some(template) };
         let row = ProviderRow {
             id: id.clone(),
             kind: "ai".to_string(),
             name: provider_display_name(legacy, index),
             is_custom: true,
-            template: Some(template),
+            template: stored_template,
             variables: cleaned_vars,
             supports_images: legacy.supports_images,
             streaming,
@@ -522,7 +645,7 @@ pub async fn import_legacy_ai(
             push_unique(&mut distinct, &secret);
         }
         let needs_reentry = distinct.len() > 1;
-        let binding = providers::template_origin_binding(Some(&template));
+        let binding = providers::template_origin_binding(Some(&template), &cleaned_vars);
         if distinct.len() == 1 {
             crate::secrets::write_provider_secret(store, &provider_id, &distinct[0], &binding)?;
         }

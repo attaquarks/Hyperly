@@ -51,7 +51,11 @@ export interface UseCompletionReturn {
 
   // Completion actions
   /** Function to submit the completion request, optionally with speech text and/or freshly captured images */
-  submit: (speechText?: string, extraImagesBase64?: string[]) => Promise<void>;
+  submit: (
+    speechText?: string,
+    extraImagesBase64?: string[],
+    systemPromptAppend?: string
+  ) => Promise<void>;
   /** Function to cancel the current completion request */
   cancel: () => void;
   /** Function to reset the completion state (clears input, response, error, files) */

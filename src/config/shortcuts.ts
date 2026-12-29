@@ -71,4 +71,14 @@ export const DEFAULT_SHORTCUT_ACTIONS: ShortcutAction[] = [
       linux: "ctrl+shift+s",
     },
   },
+  {
+    id: "screen_ocr",
+    name: "Screen OCR",
+    description: "Scan the screen text with local OCR (Windows only)",
+    defaultKey: {
+      macos: "cmd+shift+o",
+      windows: "ctrl+shift+o",
+      linux: "ctrl+shift+o",
+    },
+  },
 ];

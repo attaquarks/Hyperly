@@ -24,13 +24,18 @@ export const getPlatformDefaultKey = (action: ShortcutAction): string => {
   }
 };
 
+const platformActions = (): ShortcutAction[] =>
+  DEFAULT_SHORTCUT_ACTIONS.filter(
+    (action) => action.id !== "screen_ocr" || getPlatform() === "windows"
+  );
+
 /**
  * Get default shortcuts configuration
  */
 export const getDefaultShortcutsConfig = (): ShortcutsConfig => {
   const bindings: Record<string, ShortcutBinding> = {};
 
-  DEFAULT_SHORTCUT_ACTIONS.forEach((action) => {
+  platformActions().forEach((action) => {
     bindings[action.id] = {
       action: action.id,
       key: getPlatformDefaultKey(action),
@@ -53,10 +58,31 @@ export const getShortcutsConfig = (): ShortcutsConfig => {
       SETTINGS_KEYS.SHORTCUTS,
       {}
     );
-    // Merge with defaults to ensure all default actions are present
+    // Merge with defaults to ensure all default actions are present. The new
+    // OCR01 default (Ctrl+Shift+O) must never double-bind a user shortcut that
+    // already used that key before this version: keep it listed but disabled
+    // until the user picks a free key.
     const defaults = getDefaultShortcutsConfig();
+    const bindings: Record<string, ShortcutBinding> = {
+      ...defaults.bindings,
+      ...(parsed.bindings ?? {}),
+    };
+    const storedOcr = parsed.bindings?.screen_ocr;
+    const ocrBinding = bindings.screen_ocr;
+    if (ocrBinding && !storedOcr) {
+      const ocrKey = ocrBinding.key.toLowerCase();
+      const conflict = Object.entries(bindings).some(
+        ([id, binding]) =>
+          id !== "screen_ocr" &&
+          binding.enabled &&
+          binding.key.toLowerCase() === ocrKey
+      );
+      if (conflict) {
+        bindings.screen_ocr = { ...ocrBinding, enabled: false };
+      }
+    }
     return {
-      bindings: { ...defaults.bindings, ...(parsed.bindings ?? {}) },
+      bindings,
       customActions: parsed.customActions || [],
     };
   } catch (error) {
@@ -244,7 +270,7 @@ export const formatShortcutKeyForDisplay = (key: string): string => {
  */
 export const getAllShortcutActions = (): ShortcutAction[] => {
   const config = getShortcutsConfig();
-  const actions = [...DEFAULT_SHORTCUT_ACTIONS];
+  const actions = [...platformActions()];
 
   if (config.customActions) {
     actions.push(...config.customActions);

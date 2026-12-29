@@ -80,7 +80,11 @@ pub fn set_capture_protection<R: Runtime>(window: &WebviewWindow<R>, protected: 
         // state persists (which is safe — worst case is the old behavior).
         let _ = SetWindowDisplayAffinity(
             hwnd,
-            if protected { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE },
+            if protected {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            },
         );
     }
 }
@@ -105,7 +109,7 @@ pub fn set_capture_protection<R: Runtime>(window: &WebviewWindow<R>, protected: 
 #[cfg(target_os = "windows")]
 pub fn release_input_before_hide() {
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW, SetCursor};
+    use windows::Win32::UI::WindowsAndMessaging::{LoadCursorW, SetCursor, IDC_ARROW};
 
     unsafe {
         // Drop any mouse capture held by this thread's windows FIRST, so the
@@ -150,7 +154,9 @@ pub struct OverlaySurfaceState {
 }
 
 #[tauri::command]
-pub fn overlay_surface_state<R: Runtime>(app: tauri::AppHandle<R>) -> Result<OverlaySurfaceState, String> {
+pub fn overlay_surface_state<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<OverlaySurfaceState, String> {
     let Some(window) = app.get_webview_window("main") else {
         return Err("Main window not found".to_string());
     };

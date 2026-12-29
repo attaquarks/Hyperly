@@ -507,3 +507,147 @@ async fn legacy_retry_preserves_user_replaced_keys_and_converges() {
     assert!(bad_raw.contains(final_key));
     cleanup(pool, path).await;
 }
+
+#[tokio::test]
+async fn legacy_import_scrubs_url_query_and_unknown_header_secrets() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let url_secret = "sk-urlquery-abcd1234567890";
+    let header_secret = "customsecretvalue1234567890";
+    let providers = serde_json::json!([{
+        "id": "q1",
+        "name": "Query Key",
+        "curl": format!(
+            "curl -X POST \"https://api.example.com/v1/chat/completions?api_key={url_secret}\" -H \"X-Custom-Credential: {header_secret}\" -d '{{\"model\":\"m\",\"messages\":[{{\"role\":\"user\",\"content\":\"{{{{TEXT}}}}\"}}]}}'"
+        ),
+        "responseContentPath": "choices[0].message.content",
+        "streaming": false
+    }])
+    .to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&providers, "{}", ""))
+        .await
+        .unwrap();
+    assert!(report.needs_reentry.contains(&"q1".to_string()));
+    let detail = get_provider(&pool, &store, "q1").await.unwrap().unwrap();
+    assert!(detail.template.is_none(), "unsafe import must not keep the template");
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains(url_secret), "{wire}");
+    assert!(!wire.contains(header_secret), "{wire}");
+
+    // Single secret found in the URL query: stored key + scrubbed template.
+    let single = format!("curl -X POST https://api.example.com/v1/chat/completions?api_key={url_secret} -H \"Content-Type: application/json\" -d '{{\"model\":\"m\"}}'");
+    // Re-arm the one-time import marker for this second fixture.
+    sqlx::query("DELETE FROM app_settings WHERE key = 'legacy_ai_import_version'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let providers2 = serde_json::json!([{
+        "id": "q2", "name": "Only Query", "curl": single,
+        "responseContentPath": "choices[0].message.content", "streaming": false
+    }])
+    .to_string();
+    import_legacy_ai(&pool, &store, &LegacyAiImport {
+        custom_ai_providers: Some(providers2),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let detail2 = get_provider(&pool, &store, "q2").await.unwrap().unwrap();
+    assert!(detail2.summary.has_secret);
+    assert!(!detail2.summary.needs_reentry);
+    let wire2 = serde_json::to_string(&detail2).unwrap();
+    assert!(!wire2.contains(url_secret), "{wire2}");
+    assert!(wire2.contains("{{API_KEY}}"), "{wire2}");
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_keeps_benign_unknown_headers_and_key() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let providers = serde_json::json!([{
+        "id": "or1", "name": "OpenRouter style",
+        "curl": "curl -X POST https://openrouter.ai/api/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -H \"HTTP-Referer: https://example.com\" -H \"X-Title: Hyperly\" -H \"Content-Type: application/json\" -d '{\"model\":\"{{MODEL}}\",\"messages\":[{\"role\":\"user\",\"content\":\"{{TEXT}}\"}]}'",
+        "responseContentPath": "choices[0].message.content", "streaming": true
+    }]).to_string();
+    let variables = serde_json::json!({"or1": {"API_KEY": "sk-or-secret-1234567890", "MODEL": "openai/gpt"}}).to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert!(report.needs_reentry.is_empty(), "{:?}", report.needs_reentry);
+    let detail = get_provider(&pool, &store, "or1").await.unwrap().unwrap();
+    assert!(detail.summary.has_secret);
+    assert!(!detail.summary.needs_reentry);
+    let template = detail.template.clone().expect("benign headers keep template");
+    assert_eq!(template.headers.get("HTTP-Referer").map(String::as_str), Some("https://example.com"));
+    assert_eq!(template.headers.get("X-Title").map(String::as_str), Some("Hyperly"));
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains("sk-or-secret-1234567890"), "{wire}");
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_scrubs_credential_pattern_query_value() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let raw_key = "sk-test-queryvalue-1234";
+    let providers = serde_json::json!([{
+        "id": "q3", "name": "Nonstandard query",
+        "curl": format!("curl -X POST \"https://api.example.com/v1/chat/completions?nonce=abc&foo={raw_key}\" -H \"Content-Type: application/json\" -d '{{\"model\":\"m\"}}'"),
+        "responseContentPath": "choices[0].message.content", "streaming": false
+    }]).to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&providers, "{}", "")).await.unwrap();
+    assert!(report.needs_reentry.is_empty(), "{:?}", report.needs_reentry);
+    let detail = get_provider(&pool, &store, "q3").await.unwrap().unwrap();
+    assert!(detail.summary.has_secret);
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains(raw_key), "{wire}");
+    assert!(wire.contains("{{API_KEY}}"), "{wire}");
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_keeps_openrouter_style_benign_headers() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let key = "sk-or-v1-abcdef0123456789abcdef0123456789";
+    let curl = "curl -X POST https://openrouter.ai/api/v1/chat/completions -H \"HTTP-Referer: https://myapp.example\" -H \"X-Title: My App\" -H \"OpenAI-Organization: org-123\" -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"{{MODEL}}\",\"messages\":[]}'";
+    let providers = serde_json::json!([{
+        "id": "or1", "name": "OpenRouter", "curl": curl,
+        "responseContentPath": "choices[0].message.content", "streaming": true
+    }])
+    .to_string();
+    let vars = serde_json::json!({"or1": {"API_KEY": key}}).to_string();
+    import_legacy_ai(&pool, &store, &import(&providers, &vars, "")).await.unwrap();
+    let detail = get_provider(&pool, &store, "or1").await.unwrap().unwrap();
+    assert!(detail.summary.has_secret);
+    assert!(!detail.summary.needs_reentry);
+    let template = detail.template.clone().expect("template kept");
+    assert_eq!(template.headers.get("HTTP-Referer").unwrap(), "https://myapp.example");
+    assert_eq!(template.headers.get("X-Title").unwrap(), "My App");
+    assert_eq!(template.headers.get("OpenAI-Organization").unwrap(), "org-123");
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains(key));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_scrubs_nonstandard_query_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let key = "sk-nonstandardquerysecret0123456789";
+    let curl = format!("curl -X POST https://api.example.com/v1/chat/completions?foo={key}&model=m -d '{{\"messages\":[]}}'");
+    let providers = serde_json::json!([{
+        "id": "q3", "name": "Query Only", "curl": curl,
+        "responseContentPath": "choices[0].message.content", "streaming": false
+    }])
+    .to_string();
+    import_legacy_ai(&pool, &store, &import(&providers, "{}", "")).await.unwrap();
+    let detail = get_provider(&pool, &store, "q3").await.unwrap().unwrap();
+    assert!(detail.summary.has_secret);
+    assert!(!detail.summary.needs_reentry);
+    let wire = serde_json::to_string(&detail).unwrap();
+    assert!(!wire.contains(key), "{wire}");
+    assert!(wire.contains("{{API_KEY}}"), "{wire}");
+    cleanup(pool, path).await;
+}

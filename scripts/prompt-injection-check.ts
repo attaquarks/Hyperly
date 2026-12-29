@@ -134,8 +134,12 @@ const assert = (condition: boolean, message: string): void => {
 
   const completion = code(read("src/hooks/useCompletion.ts"));
   assert(
-    (completion.match(/systemPrompt: promptWithKnowledge/g) ?? []).length >= 2,
-    "useCompletion.ts: the Ask text and screenshot request paths must both pass promptWithKnowledge (system prompt + knowledge file)"
+    (completion.match(/systemPrompt: promptWithKnowledge/g) ?? []).length >= 1 &&
+      /systemPrompt: systemPromptWithOcr/.test(completion) &&
+      /appendSystemPromptSection\(promptWithKnowledge, systemPromptAppend\)/.test(
+        completion
+      ),
+    "useCompletion.ts: the Ask text, screenshot and OCR request paths must all pass the system prompt (base + knowledge, plus the OCR append when present)"
   );
 
   const listen = code(read("src/hooks/useSystemAudio.ts"));

@@ -133,9 +133,7 @@ impl SpeakerInput {
             Some(ref uid) if !uid.is_empty() && uid != "default" => {
                 match find_output_device_by_uid(uid) {
                     Some(device) => device,
-                    None => {
-                        ca::System::default_output_device()?
-                    }
+                    None => ca::System::default_output_device()?,
                 }
             }
             _ => ca::System::default_output_device()?,
@@ -298,7 +296,10 @@ fn process_audio_data(ctx: &mut Ctx, data: &[f32]) {
 
     // Wake up consumer if we have new data
     let should_wake = {
-        let mut waker_state = ctx.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut waker_state = ctx
+            .waker_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !waker_state.has_data {
             waker_state.has_data = true;
             waker_state.waker.take()
@@ -331,7 +332,10 @@ impl Stream for SpeakerStream {
         }
 
         {
-            let mut state = self.waker_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self
+                .waker_state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.has_data = false;
             state.waker = Some(cx.waker().clone());
         }

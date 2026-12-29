@@ -253,6 +253,32 @@ export const openExternalUrl = (url: string): Promise<void> =>
   invoke<void>("open_external_url", { url });
 
 // ---------------------------------------------------------------------------
+// OCR01 screen OCR + shortcut/overlay inspection
+// ---------------------------------------------------------------------------
+
+export interface RustOcrScanResult {
+  text: string;
+  width: number;
+  height: number;
+  lineCount: number;
+  engine: string;
+}
+
+export interface OverlaySurfaceState {
+  visible: boolean;
+  focused: boolean;
+}
+
+export const ocrScanScreen = (): Promise<RustOcrScanResult> =>
+  invoke<RustOcrScanResult>("ocr_scan_screen");
+
+export const getRegisteredShortcuts = (): Promise<Record<string, string>> =>
+  invoke<Record<string, string>>("get_registered_shortcuts");
+
+export const overlaySurfaceState = (): Promise<OverlaySurfaceState> =>
+  invoke<OverlaySurfaceState>("overlay_surface_state");
+
+// ---------------------------------------------------------------------------
 // Provider store + secrets (AI01)
 // ---------------------------------------------------------------------------
 
@@ -328,3 +354,287 @@ export const providerImportLegacy = (
   payload: LegacyAiImport
 ): Promise<LegacyAiReport> =>
   invoke<LegacyAiReport>("provider_import_legacy", { payload });
+
+// ---------------------------------------------------------------------------
+// AI gateway (AI02)
+// ---------------------------------------------------------------------------
+
+export interface ChatMessage {
+  role: string;
+  content: unknown;
+}
+
+export interface ChatRequest {
+  providerId: string;
+  variables?: Record<string, string>;
+  baseSystemPrompt?: string;
+  userText?: string;
+  history?: ChatMessage[];
+  images?: string[];
+  rawSystemPrompt?: boolean;
+  streaming?: boolean | null;
+}
+
+export type ChatEvent =
+  | { type: "delta"; text: string }
+  | { type: "done"; text: string }
+  | { type: "error"; code: string; message: string };
+
+export interface ProviderTestInput {
+  providerId?: string;
+  template?: ProviderTemplate;
+  variables?: Record<string, string>;
+  apiKey?: string;
+}
+
+export interface ModelListResult {
+  models: string[];
+}
+
+export interface ByokTestResult {
+  ok: boolean;
+  models: string[];
+  message: string;
+}
+
+export interface VisionProbeResult {
+  status: "supported" | "unsupported" | "error";
+  ok: boolean;
+  message: string;
+}
+
+export interface ChatSession {
+  requestId: string;
+  key: string;
+  events: () => Promise<ChatEvent[]>;
+  waitFor: (
+    predicate: (events: ChatEvent[]) => boolean,
+    timeoutMs?: number
+  ) => Promise<ChatEvent[]>;
+  waitForTerminal: (timeoutMs?: number) => Promise<ChatEvent[]>;
+  dispose: () => Promise<void>;
+}
+
+const gatewayBrowser = (): any => {
+  const browser = (globalThis as { browser?: unknown }).browser;
+  if (!browser) {
+    throw new Error(
+      "WebdriverIO browser global is not available in this context"
+    );
+  }
+  return browser;
+};
+
+/**
+ * Start a Rust gateway chat and collect its `Channel<ChatEvent>` messages.
+ *
+ * The channel is created inside the webview with Tauri's own
+ * `transformCallback` and passed as the `__CHANNEL__:<id>` marker Tauri's
+ * `Channel` argument deserializer expects.
+ */
+export const chatStart = async (
+  request: ChatRequest
+): Promise<ChatSession> => {
+  const browser = gatewayBrowser();
+  const key = `chat-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  const outcome = (await browser.execute(
+    async (channelKey: string, payload: unknown) => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args?: Record<string, unknown>
+          ) => Promise<unknown>;
+          transformCallback: (cb: (raw: unknown) => void, once?: boolean) => number;
+          unregisterCallback?: (id: number) => void;
+        };
+        __hyperlyE2eChatChannels?: Record<
+          string,
+          {
+            events: Array<{ index: number; message: unknown }>;
+            ended: boolean;
+            callbackId: number;
+          }
+        >;
+      };
+      const channels = (w.__hyperlyE2eChatChannels ??= {});
+      const record = {
+        events: [] as Array<{ index: number; message: unknown }>,
+        ended: false,
+        callbackId: 0,
+      };
+      channels[channelKey] = record;
+      record.callbackId = w.__TAURI_INTERNALS__.transformCallback(
+        (raw: unknown) => {
+          if (raw && typeof raw === "object" && "end" in raw) {
+            record.ended = true;
+            return;
+          }
+          const envelope =
+            raw && typeof raw === "object"
+              ? (raw as { index?: unknown; message?: unknown })
+              : null;
+          const index =
+            envelope && typeof envelope.index === "number"
+              ? envelope.index
+              : record.events.length;
+          const message =
+            envelope && "message" in envelope ? envelope.message : raw;
+          record.events.push({ index, message });
+        }
+      );
+      try {
+        const requestId = (await w.__TAURI_INTERNALS__.invoke("chat_start", {
+          request: payload,
+          onEvent: `__CHANNEL__:${record.callbackId}`,
+        })) as string;
+        return { ok: true as const, requestId };
+      } catch (error) {
+        delete channels[channelKey];
+        try {
+          w.__TAURI_INTERNALS__.unregisterCallback?.(record.callbackId);
+        } catch {
+          // Callback may already be gone after a page reload.
+        }
+        let parsed: unknown = error;
+        if (typeof error === "string") {
+          try {
+            parsed = JSON.parse(error);
+          } catch {
+            parsed = error;
+          }
+        }
+        const maybe = parsed as { code?: unknown; message?: unknown } | null;
+        // Avoid a top-level `error` key: WebdriverIO treats it as a protocol error.
+        return {
+          ok: false as const,
+          failure: {
+            code:
+              maybe && typeof maybe === "object" && "code" in maybe
+                ? String(maybe.code)
+                : undefined,
+            message:
+              maybe && typeof maybe === "object" && "message" in maybe
+                ? String(maybe.message)
+                : String(error),
+          },
+        };
+      }
+    },
+    key,
+    request
+  )) as
+    | { ok: true; requestId: string }
+    | { ok: false; failure: { code?: string; message: string } };
+
+  if (!outcome.ok) {
+    const error = new Error(outcome.failure.message) as Error & {
+      code?: string;
+    };
+    if (outcome.failure.code) error.code = outcome.failure.code;
+    throw error;
+  }
+
+  const session: ChatSession = {
+    requestId: outcome.requestId,
+    key,
+    async events() {
+      return (await browser.execute((channelKey: string) => {
+        const w = window as unknown as {
+          __hyperlyE2eChatChannels?: Record<
+            string,
+            {
+              events: Array<{ index: number; message: unknown }>;
+              ended: boolean;
+            }
+          >;
+        };
+        const entries = w.__hyperlyE2eChatChannels?.[channelKey]?.events ?? [];
+        return [...entries]
+          .sort((a, b) => a.index - b.index)
+          .map((entry) => entry.message) as unknown[];
+      }, key)) as ChatEvent[];
+    },
+    async waitFor(predicate, timeoutMs = 30_000) {
+      let latest: ChatEvent[] = [];
+      await browser.waitUntil(
+        async () => {
+          latest = await session.events();
+          return predicate(latest);
+        },
+        {
+          timeout: timeoutMs,
+          interval: 100,
+          timeoutMsg: `chat channel ${key} did not reach the expected state; events=${JSON.stringify(
+            latest
+          )}`,
+        }
+      );
+      return latest;
+    },
+    async waitForTerminal(timeoutMs = 30_000) {
+      return session.waitFor(
+        (events) =>
+          events.some((event) => event.type === "done" || event.type === "error"),
+        timeoutMs
+      );
+    },
+    async dispose() {
+      await browser.execute((channelKey: string) => {
+        const w = window as unknown as {
+          __TAURI_INTERNALS__?: {
+            unregisterCallback?: (id: number) => void;
+          };
+          __hyperlyE2eChatChannels?: Record<
+            string,
+            { callbackId?: number }
+          >;
+        };
+        const record = w.__hyperlyE2eChatChannels?.[channelKey];
+        if (!record) return;
+        try {
+          if (record.callbackId !== undefined) {
+            w.__TAURI_INTERNALS__?.unregisterCallback?.(record.callbackId);
+          }
+        } catch {
+          // Callback may already be unregistered.
+        }
+        delete w.__hyperlyE2eChatChannels?.[channelKey];
+      }, key);
+    },
+  };
+  return session;
+};
+
+export const chatCancel = (requestId: string): Promise<boolean> =>
+  invoke<boolean>("chat_cancel", { requestId });
+
+export const modelsList = (providerId: string): Promise<ModelListResult> =>
+  invoke<ModelListResult>("models_list", { providerId });
+
+export const modelsListDraft = (
+  input: ProviderTestInput
+): Promise<ModelListResult> =>
+  invoke<ModelListResult>("models_list_draft", { input });
+
+export const providerTestDraft = (
+  input: ProviderTestInput
+): Promise<ByokTestResult> =>
+  invoke<ByokTestResult>("provider_test_draft", { input });
+
+export const providerTestSaved = (
+  providerId: string
+): Promise<ByokTestResult> =>
+  invoke<ByokTestResult>("provider_test_saved", { providerId });
+
+export const providerTestVisionDraft = (
+  input: ProviderTestInput
+): Promise<VisionProbeResult> =>
+  invoke<VisionProbeResult>("provider_test_vision_draft", { input });
+
+export const providerTestVisionSaved = (
+  providerId: string
+): Promise<VisionProbeResult> =>
+  invoke<VisionProbeResult>("provider_test_vision_saved", { providerId });

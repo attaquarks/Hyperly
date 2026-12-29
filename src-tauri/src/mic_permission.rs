@@ -132,4 +132,3 @@ pub fn allow_microphone<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
 /// `set_mic_consent` still records the decision so the UI stays consistent.
 #[cfg(not(target_os = "windows"))]
 pub fn allow_microphone<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}
-

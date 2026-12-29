@@ -417,7 +417,7 @@ pub fn default_value(key: &str) -> Option<Value> {
             "hop_size": 1024,
             "sensitivity_rms": 0.012,
             "voice_sensitivity": 0.5,
-            "silence_chunks": 141,
+            "silence_chunks": 94,
             "min_speech_chunks": 7,
             "pre_speech_chunks": 12,
             "noise_gate_threshold": 0.003,

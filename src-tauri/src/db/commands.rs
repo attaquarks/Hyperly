@@ -13,8 +13,8 @@ use hyperly_core::secrets::{Clipboard, KeyringSecretStore};
 
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,
-    LegacyImportReport, PruneOrphansResult, StartupRetentionResult, SystemPrompt, SystemPromptInput,
-    TranscriptEvent, UpdateSystemPromptInput,
+    LegacyImportReport, PruneOrphansResult, StartupRetentionResult, SystemPrompt,
+    SystemPromptInput, TranscriptEvent, UpdateSystemPromptInput,
 };
 use hyperly_core::{AppError, ErrorCode};
 use sqlx::SqlitePool;
@@ -90,14 +90,21 @@ pub fn spawn_startup_retention(app: AppHandle) {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn system_prompts_list(app: AppHandle, window: WebviewWindow) -> Result<Vec<SystemPrompt>, AppError> {
+pub async fn system_prompts_list(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Vec<SystemPrompt>, AppError> {
     crate::command_auth::require_command_window(&window, "system_prompts_list")?;
     let pool = app_pool(&app).await?;
     db::system_prompts::list_system_prompts(&pool).await
 }
 
 #[tauri::command]
-pub async fn system_prompts_get(app: AppHandle, window: WebviewWindow, id: i64) -> Result<Option<SystemPrompt>, AppError> {
+pub async fn system_prompts_get(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: i64,
+) -> Result<Option<SystemPrompt>, AppError> {
     crate::command_auth::require_command_window(&window, "system_prompts_get")?;
     let pool = app_pool(&app).await?;
     db::system_prompts::get_system_prompt(&pool, id).await
@@ -127,7 +134,11 @@ pub async fn system_prompts_update(
 }
 
 #[tauri::command]
-pub async fn system_prompts_delete(app: AppHandle, window: WebviewWindow, id: i64) -> Result<(), AppError> {
+pub async fn system_prompts_delete(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: i64,
+) -> Result<(), AppError> {
     crate::command_auth::require_command_window(&window, "system_prompts_delete")?;
     let pool = app_pool(&app).await?;
     db::system_prompts::delete_system_prompt(&pool, id).await
@@ -138,7 +149,10 @@ pub async fn system_prompts_delete(app: AppHandle, window: WebviewWindow, id: i6
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn conversations_list(app: AppHandle, window: WebviewWindow) -> Result<Vec<Conversation>, AppError> {
+pub async fn conversations_list(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Vec<Conversation>, AppError> {
     crate::command_auth::require_command_window(&window, "conversations_list")?;
     let pool = app_pool(&app).await?;
     db::conversations::list_conversations(&pool).await
@@ -189,14 +203,21 @@ pub async fn conversations_save(
 }
 
 #[tauri::command]
-pub async fn conversations_delete(app: AppHandle, window: WebviewWindow, id: String) -> Result<bool, AppError> {
+pub async fn conversations_delete(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<bool, AppError> {
     crate::command_auth::require_command_window(&window, "conversations_delete")?;
     let pool = app_pool(&app).await?;
     db::conversations::delete_conversation(&pool, &id).await
 }
 
 #[tauri::command]
-pub async fn conversations_delete_all(app: AppHandle, window: WebviewWindow) -> Result<(), AppError> {
+pub async fn conversations_delete_all(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<(), AppError> {
     crate::command_auth::require_command_window(&window, "conversations_delete_all")?;
     let pool = app_pool(&app).await?;
     db::conversations::delete_all_conversations(&pool).await
@@ -277,14 +298,20 @@ pub async fn transcript_list_dead_letters(
 }
 
 #[tauri::command]
-pub async fn transcript_prune_orphans(app: AppHandle, window: WebviewWindow) -> Result<PruneOrphansResult, AppError> {
+pub async fn transcript_prune_orphans(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<PruneOrphansResult, AppError> {
     crate::command_auth::require_command_window(&window, "transcript_prune_orphans")?;
     let pool = app_pool(&app).await?;
     db::transcripts::prune_orphans(&pool, now_ms(), db::transcripts::ORPHAN_RETENTION_MS).await
 }
 
 #[tauri::command]
-pub async fn transcript_count_events(app: AppHandle, window: WebviewWindow) -> Result<i64, AppError> {
+pub async fn transcript_count_events(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<i64, AppError> {
     crate::command_auth::require_command_window(&window, "transcript_count_events")?;
     let pool = app_pool(&app).await?;
     db::transcripts::count_transcript_events(&pool).await
@@ -295,7 +322,10 @@ pub async fn transcript_count_events(app: AppHandle, window: WebviewWindow) -> R
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn settings_get_all(app: AppHandle, window: WebviewWindow) -> Result<SettingsSnapshot, AppError> {
+pub async fn settings_get_all(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<SettingsSnapshot, AppError> {
     crate::command_auth::require_command_window(&window, "settings_get_all")?;
     let pool = app_pool(&app).await?;
     settings::settings_snapshot(&pool).await
@@ -324,7 +354,11 @@ pub async fn settings_set(
 }
 
 #[tauri::command]
-pub async fn settings_reset(app: AppHandle, window: WebviewWindow, key: String) -> Result<SettingsSnapshot, AppError> {
+pub async fn settings_reset(
+    app: AppHandle,
+    window: WebviewWindow,
+    key: String,
+) -> Result<SettingsSnapshot, AppError> {
     crate::command_auth::require_command_window(&window, "settings_reset")?;
     let pool = app_pool(&app).await?;
     settings::reset_setting(&pool, &key).await?;
@@ -334,7 +368,10 @@ pub async fn settings_reset(app: AppHandle, window: WebviewWindow, key: String) 
 }
 
 #[tauri::command]
-pub async fn settings_clear_dead_letter_audio(app: AppHandle, window: WebviewWindow) -> Result<u64, AppError> {
+pub async fn settings_clear_dead_letter_audio(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<u64, AppError> {
     crate::command_auth::require_command_window(&window, "settings_clear_dead_letter_audio")?;
     let pool = app_pool(&app).await?;
     settings::clear_dead_letter_audio(&pool).await
@@ -390,7 +427,12 @@ pub async fn open_conversation_in_overlay(
             "conversation-open",
             serde_json::json!({ "conversationId": conversation_id }),
         )
-        .map_err(|e| AppError::new(ErrorCode::Internal, format!("conversation-open emit failed: {e}")))?;
+        .map_err(|e| {
+            AppError::new(
+                ErrorCode::Internal,
+                format!("conversation-open emit failed: {e}"),
+            )
+        })?;
     Ok(())
 }
 
@@ -417,7 +459,10 @@ fn secret_store() -> hyperly_core::secrets::KeyringSecretStore {
 }
 
 #[tauri::command]
-pub async fn provider_list(app: AppHandle, window: WebviewWindow) -> Result<Vec<ProviderSummary>, AppError> {
+pub async fn provider_list(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Vec<ProviderSummary>, AppError> {
     crate::command_auth::require_command_window(&window, "provider_list")?;
     let pool = app_pool(&app).await?;
     providers::list_providers(&pool, &secret_store()).await
@@ -446,16 +491,28 @@ pub async fn provider_save(
 }
 
 #[tauri::command]
-pub async fn provider_delete(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), AppError> {
+pub async fn provider_delete(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<(), AppError> {
     crate::command_auth::require_command_window(&window, "provider_delete")?;
     let pool = app_pool(&app).await?;
-    providers::delete_provider(&pool, &secret_store(), &id).await
+    providers::delete_provider(&pool, &secret_store(), &id).await?;
+    // R9: deleting a provider must tear down any live Rust-owned STT streaming
+    // sessions (system + microphone) for that provider, not only clear its row.
+    crate::teardown_stt_streaming_sessions(&app);
+    Ok(())
 }
 
 /// Copy a provider's secret to the OS clipboard. Returns false when no secret
 /// is stored. The raw key is never returned to the WebView.
 #[tauri::command]
-pub async fn provider_copy_secret(app: AppHandle, window: WebviewWindow, id: String) -> Result<bool, AppError> {
+pub async fn provider_copy_secret(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<bool, AppError> {
     crate::command_auth::require_command_window(&window, "provider_copy_secret")?;
     let clipboard = AppClipboard(&app);
     providers::copy_provider_secret(&secret_store(), &clipboard, &id).await

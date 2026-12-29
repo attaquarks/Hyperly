@@ -1,4 +1,4 @@
-// Streaming-turn assembly and 3 s silence-gate guard.
+// Streaming-turn assembly and 2 s silence-gate guard.
 //
 // WHY THIS EXISTS
 // ---------------
@@ -10,7 +10,7 @@
 // both committed far below the intended turn boundary.
 //
 // THE CONTRACT THIS PINS
-//   * Auto sends to the LLM ONLY after 3 full seconds of transcript silence
+//   * Auto sends to the LLM ONLY after 2 full seconds of transcript silence
 //     (no new interim/final activity) — one trigger, for both mic and system;
 //   * Manual sends to the LLM ONLY on the user's Stop click; silence only
 //     finalizes the held paragraph;
@@ -43,8 +43,8 @@ const expect = (ok: boolean, message: string): void => {
 };
 
 expect(
-  TURN_HANGOVER_MS === 3000,
-  `the shared silence pause must be exactly 3000 ms; got ${TURN_HANGOVER_MS}`
+  TURN_HANGOVER_MS === 2000,
+  `the shared silence pause must be exactly 2000 ms; got ${TURN_HANGOVER_MS}`
 );
 
 const assembler = new StreamUtteranceAssembler();
@@ -77,17 +77,17 @@ expect(
   "take() must return the whole utterance exactly once"
 );
 
-// The pure silence gate must hold for exactly 3 s and reset on any activity.
+// The pure silence gate must hold for exactly 2 s and reset on any activity.
 const gate = new TurnSilenceGate(TURN_HANGOVER_MS);
 gate.noteActivity(1000);
 expect(
-  gate.isSatisfied(3999) === false && gate.isSatisfied(4000) === true,
-  "the silence gate must fire at exactly 3000 ms after the last activity"
+  gate.isSatisfied(2999) === false && gate.isSatisfied(3000) === true,
+  "the silence gate must fire at exactly 2000 ms after the last activity"
 );
 gate.noteActivity(2500);
 expect(
-  gate.isSatisfied(4500) === false && gate.isSatisfied(5500) === true,
-  "new transcript activity must restart the full 3 s countdown"
+  gate.isSatisfied(4499) === false && gate.isSatisfied(4500) === true,
+  "new transcript activity must restart the full 2 s countdown"
 );
 gate.clear();
 expect(
@@ -103,19 +103,19 @@ expect(
     /micSilenceGateRef = useRef\(new TurnSilenceGate\(TURN_HANGOVER_MS\)\)/.test(
       hook
     ),
-  "both channels must use the pure TurnSilenceGate at the shared 3 s hangover"
+  "both channels must use the pure TurnSilenceGate at the shared 2 s hangover"
 );
 expect(
   /const handleSystemStreamFinal = \(text: string\): void => \{[\s\S]*?addFinal\(trimmed\)[\s\S]*?scheduleSystemStreamFlush\(\);/.test(
     hook
   ),
-  "system finals must accumulate and schedule the 3 s quiet-window commit"
+  "system finals must accumulate and schedule the 2 s quiet-window commit"
 );
 expect(
   /const handleSystemStreamInterim = \(text: string\): void => \{[\s\S]*?setInterim\(trimmed\)[\s\S]*?scheduleSystemStreamFlush\(\);/.test(
     hook
   ),
-  "system interims must update the same utterance and reset the 3 s quiet window"
+  "system interims must update the same utterance and reset the 2 s quiet window"
 );
 expect(
   /const flushSystemStreamUtterance = \(\): void => \{[\s\S]*?take\(\);[\s\S]*?applyTranscriptionRef\.current\(text\);/.test(
@@ -125,7 +125,7 @@ expect(
 );
 expect(
   (hook.match(/flushSystemStreamUtterance\(\)/g) ?? []).length === 1,
-  "only the 3 s silence gate may call flushSystemStreamUtterance (no VAD/final dispatch)"
+  "only the 2 s silence gate may call flushSystemStreamUtterance (no VAD/final dispatch)"
 );
 const speechHandler =
   hook.match(/await listen\("speech-detected"[\s\S]*?capture-stopped/)?.[0] ??
@@ -146,7 +146,7 @@ expect(
   /const handleMicInterim = \(text: string\): void => \{[\s\S]*?scheduleMicFlush\(\);/.test(
     hook
   ),
-  "mic interims must reset the 3 s quiet window while finals are pending"
+  "mic interims must reset the 2 s quiet window while finals are pending"
 );
 const micFinalHandler =
   hook.match(/micAssemblerRef\.current\.addFinal\(finalText\);[\s\S]{0,300}?return;/)?.[0] ?? "";
@@ -154,7 +154,7 @@ expect(
   /showMicProvisional\(micAssemblerRef\.current\.peek\(\)\)/.test(
     micFinalHandler
   ) && /scheduleMicFlush\(\);/.test(micFinalHandler),
-  "mic finals must keep the assembled provisional visible and schedule the 3 s quiet flush"
+  "mic finals must keep the assembled provisional visible and schedule the 2 s quiet flush"
 );
 const micEndHandler =
   hook.match(/onUtteranceEnd: \(\) => \{([\s\S]*?)\n\s*\},/)?.[1] ?? "";
@@ -189,5 +189,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "PASS - streaming turns: 3 s silence is the only Auto trigger, Stop is the only Manual trigger, and one paragraph holds all finals + interim."
+  "PASS - streaming turns: 2 s silence is the only Auto trigger, Stop is the only Manual trigger, and one paragraph holds all finals + interim."
 );

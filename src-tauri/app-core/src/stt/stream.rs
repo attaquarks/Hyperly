@@ -70,6 +70,24 @@ fn var_ci(vars: &BTreeMap<String, String>, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+
+/// Origin (`scheme://host[:port]`) of a streaming endpoint URL.
+pub fn stream_endpoint_origin(base_url: &str) -> Option<String> {
+    crate::secrets::origin_from_url(base_url)
+}
+
+/// The fixed streaming origin for a built-in STT provider (if it has one).
+pub fn builtin_stream_origin(provider_id: &str) -> Option<String> {
+    let registry = Registry::load().ok()?;
+    let provider = registry
+        .stt
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)?;
+    let base = provider.streaming_base_url.as_deref()?;
+    stream_endpoint_origin(base)
+}
+
 pub fn validate_stream_url(raw: &str) -> Result<url::Url, AppError> {
     let url = url::Url::parse(raw.trim())
         .map_err(|error| invalid_input(format!("Invalid streaming URL: {error}")))?;
@@ -209,7 +227,24 @@ pub fn resolve_stream_config(
             .clone()
             .unwrap_or_else(|| "custom".to_string());
         if protocol == "custom" {
-            return build_custom_stream_config(draft);
+            let mut resolved_draft = draft.clone();
+            if resolved_draft
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                if let Some(key) = api_key_override
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    resolved_draft.api_key = Some(key.to_string());
+                } else if let Some(key) = var_ci(variables, "api_key") {
+                    resolved_draft.api_key = Some(key);
+                }
+            }
+            return build_custom_stream_config(&resolved_draft);
         }
         validate_stream_url(&draft.base_url)?;
         if draft.model.trim().is_empty() {
@@ -349,3 +384,33 @@ mod tests {
         assert!(validate_stream_url("wss://user:pw@api.example.com/ws").is_err());
     }
 }
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn custom_draft_key_comes_from_override_or_variables() {
+        let draft = SttStreamDraft {
+            protocol: Some("custom".to_string()),
+            base_url: "wss://stt.example.com/ws".to_string(),
+            model: "m".to_string(),
+            ..Default::default()
+        };
+        let vars = BTreeMap::from([("api_key".to_string(), "VARKEY".to_string())]);
+        let with_override =
+            resolve_stream_config(None, &vars, Some("OVERRIDE"), Some(&draft)).unwrap();
+        assert_eq!(with_override.api_key, "OVERRIDE");
+        let from_vars = resolve_stream_config(None, &vars, None, Some(&draft)).unwrap();
+        assert_eq!(from_vars.api_key, "VARKEY");
+        assert_eq!(
+            stream_endpoint_origin("wss://stt.example.com/ws").as_deref(),
+            Some("wss://stt.example.com")
+        );
+        assert_eq!(
+            stream_endpoint_origin("wss://stt.example.com:8443/ws").as_deref(),
+            Some("wss://stt.example.com:8443")
+        );
+    }
+}
+

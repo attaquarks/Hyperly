@@ -1,7 +1,9 @@
 import {
   LayoutDashboardIcon,
+  Loader2,
   MinusIcon,
   MoonIcon,
+  ScanTextIcon,
   SunIcon,
   XIcon,
 } from "lucide-react";
@@ -18,6 +20,10 @@ type OverlayChromeProps = {
   onModeChange: (mode: OverlayMode) => void;
   /** Render the CSS-only ambient aurora-glass material (no OS blur). */
   ambientGlass?: boolean;
+  /** OCR01: Windows-only overlay screen-OCR trigger (shared handler). */
+  showScreenOcr?: boolean;
+  isScreenOcrBusy?: boolean;
+  onScreenOcr?: () => void;
   status: string;
   statusTone?: "ready" | "active" | "working";
   children: React.ReactNode;
@@ -33,6 +39,9 @@ export const OverlayChrome = ({
   mode,
   onModeChange,
   ambientGlass = false,
+  showScreenOcr = false,
+  isScreenOcrBusy = false,
+  onScreenOcr,
   status,
   statusTone = "ready",
   children,
@@ -99,6 +108,25 @@ export const OverlayChrome = ({
             <span className={cn("hyperly-status-dot", statusToneClasses[statusTone])} />
             {status}
           </span>
+          {showScreenOcr && onScreenOcr && (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="hyperly-header-icon"
+              data-testid="screen-ocr-button"
+              aria-label="Scan screen text"
+              title="Scan screen text (Ctrl+Shift+O)"
+              disabled={isScreenOcrBusy}
+              onClick={onScreenOcr}
+            >
+              {isScreenOcrBusy ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <ScanTextIcon className="size-3.5" />
+              )}
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"

@@ -172,56 +172,125 @@ export const lsClear = async (): Promise<void> => {
   await getBrowser().execute(() => window.localStorage.clear());
 };
 
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Short per-poll script timeout while a reload can destroy the page context. */
+const RELOAD_POLL_SCRIPT_TIMEOUT_MS = 2_000;
+/** Grace period for the trigger script response before the timer reloads. */
+const RELOAD_TRIGGER_DELAY_MS = 500;
+/** Re-arm the reload when the old document is still alive after this long. */
+const RELOAD_RETRY_AFTER_MS = 5_000;
+const RELOAD_DEADLINE_MS = 30_000;
+
 /**
  * Reload the current webview (simulates an app relaunch of the frontend) and
- * wait until the document is ready again. A reload destroys the execution
- * context, so the reload call itself is allowed to reject.
+ * wait until a fresh document has booted.
+ *
+ * WebView2's ExecuteScript completion handler never fires when the document is
+ * torn down mid-call, so the embedded driver only answers after the session
+ * script timeout. With the default 30s timeout a poll that lands in the unload
+ * window blocks past the deadline (the recurring "did not finish reloading"
+ * flake). Keep the script timeout short during the reload so a racing poll
+ * fails fast and is retried against the new document.
+ *
+ * A real navigation is proven by a token that persists in sessionStorage
+ * across the reload while the old document's in-memory marker disappears;
+ * readiness requires `document.readyState === "complete"` and the app's
+ * `__HYPERLY_BOOTED__` flag. If the old document is still armed and no
+ * navigation occurs, the reload trigger is re-armed.
  */
 export const reloadApp = async (): Promise<void> => {
   const browser = getBrowser();
-  const tokenKey = "__hyperlyE2eReloadToken";
+  const markerKey = "__hyperlyE2eReloadToken";
+  const persistedKey = "__hyperlyE2eReloadMarker";
   const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  await browser.setTimeout({ script: RELOAD_POLL_SCRIPT_TIMEOUT_MS });
   try {
-    // Mark the OLD document and schedule the reload on a later task. Calling
-    // window.location.reload() inline inside execute() hangs the WebDriver
-    // script command until the navigation tears the context down (the 60s
-    // "script execution timed out" failure). A 0ms timer races the driver in
-    // the embedded build (the timer can fire before the execute response
-    // reaches WebDriver), so give the driver a real window to receive the
-    // result before navigation starts.
-    await browser.execute(
-      (key: string, value: string) => {
-        (window as unknown as Record<string, unknown>)[key] = value;
-        setTimeout(() => window.location.reload(), 500);
-      },
-      tokenKey,
-      token
-    );
-  } catch {
-    // Expected: the navigation may tear down the execution context first.
-  }
-  await browser.waitUntil(
-    async () => {
+    // Make the active webview explicit and restore it after navigation.
+    const windowHandle = String(await browser.getWindowHandle());
+    const armReload = async (): Promise<void> => {
       try {
-        // A fresh document never carries the token. Require both the token to
-        // be gone and the new document to be complete.
-        const state = await browser.execute(
-          (key: string, expected: string) => ({
-            tokenGone:
-              (window as unknown as Record<string, unknown>)[key] !== expected,
-            ready: document.readyState === "complete",
-          }),
-          tokenKey,
-          token
+        await browser.execute(
+          (marker: string, storageKey: string, value: string, delayMs: number) => {
+            const w = window as unknown as Record<string, unknown>;
+            w[marker] = value;
+            try {
+              window.sessionStorage.setItem(storageKey, value);
+            } catch {
+              // Storage unavailable; the fresh-document check still applies.
+            }
+            setTimeout(() => window.location.reload(), delayMs);
+          },
+          markerKey,
+          persistedKey,
+          token,
+          RELOAD_TRIGGER_DELAY_MS
         );
-        return state?.tokenGone === true && state?.ready === true;
       } catch {
-        // Mid-navigation: the execution context is being replaced.
-        return false;
+        // Expected if navigation tears down the execution context first.
       }
-    },
-    { timeout: 30_000, timeoutMsg: "the app did not finish reloading" }
-  );
+    };
+
+    let lastTriggerAt = Date.now();
+    await armReload();
+    const deadline = lastTriggerAt + RELOAD_DEADLINE_MS;
+
+    while (Date.now() < deadline) {
+      await sleep(150);
+      try {
+        const probe = (await browser.execute(
+          (marker: string, storageKey: string, value: string) => {
+            const w = window as unknown as Record<string, unknown>;
+            const fresh = w[marker] !== value;
+            const appReady =
+              document.readyState === "complete" &&
+              w.__HYPERLY_BOOTED__ === true;
+            const markerPersisted =
+              window.sessionStorage.getItem(storageKey) === value;
+            if (fresh && appReady && markerPersisted) {
+              window.sessionStorage.removeItem(storageKey);
+            }
+            return {
+              fresh,
+              appReady,
+              markerPersisted,
+              stillArmed: w[marker] === value,
+            };
+          },
+          markerKey,
+          persistedKey,
+          token
+        )) as {
+          fresh: boolean;
+          appReady: boolean;
+          markerPersisted: boolean;
+          stillArmed: boolean;
+        };
+        if (probe?.fresh && probe.appReady && probe.markerPersisted) {
+          await browser.switchToWindow(windowHandle);
+          return;
+        }
+        if (
+          probe?.stillArmed &&
+          Date.now() - lastTriggerAt >= RELOAD_RETRY_AFTER_MS
+        ) {
+          lastTriggerAt = Date.now();
+          await armReload();
+        }
+      } catch {
+        // Mid-navigation: context replacement or the short script timeout.
+      }
+    }
+    throw new Error("the app did not finish reloading");
+  } finally {
+    try {
+      await browser.setTimeout({ script: 30_000 });
+    } catch {
+      // Best-effort restore of the driver default.
+    }
+  }
 };
 
 /** A collision-resistant id for test providers/settings keys. */
