@@ -311,23 +311,29 @@ console.log("=".repeat(72));
 const audioBlob = () =>
   new Blob([new Uint8Array(64).fill(3)], { type: "audio/wav" });
 
-type RecordedCall = { url: string; init: RequestInit };
-const recordFetch = (body: unknown) => {
-  const calls: RecordedCall[] = [];
-  const impl = (async (input: any, init?: RequestInit) => {
-    calls.push({ url: String(input), init: init ?? {} });
-    return new Response(JSON.stringify(body), { status: 200 });
-  }) as unknown as typeof globalThis.fetch;
+type InvokeCall = { command: string; args: any };
+const recordInvoke = (reply?: (args: any) => any) => {
+  const calls: InvokeCall[] = [];
+  const impl = async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "stt_transcribe_batch") {
+      return reply ? reply(args?.request) : { status: "ok", text: "ok" };
+    }
+    if (command === "transliterate_hinglish") {
+      return (args?.text as string) ?? "";
+    }
+    if (command === "stt_cancel_batch") return true;
+    return undefined;
+  };
   return { impl, calls };
 };
 
-const defaultReply = (_providerId: string) => ({ text: "ok" });
-
 const runFetch = async (
   providerId: string,
-  variables: Record<string, string>
+  variables: Record<string, string>,
+  reply?: (args: any) => any
 ) => {
-  const { impl, calls } = recordFetch(defaultReply(providerId));
+  const { impl, calls } = recordInvoke(reply);
   const result = await sttFunction.fetchSTT({
     provider: providerById(providerId),
     selectedProvider: {
@@ -335,25 +341,16 @@ const runFetch = async (
       variables: { api_key: "k", ...variables },
     },
     audio: audioBlob(),
-    fetchImpl: impl,
+    invokeImpl: impl,
   });
-  return { result, calls };
+  return {
+    result,
+    calls: calls.filter((call) => call.command === "stt_transcribe_batch"),
+    allCalls: calls,
+  };
 };
 
-const formMap = (call: RecordedCall | undefined) => {
-  const map = new Map<string, string[]>();
-  const body = call?.init.body;
-  if (body && typeof (body as any).entries === "function") {
-    for (const [key, value] of (body as any).entries()) {
-      if (typeof value === "string") {
-        map.set(key, [...(map.get(key) ?? []), value]);
-      }
-    }
-  }
-  return map;
-};
-
-// --- Streaming-only providers refuse batch before any network call ---
+// --- Streaming-only providers refuse batch before any Rust command ---
 for (const streamingId of [
   "deepgram-stt",
   "elevenlabs-stt",
@@ -372,20 +369,24 @@ for (const streamingId of [
   );
 }
 
-// --- Groq (the only batch provider) ---
+// --- Groq (the only batch provider) delegates to stt_transcribe_batch ---
 {
   const { result, calls } = await runFetch("groq", {
     model: "whisper-large-v3",
     stt_language_mode: "auto",
   });
-  const form = formMap(calls[0]);
+  const request = calls[0]?.args?.request;
   check(
-    "Groq auto sends model=whisper-large-v3 and omits language",
+    "Groq auto delegates to Rust stt_transcribe_batch with model and variables",
     result.status === "ok" &&
-      form.get("model")?.[0] === "whisper-large-v3" &&
-      !form.has("language") &&
-      form.get("response_format")?.[0] === "text",
-    () => `result=${JSON.stringify(result)} form=${JSON.stringify([...form])}`
+      calls.length === 1 &&
+      request?.providerId === "groq" &&
+      request?.variables?.model === "whisper-large-v3" &&
+      request?.variables?.stt_language_mode === "auto" &&
+      typeof request?.audioBase64 === "string" &&
+      request.audioBase64.length > 0 &&
+      request?.fileName === "audio.wav",
+    () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
   );
 }
 {
@@ -395,50 +396,37 @@ for (const streamingId of [
     stt_language: "ur",
     stt_prompt: "product names",
   });
-  const form = formMap(calls[0]);
+  const request = calls[0]?.args?.request;
   check(
-    "Groq single Urdu sends language=ur and the prompt",
+    "Groq single Urdu forwards model/language mode/language + mapped prompt to Rust",
     result.status === "ok" &&
-      form.get("language")?.[0] === "ur" &&
-      form.get("prompt")?.[0] === "product names",
-    () => `form=${JSON.stringify([...form])}`
+      request?.variables?.model === "whisper-large-v3-turbo" &&
+      request?.variables?.stt_language_mode === "single" &&
+      request?.variables?.stt_language === "ur" &&
+      request?.variables?.prompt === "product names",
+    () => `request=${JSON.stringify(request)}`
   );
 }
 
-// --- Validation rejects before any network call ---
+// --- Validation rejects before any Rust command call ---
 const rejectsBeforeNetwork = async (
   label: string,
   providerId: string,
   variables: Record<string, string>,
   needle: string
 ) => {
-  let networkCalls = 0;
-  const impl = (async () => {
-    networkCalls += 1;
-    return new Response(JSON.stringify(defaultReply(providerId)), {
-      status: 200,
-    });
-  }) as unknown as typeof globalThis.fetch;
-  const result = await sttFunction.fetchSTT({
-    provider: providerById(providerId),
-    selectedProvider: {
-      provider: providerId,
-      variables: { api_key: "k", ...variables },
-    },
-    audio: audioBlob(),
-    fetchImpl: impl,
-  });
+  const { result, calls } = await runFetch(providerId, variables);
   check(
     label,
     result.status === "error" &&
       result.message.includes(needle) &&
-      networkCalls === 0,
-    () => `result=${JSON.stringify(result)} networkCalls=${networkCalls}`
+      calls.length === 0,
+    () => `result=${JSON.stringify(result)} batchCalls=${calls.length}`
   );
 };
 
 await rejectsBeforeNetwork(
-  "unknown model rejected before network",
+  "unknown model rejected before any command",
   "openai-whisper",
   { model: "does-not-exist" },
   "Unsupported model"
@@ -467,6 +455,74 @@ await rejectsBeforeNetwork(
   { model: "whisper-large-v3", stt_numbers_format: "digits" },
   "not supported"
 );
+
+// --- Custom batch profile is forwarded to Rust as a structured profile ---
+{
+  const provider = {
+    id: "custom-batch-e2e",
+    curl: "",
+    isCustom: true,
+    customStt: {
+      batch: {
+        enabled: true,
+        url: "http://127.0.0.1:59999/audio/transcriptions",
+        apiKey: "batch.apiKey",
+        model: "custom-model",
+        authType: "header",
+        authHeader: "Authorization",
+        authPrefix: "Bearer",
+        queryParams: "",
+        extraHeaders: "",
+        bodyType: "multipart",
+        audioField: "file",
+        extraFields: "model={{MODEL}}",
+        responseType: "json",
+        responseTextPath: "text",
+      },
+    },
+  };
+  const { impl, calls } = recordInvoke(() => ({ status: "ok", text: "custom ok" }));
+  const result = await sttFunction.fetchSTT({
+    provider,
+    selectedProvider: { provider: "custom-batch-e2e", variables: { api_key: "k" } },
+    audio: audioBlob(),
+    invokeImpl: impl,
+  });
+  const request = calls[0]?.args?.request;
+  check(
+    "customStt.batch is forwarded as request.custom to stt_transcribe_batch",
+    result.status === "ok" &&
+      result.text === "custom ok" &&
+      calls[0]?.command === "stt_transcribe_batch" &&
+      request?.custom?.url === "http://127.0.0.1:59999/audio/transcriptions" &&
+      request?.custom?.model === "custom-model" &&
+      request?.custom?.authHeader === "Authorization" &&
+      request?.custom?.responseTextPath === "text",
+    () => `result=${JSON.stringify(result)} request=${JSON.stringify(request)}`
+  );
+
+  // M33-2: auto mode must NOT forward a stale stt_language to custom providers.
+  const autoReply = recordInvoke(() => ({ status: "ok", text: "auto ok" }));
+  await sttFunction.fetchSTT({
+    provider,
+    selectedProvider: {
+      provider: "custom-batch-e2e",
+      variables: {
+        api_key: "k",
+        stt_language_mode: "auto",
+        stt_language: "ur",
+      },
+    },
+    audio: audioBlob(),
+    invokeImpl: autoReply.impl,
+  });
+  const autoRequest = autoReply.calls[0]?.args?.request;
+  check(
+    "customStt.batch auto mode omits stale stt_language from request.custom",
+    autoRequest?.custom?.language === "",
+    () => `request=${JSON.stringify(autoRequest)}`
+  );
+}
 
 {
   // Legacy hint/multilingual variables are silently ignored, never emitted.
