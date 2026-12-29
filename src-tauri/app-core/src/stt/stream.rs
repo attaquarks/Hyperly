@@ -329,6 +329,30 @@ mod tests {
     }
 
     #[test]
+    fn builtin_https_registry_url_is_accepted_while_custom_draft_stays_ws_strict() {
+        let builtin = resolve_stream_config(
+            Some("deepgram-stt"),
+            &vars(&[("model", "nova-3")]),
+            Some("k"),
+            None,
+        )
+        .expect("built-in HTTPS registry URL is accepted");
+        assert_eq!(builtin.base_url, "https://api.deepgram.com");
+
+        let custom_https = SttStreamDraft {
+            protocol: Some("custom".to_string()),
+            base_url: "https://stt.example.com".to_string(),
+            model: "m".to_string(),
+            ..Default::default()
+        };
+        assert!(
+            resolve_stream_config(Some("sarvam-stt"), &vars(&[]), Some("k"), Some(&custom_https))
+                .is_err(),
+            "custom drafts still reject plain https"
+        );
+    }
+
+    #[test]
     fn deepgram_auto_uses_multi_and_single_uses_selected_language() {
         let auto = build_builtin_stream_config("deepgram-stt", &vars(&[]), Some("k")).unwrap();
         assert_eq!(auto.language.as_deref(), Some("multi"));
