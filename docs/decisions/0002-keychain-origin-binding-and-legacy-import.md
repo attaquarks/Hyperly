@@ -91,3 +91,36 @@ keychain import is verified loses keys or leaves them exposed.
   (secret filtering; on the F07 branch).
 - Add the boot-ordering integration test once AI03/STT02 wire the production
   importer; do not delete provider legacy keys before that test exists.
+
+## Addendum — 2026-12-29 (V01 residual cleanup)
+
+This addendum records the landed state; the decision text above is unchanged.
+The "Pending before V01 final" list described the state at the time of writing.
+
+- **Landed — R1/R2 read-time origin verification** (`m/31-security-hardening`,
+  merged into integration `3eaf1d4`, branch head `1cae9f5`): every AI/STT read
+  path verifies the stored binding against the request origin before a key is
+  used. AI resolves saved providers through `bound_secret_for`
+  (`db/providers.rs`) / `resolve_saved` (`src-tauri/src/ai_commands.rs`);
+  rendered template URLs may carry the `{{API_KEY}}` sentinel for validation
+  without exposing the secret. STT resolves saved batch and streaming configs
+  with `stored_secret_for_origin` / `resolve_saved_batch_config` /
+  `resolve_saved_stream_config` (`src-tauri/src/stt_commands.rs`), and a save
+  that changes the template origin deletes the stored key and marks the row
+  `needs_reentry` (`decide_secret_save`).
+- **Landed — R3 legacy-import scrub completeness** (same branch):
+  `providers/legacy.rs` and `stt/legacy.rs` scrub URL query/userinfo, arbitrary
+  header lines, body patterns and JSON templates (including `Bearer` prefixes
+  and `&` query pairs); ambiguous or multi-secret imports store no template and
+  report `needs_reentry`; corrupt stored records are deleted and marked
+  `needs_reentry` when no replacement key is supplied.
+- **Landed — AI03 slice 2 boot wiring (verify-before-delete):**
+  `src/lib/rust/ai-legacy.ts` calls `provider_import_legacy` and removes the
+  legacy AI localStorage keys only after a complete import with no skipped or
+  needs-reentry rows. The AI runtime is cut over to the Rust gateway/keychain
+  (AI03 + AI04), and the plugin-HTTP/WebView egress path is removed with the
+  narrowed CSP (`m/45-sec01-boundary`, ADR-0006).
+- **Still pending at this commit:** STT02 slice 2b (`m/43-stt-ui-wiring`) — the
+  STT streaming UI/hooks/context cutover, saved-profile streaming runtime and
+  the STT legacy-key deletion after verified import — followed by STT03. See
+  `docs/rust-native-migration/PROGRESS.md` for the ledger status.
