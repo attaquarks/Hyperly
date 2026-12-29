@@ -295,6 +295,18 @@ check(
     /sttProviderSave\(/.test(appContext) &&
     /\.then\(\(\) =>\s*importLegacySttState\(\)/.test(appContext)
 );
+check(
+  "STT variable edits do not echo selected-id settings or let in-flight detail fetches clobber them",
+  /getSetting<string>\(SETTINGS_KEYS\.SELECTED_STT_PROVIDER, ""\) !== provider/.test(
+    appContext
+  ) &&
+    /prev\.provider === provider && Object\.keys\(prev\.variables\)\.length === 0/.test(
+      appContext
+    ) &&
+    /prev\.provider === selectedId && Object\.keys\(prev\.variables\)\.length > 0/.test(
+      appContext
+    )
+);
 
 for (const file of [
   "src/pages/dev/components/stt-configs/Providers.tsx",
