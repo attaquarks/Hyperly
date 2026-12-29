@@ -7,22 +7,27 @@
  * CI runner). The after hook leaves the dashboard on /chats.
  */
 import { focusDashboardWindow, focusMainWindow } from "../helpers/app.ts";
-import { openExternalUrl } from "../helpers/rust.ts";
+import {
+  openExternalUrl,
+  transcriptAddDeadLetter,
+  transcriptListDeadLetters,
+} from "../helpers/rust.ts";
 
-describe("External URL allowlist through Rust (SEC01/H01)", () => {
+describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
   after(async () => {
-    try {
-      await focusDashboardWindow();
-      const chatsNav = await $(
-        '//button[contains(normalize-space(.), "Chats")]'
-      );
-      if (await chatsNav.isExisting()) {
-        await chatsNav.click();
-        await browser.pause(400);
+    await focusDashboardWindow();
+    const chatsNav = await $(
+      '//button[contains(normalize-space(.), "Chats")]'
+    );
+    await chatsNav.waitForExist({ timeout: 30_000 });
+    await chatsNav.click();
+    await browser.waitUntil(
+      async () => String(await browser.getUrl()).includes("/chats"),
+      {
+        timeout: 15_000,
+        timeoutMsg: "dashboard did not return to /chats after security-hygiene",
       }
-    } catch {
-      // Best-effort cleanup.
-    }
+    );
   });
 
   it("rejects javascript:, file: and data: URLs without opening anything", async () => {
@@ -46,5 +51,43 @@ describe("External URL allowlist through Rust (SEC01/H01)", () => {
       expect(rejected).toBe(true);
       expect(error).not.toBeNull();
     }
+  });
+
+  it("clears stored dead-letter audio from Audio Settings UI with count feedback", async () => {
+    await focusDashboardWindow();
+
+    // Seed a real dead-letter row so the clear test proves DB state changes,
+    // not just that the button renders.
+    const seeded = await transcriptAddDeadLetter({
+      source: "microphone",
+      audioBase64: Buffer.from("sec02-dead-letter-e2e-seed").toString(
+        "base64"
+      ),
+      attempts: 2,
+      error: "sec02 seeded dead letter",
+    });
+    expect(seeded.id).toBeGreaterThan(0);
+    const beforeClear = await transcriptListDeadLetters(1000);
+    expect(beforeClear.length).toBeGreaterThan(0);
+    expect(beforeClear.some((row) => row.id === seeded.id)).toBe(true);
+
+    const audioNav = await $(
+      '//button[contains(normalize-space(.), "Audio")]'
+    );
+    await audioNav.waitForExist({ timeout: 30_000 });
+    await audioNav.click();
+
+    const clearButton = await $("#clear-dead-letter-audio");
+    await clearButton.waitForExist({ timeout: 20_000 });
+    await clearButton.click();
+
+    const status = await $("#dead-letter-audio-status");
+    await status.waitForExist({ timeout: 15_000 });
+    expect(await status.getText()).toMatch(
+      /Cleared \d+ stored audio items?\./
+    );
+
+    const afterClear = await transcriptListDeadLetters(1000);
+    expect(afterClear.length).toBe(0);
   });
 });

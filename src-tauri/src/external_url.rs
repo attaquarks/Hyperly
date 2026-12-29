@@ -22,7 +22,12 @@ pub fn open_external_url(
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
         .map_err(|error| {
-            eprintln!("open_external_url failed: {error}");
+            // Never log the raw opener error: it may echo the URL/query.
+            eprintln!(
+                "open_external_url failed for {}: {}",
+                parsed.scheme(),
+                hyperly_core::redact_url(&error.to_string())
+            );
             AppError::new(ErrorCode::Internal, "Failed to open external link")
         })
 }
