@@ -15,7 +15,7 @@ use hyperly_core::db::providers as provider_repo;
 use hyperly_core::db::settings;
 use hyperly_core::providers::curl::parse_curl;
 use hyperly_core::registry::Registry;
-use hyperly_core::secrets::{self, KeyringSecretStore, SecretState, SecretStore};
+use hyperly_core::secrets::{self, read_provider_secret, KeyringSecretStore, SecretState};
 use hyperly_core::template::{render_template, ProviderTemplate, TemplateContent};
 use hyperly_core::{AppError, ErrorCode, Redactor};
 use serde::{Deserialize, Serialize};

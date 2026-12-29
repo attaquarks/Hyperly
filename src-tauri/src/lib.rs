@@ -122,7 +122,8 @@ fn get_app_version() -> String {
 /// and notify the frontend. Used by `provider_delete` (R9).
 pub(crate) fn teardown_stt_streaming_sessions(app: &tauri::AppHandle) {
     let state = app.state::<AudioState>();
-    if let Ok(mut sessions) = state.stt_streaming.lock() {
+    let streaming = std::sync::Arc::clone(&state.stt_streaming);
+    if let Ok(mut sessions) = streaming.lock() {
         for channel in ["system", "microphone"] {
             if let Some(session) = sessions.remove(channel) {
                 session.engine.task.abort();
