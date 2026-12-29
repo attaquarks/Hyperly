@@ -65,13 +65,12 @@ and the capture engine never starts on its own.
   The Rust provider store keeps API keys in the OS credential store (Windows
   Credential Manager, macOS Keychain, Linux Secret Service) with origin binding
   and fail-closed behaviour when the store is unavailable. The AI UI/context/
-  runtime use the Rust gateway and provider store (AI03 slice 2), legacy TS AI
-  networking and prompt composition are removed (AI04), and the WebView has no
-  HTTP plugin or wildcard HTTP capability grants (SEC01 final). Only the STT
-  streaming UI/runtime cutover (STT02 slice 2b) and legacy STT TS removal/guard
-  finalization (STT03) remain before the V01 release gate; see
-  [SECURITY.md](./SECURITY.md). There is no Hyperly cloud, and nothing you write
-  trains anything.
+  runtime use the Rust gateway and provider store (AI03 slice 2, AI04); the STT
+  UI/context/runtime use the Rust STT provider store and batch/streaming
+  commands (STT02 slice 2b, STT03), with legacy TS STT runtime removed. The
+  WebView has no HTTP plugin or wildcard HTTP capability grants (SEC01 final);
+  see [SECURITY.md](./SECURITY.md). There is no Hyperly cloud, and nothing you
+  write trains anything.
 - **Keyboard-first** — global hotkeys summon it from inside any app (table below),
   and single keys scroll the answer or transcript once the overlay has focus.
 - **Everything else** — light and dark themes, a relay panel with searchable
@@ -227,12 +226,11 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   and the Vite dev server in CI. Decision records live in
   [`docs/decisions/`](./docs/decisions/).
 
-> **V01 pending (not yet claimed complete):** only the STT streaming UI/runtime
-> cutover (STT02 slice 2b) and removal of the legacy STT TS path + guard
-> finalization (STT03) remain. AI03 slice 2, AI04, SEC01 part 1 (window command
-> authorization + drift guard) and SEC01-final part 2 (HTTP plugin removal,
-> capability lockdown, narrowed CSP and extended boundary guard) are landed on
-> integration. See [SECURITY.md](./SECURITY.md).
+> **V01 state (complete on integration):** AI03 slice 2, AI04, STT02 slice 2b,
+> STT03, SEC01 part 1 (window command authorization + drift guard) and
+> SEC01-final part 2 (HTTP plugin removal, capability lockdown, narrowed CSP
+> and extended boundary guard), OCR01 and H01 are landed on integration. The
+> milestone PR is gated on user approval. See [SECURITY.md](./SECURITY.md).
 
 ---
 

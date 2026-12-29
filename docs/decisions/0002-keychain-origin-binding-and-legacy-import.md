@@ -124,3 +124,12 @@ The "Pending before V01 final" list described the state at the time of writing.
   STT streaming UI/hooks/context cutover, saved-profile streaming runtime and
   the STT legacy-key deletion after verified import — followed by STT03. See
   `docs/rust-native-migration/PROGRESS.md` for the ledger status.
+
+## Addendum — 2026-12-29 (V01 docs final B)
+
+The remaining STT cutover completed: **STT02 slice 2b** (`m/43-stt-ui-wiring`,
+final `e077266`, merged `6936970`) moved STT forms/context/runtime, provider
+store and saved-profile streaming to Rust, and **STT03** (`m/49-stt-legacy-removal`,
+final `629381c`, merged `349ee43`) removed the legacy TS STT runtime and
+finalized guards/E2E, including verify-before-delete STT legacy import. No
+pending STT secret-boundary item remains; see `docs/rust-native-migration/PROGRESS.md`.

@@ -66,3 +66,10 @@ keychain.
   after the plugin removal.
 - No open boundary items for AI/STT/OCR network egress; STT02 slice 2b/STT03
   runtime cutover is tracked separately.
+
+## Addendum — 2026-12-29 (V01 docs final B)
+
+STT02 slice 2b (`m/43-stt-ui-wiring`, merged `6936970`) and STT03
+(`m/49-stt-legacy-removal`, merged `349ee43`) landed and removed the remaining
+legacy STT TS runtime/guard path. No STT cutover or WebView networking item
+remains; the capability/CSP boundary is final.
