@@ -38,23 +38,13 @@ const VARIABLES_KEY = "ai_provider_variables";
 const installOcrMock = async (mock: Record<string, unknown>): Promise<void> => {
   await browser.execute((value) => {
     const w = window as unknown as {
-      __TAURI_INTERNALS__: {
-        invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-      };
-      __hyperlyOcrOriginalInvoke?: (
-        cmd: string,
-        args?: Record<string, unknown>
-      ) => Promise<unknown>;
+      __HYPERLY_E2E_OCR_MOCK__?: () => Promise<unknown>;
       __hyperlyOcrCalls?: number;
     };
-    if (!w.__hyperlyOcrOriginalInvoke) {
-      w.__hyperlyOcrOriginalInvoke = w.__TAURI_INTERNALS__.invoke;
-    }
-    const original = w.__hyperlyOcrOriginalInvoke!;
-    w.__TAURI_INTERNALS__.invoke = (cmd, args) => {
-      if (cmd !== "ocr_scan_screen") return original(cmd, args);
+    const delay = Number(value.delayMs ?? 60);
+    w.__hyperlyOcrCalls = 0;
+    w.__HYPERLY_E2E_OCR_MOCK__ = () => {
       w.__hyperlyOcrCalls = (w.__hyperlyOcrCalls ?? 0) + 1;
-      const delay = Number(value.delayMs ?? 60);
       return new Promise((resolve, reject) => {
         setTimeout(() => {
           if (value.reject) reject(value.reject);
@@ -69,21 +59,11 @@ const restoreOcrMock = async (): Promise<void> => {
   try {
     await browser.execute(() => {
       const w = window as unknown as {
-        __TAURI_INTERNALS__: {
-          invoke: (
-            cmd: string,
-            args?: Record<string, unknown>
-          ) => Promise<unknown>;
-        };
-        __hyperlyOcrOriginalInvoke?: (
-          cmd: string,
-          args?: Record<string, unknown>
-        ) => Promise<unknown>;
+        __HYPERLY_E2E_OCR_MOCK__?: () => Promise<unknown>;
+        __hyperlyOcrCalls?: number;
       };
-      if (w.__hyperlyOcrOriginalInvoke) {
-        w.__TAURI_INTERNALS__.invoke = w.__hyperlyOcrOriginalInvoke;
-        delete w.__hyperlyOcrOriginalInvoke;
-      }
+      delete w.__HYPERLY_E2E_OCR_MOCK__;
+      delete w.__hyperlyOcrCalls;
     });
   } catch {
     // The window may have been reloaded while restoring.
