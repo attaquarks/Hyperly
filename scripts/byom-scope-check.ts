@@ -57,13 +57,18 @@ for (const cap of CAPABILITIES) {
   }
 }
 
-// The request paths must go through the Tauri client, whose scope now allows
+// The request paths must go through the Tauri/Rust client, whose scope allows
 // local ports — a web fetch would hit CORS on servers that do not send the
 // CORS headers, which is most local model servers.
+// STT02 cutover: batch STT now executes in the Rust backend (reqwest) through
+// stt_transcribe_batch, so STT must NOT use plugin-http directly anymore.
 const stt = read("src/lib/functions/stt.function.ts");
 assert(
-  /fetchImpl \?\? \(url\?\.includes\("http"\) \? tauriFetch : fetch\)/.test(stt),
-  "stt.function.ts: STT requests must select the Tauri client for http(s) URLs"
+  /sttTranscribeBatch\(/.test(stt) &&
+    /@\/lib\/rust\/stt/.test(stt) &&
+    !/@tauri-apps\/plugin-http/.test(stt) &&
+    !/tauriFetch/.test(stt),
+  "stt.function.ts: STT requests must delegate to the Rust STT service (stt_transcribe_batch), not plugin-http"
 );
 const ai = read("src/lib/functions/ai-response.function.ts");
 assert(
