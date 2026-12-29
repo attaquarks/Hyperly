@@ -414,6 +414,7 @@ pub fn run() {
             stt_commands::stt_test_stream_draft,
             stt_commands::stt_test_stream_saved,
             stt_commands::stt_import_legacy,
+            stt_commands::stt_clear_legacy_import_marker,
             stt_commands::stt_provider_save,
             window::set_window_size,
             window::open_dashboard,

@@ -163,17 +163,31 @@ async fn resolve_batch_request(
 
     if is_builtin {
         let mut variables = request.variables.clone();
-        if let Some(key) = request
+        let transient_key = request
             .api_key
             .as_deref()
-            .filter(|key| !key.trim().is_empty())
-        {
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                variables
+                    .iter()
+                    .find(|(key, value)| {
+                        key.eq_ignore_ascii_case("api_key") && !value.trim().is_empty()
+                    })
+                    .map(|(_, value)| value.trim().to_string())
+            });
+        if let Some(key) = transient_key.as_deref() {
             variables.insert("api_key".to_string(), key.to_string());
         }
-        if !variables
-            .keys()
-            .any(|key| key.eq_ignore_ascii_case("api_key"))
-        {
+        // R7: validate the override BEFORE any stored-secret lookup; a stored
+        // key can never be redirected through endpointUrl.
+        let endpoint_override = hyperly_core::stt::validate_builtin_endpoint_override(
+            request.endpoint_url.as_deref(),
+            transient_key.is_some(),
+        )
+        .map_err(|error| AppError::new(ErrorCode::InvalidInput, error.message))?;
+        if transient_key.is_none() {
             if let Some(secret) = stored_secret(&provider_id, None) {
                 variables.insert("api_key".to_string(), secret);
             }
@@ -182,7 +196,10 @@ async fn resolve_batch_request(
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case("api_key"))
             .map(|(_, value)| value.clone());
-        let config = builtin_batch_config(&provider_id, &variables, key.as_deref())?;
+        let mut config = builtin_batch_config(&provider_id, &variables, key.as_deref())?;
+        if let Some(url) = endpoint_override {
+            config.url = url.to_string();
+        }
         return Ok((config, audio, file_name));
     }
 
@@ -374,6 +391,13 @@ pub async fn stt_test_stream_saved(
         supported: support.supported,
         message: support.message,
     })
+}
+
+/// Clear the one-shot STT legacy import marker (E2E cleanup support).
+#[tauri::command]
+pub async fn stt_clear_legacy_import_marker(app: AppHandle) -> Result<(), AppError> {
+    let pool = app_pool(&app).await?;
+    hyperly_core::stt::clear_legacy_import_marker(&pool).await
 }
 
 #[tauri::command]

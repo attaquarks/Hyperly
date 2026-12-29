@@ -319,6 +319,17 @@ fn batch_profile_from_draft(
     Ok(None)
 }
 
+/// Clear the one-shot STT legacy import marker (test/E2E cleanup only; the
+/// import itself stays idempotent and will not rewrite existing providers).
+pub async fn clear_legacy_import_marker(pool: &SqlitePool) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM app_settings WHERE key = ?")
+        .bind(IMPORT_VERSION_KEY)
+        .execute(pool)
+        .await
+        .map_err(|e| crate::db::map_storage_error("clear STT import version", e))?;
+    Ok(())
+}
+
 pub async fn import_legacy_stt(
     pool: &SqlitePool,
     store: &dyn SecretStore,
