@@ -1,5 +1,5 @@
-#[cfg(target_os = "macos")]
 use crate::command_auth::require_command_window;
+#[cfg(target_os = "macos")]
 use tauri::LogicalPosition;
 use tauri::{App, AppHandle, Emitter, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 

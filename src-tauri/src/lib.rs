@@ -265,7 +265,8 @@ fn feed_stt_streaming_audio(
     channel: String,
     audio_b64: String,
 ) -> Result<(), String> {
-    require_command_window(&window, "feed_stt_streaming_audio").map_err(|e| e.message)?;
+    crate::command_auth::require_command_window(&window, "feed_stt_streaming_audio")
+        .map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let samples = decode_stream_pcm(&audio_b64)?;
     let state = app.state::<AudioState>();
@@ -292,7 +293,8 @@ fn commit_stt_streaming(
     app: tauri::AppHandle,
     channel: String,
 ) -> Result<(), String> {
-    require_command_window(&window, "commit_stt_streaming").map_err(|e| e.message)?;
+    crate::command_auth::require_command_window(&window, "commit_stt_streaming")
+        .map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let state = app.state::<AudioState>();
     let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
@@ -317,7 +319,8 @@ async fn byok_test_streaming(
     prompt: Option<String>,
     keywords: Option<Vec<String>>,
 ) -> Result<stt_stream::StreamingSupport, String> {
-    require_command_window(&window, "byok_test_streaming").map_err(|e| e.message)?;
+    crate::command_auth::require_command_window(&window, "byok_test_streaming")
+        .map_err(|e| e.message)?;
     let config = stt_stream::SttStreamConfig {
         base_url,
         api_key,

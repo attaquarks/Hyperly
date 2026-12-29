@@ -741,7 +741,7 @@ pub fn exit_app(
     window: tauri::WebviewWindow,
     app_handle: tauri::AppHandle,
 ) -> Result<(), hyperly_core::AppError> {
-    require_command_window(&window, "exit_app").map_err(|e| e.message)?;
+    require_command_window(&window, "exit_app")?;
     app_handle.exit(0);
     Ok(())
 }
