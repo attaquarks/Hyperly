@@ -16,14 +16,16 @@ import {
  *
  * The dashboard's simple form — base URL + API key + model — must never show
  * the curl-template machinery. This module converts that form into a real
- * `TYPE_PROVIDER` record whose curl template is generated HERE, so the whole
- * existing request machinery (`fetchAIResponse` / `fetchSTT` via curl2Json)
- * keeps working unchanged and the user never sees or edits a template.
+ * `TYPE_PROVIDER` record whose curl template is generated HERE; the record is
+ * persisted through the Rust provider save commands (`provider_save` /
+ * `stt_provider_save`), which parse the template and move the key into the
+ * origin-bound OS keychain. AI requests then run through the Rust gateway
+ * (`chat_start`) and STT through the Rust STT commands; the removed
+ * TypeScript request path is not involved.
  *
- * The key and model are baked into the template literally: the record already
- * lives in the user's own localStorage (exactly like a pasted custom curl
- * today), and this keeps the selection flow free of any "required variables"
- * step — the only placeholders left are the request-content ones
+ * The key and model are baked into the template literally for that Rust parse,
+ * and the selection flow stays free of any "required variables" step — the
+ * only placeholders left are the request-content ones
  * ({{SYSTEM_PROMPT}}/{{TEXT}}/{{AUDIO}}), which are never surfaced to the
  * user.
  */

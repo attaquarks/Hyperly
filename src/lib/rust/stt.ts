@@ -1,8 +1,12 @@
 /**
- * Typed Tauri-command wrappers for the Rust STT service (STT01 commands).
+ * Typed Tauri-command wrappers for the Rust STT service (STT01/STT02).
  *
- * STT02 slice 1: adapter module only. Existing UI/hooks/plugin-http paths are
- * intentionally untouched; slice 2 switches callers onto these wrappers.
+ * Callers use these wrappers instead of a WebView HTTP path (the plugin-HTTP
+ * path was removed with the SEC01 final part 2 lockdown, ADR-0006): every STT
+ * network request runs in Rust and secrets resolve from the origin-bound OS
+ * keychain. The remaining STT02 slice 2b cutover (UI/hooks/context and the
+ * saved-profile streaming runtime) is tracked as STT02/STT03 in
+ * docs/rust-native-migration.
  */
 import { invoke } from "@tauri-apps/api/core";
 
