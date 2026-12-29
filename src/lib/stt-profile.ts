@@ -239,10 +239,7 @@ export const sttVariablesFromDetail = (
 
 const profileEnabled = (profile: SttBatchProfileInput | null): boolean =>
   Boolean(
-    profile &&
-      (profile.url?.trim() ||
-        profile.jsonTemplate?.trim() ||
-        profile.model?.trim())
+    profile && (profile.url?.trim() || profile.jsonTemplate?.trim())
   );
 
 /** Convert a Rust provider detail into the dashboard's STT record shape. */

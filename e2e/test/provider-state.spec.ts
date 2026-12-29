@@ -134,7 +134,7 @@ describe("Provider state persistence and deletion cleanup (Q02)", () => {
   });
 
   it("keeps a selected custom STT provider and masked key across reload, then cleans up on delete", async () => {
-    await focusMainWindow();
+    await focusDashboardWindow();
 
     // Seed a realistic custom provider + keychain secret via the real Rust
     // provider store (the same path the Custom STT form saves through).

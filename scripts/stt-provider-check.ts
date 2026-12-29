@@ -264,6 +264,29 @@ try {
 }
 check("custom stream/batch different-host origins are rejected", crossOriginRejected);
 
+const byokDetail = {
+  ...detail,
+  id: "custom-byok-1",
+  name: "Custom BYOK",
+  isCustom: true,
+  variables: {
+    __stt_auto_detect_language: "false",
+    __stt_batch: JSON.stringify({ url: "", model: "stream-model" }),
+    __stt_stream: JSON.stringify({
+      providerId: "custom-byok-1",
+      protocol: "deepgram",
+      baseUrl: "wss://api.example.com/ws",
+      model: "stream-model",
+    }),
+  },
+};
+const byokUi = profile.detailToSttProvider(byokDetail);
+check(
+  "empty batch profile url is not treated as an enabled custom batch (BYOK form stays BYOK)",
+  byokUi.byok?.baseUrl === "wss://api.example.com/ws" &&
+    byokUi.customStt === undefined
+);
+
 // ---- 3. Static wiring invariants -------------------------------------------
 const appContext = code(read("src/contexts/app.context.tsx"));
 check(
@@ -356,10 +379,11 @@ check(
     /origins_related/.test(rustStt)
 );
 check(
-  "stt_provider_save clears the key before storing profile variables and persists auto-detect metadata",
+  "stt_provider_save clears the key before storing profile variables, persists auto-detect metadata, and pins built-in stream URLs to the registry",
   /profile\.api_key\.clear\(\)/.test(rustStt) &&
     /STT_AUTO_DETECT_VAR_KEY/.test(rustStt) &&
-    /draft\.api_key = None/.test(rustStt)
+    /draft\.api_key = None/.test(rustStt) &&
+    /builtin_stream_url\.as_deref\(\) != Some\(url\)/.test(rustStt)
 );
 check(
   "legacy STT import writes the marker only on a complete import and migrates built-in STT rows",

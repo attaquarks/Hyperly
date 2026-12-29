@@ -270,7 +270,14 @@ describe("Dashboard provider configuration", () => {
     const ai = await $("#ai-providers");
     const combos = await ai.$$("button[role='combobox']");
     await combos[0].click();
-    await selectOptionByText("openai");
+    await selectOptionByText("mistral");
+
+    // Provide the non-secret model so the only missing required variable is
+    // the API key (the openai row may carry state left by earlier specs).
+    const modelInput = await ai.$("input[placeholder='Enter model']");
+    if (await modelInput.isExisting()) {
+      await modelInput.setValue("mistral-small");
+    }
 
     const testButton = await ai.$(
       './/button[normalize-space(.)="Test connection"]'

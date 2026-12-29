@@ -649,6 +649,19 @@ pub async fn stt_provider_save(
     }
     let pool = app_pool(&app).await?;
     let existing = providers::get_provider_row(&pool, &id).await?;
+    let registry = hyperly_core::Registry::load().ok();
+    let is_builtin = registry
+        .as_ref()
+        .map(|registry| registry.stt.provider_definition(&id).is_some())
+        .unwrap_or(false);
+    let builtin_stream_url = registry.as_ref().and_then(|registry| {
+        registry
+            .stt
+            .providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .and_then(|provider| provider.streaming_base_url.clone())
+    });
     let mut profile = input.profile;
     let mut stream = input.stream;
     let key = if !profile.api_key.trim().is_empty() {
@@ -665,8 +678,18 @@ pub async fn stt_provider_save(
         let _ = hyperly_core::stt::SttBatchConfig::from_profile(&profile)?;
     }
     if let Some(draft) = stream.as_ref() {
-        if !draft.base_url.trim().is_empty() {
-            hyperly_core::stt::stream::validate_stream_url(&draft.base_url)?;
+        let url = draft.base_url.trim();
+        if is_builtin {
+            // Built-in streaming endpoints are HTTPS registry URLs (the engine
+            // upgrades them); the WebView must not redirect a stored key.
+            if builtin_stream_url.as_deref() != Some(url) {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "Built-in STT streaming URL must match the registry endpoint",
+                ));
+            }
+        } else if !url.is_empty() {
+            hyperly_core::stt::stream::validate_stream_url(url)?;
         }
     }
     let origin = profile_origin(&profile).or_else(|| {
@@ -696,9 +719,6 @@ pub async fn stt_provider_save(
             auto_detect.to_string(),
         );
     }
-    let is_builtin = hyperly_core::Registry::load()
-        .map(|registry| registry.stt.provider_definition(&id).is_some())
-        .unwrap_or(false);
     let now = now_ms();
     let row = ProviderRow {
         id: id.clone(),
