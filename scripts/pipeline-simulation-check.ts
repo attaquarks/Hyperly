@@ -641,14 +641,14 @@ console.log("  ok    pipeline simulation: all three reported scenarios behave co
 }
 
 // ---------------------------------------------------------------------------
-// Part C - the real-time 3 s silence trigger (Auto) and Stop-only trigger
+// Part C - the real-time 2 s silence trigger (Auto) and Stop-only trigger
 // (Manual) for BOTH channels, using the real StreamUtteranceAssembler,
 // TurnSilenceGate and planUtterance modules.
 //
 // The harness clock advances exactly like wall time. Every prompt records its
 // trigger cause ("silence" vs "manual-stop") and timestamp so a regression
 // that sends on a provider final, a VAD boundary, or a pause shorter than
-// 3 s fails with the exact cause instead of only a wrong prompt count.
+// 2 s fails with the exact cause instead of only a wrong prompt count.
 // ---------------------------------------------------------------------------
 type TurnTrigger = "silence" | "manual-stop";
 interface TriggeredPrompt {
@@ -692,7 +692,7 @@ class StreamingTurnHarness {
     // return early while the streaming session owns transcription.
   }
 
-  /** Advance wall time; silence commits exactly when the 3 s gate expires. */
+  /** Advance wall time; silence commits exactly when the 2 s gate expires. */
   advance(ms: number): void {
     this.nowMs += ms;
     if (this.gate.isSatisfied(this.nowMs)) {
@@ -756,7 +756,7 @@ const feedSpeech = (
   }
 };
 
-// S5 - Auto: only 3 s of silence sends; 2.999 s holds; the whole sentence is
+// S5 - Auto: only 2 s of silence sends; 1.999 s holds; the whole sentence is
 // one paragraph; a VAD boundary in the middle changes nothing. Both sources.
 for (const source of ["system", "microphone"] as const) {
   const harness = new StreamingTurnHarness(source, "auto");
@@ -776,13 +776,13 @@ for (const source of ["system", "microphone"] as const) {
   assert.equal(
     harness.prompts.length,
     0,
-    `S5 auto ${source}: a 2.999 s pause (and a VAD boundary) must not send`
+    `S5 auto ${source}: a ${(AUTO_SILENCE_MS - 1) / 1000} s pause (and a VAD boundary) must not send`
   );
   harness.advance(1);
   assert.equal(
     harness.prompts.length,
     1,
-    `S5 auto ${source}: exactly one send at the 3 s silence mark`
+    `S5 auto ${source}: exactly one send at the ${AUTO_SILENCE_MS / 1000} s silence mark`
   );
   assert.equal(
     harness.prompts[0].trigger,
@@ -792,7 +792,7 @@ for (const source of ["system", "microphone"] as const) {
   assert.equal(
     harness.prompts[0].atMs,
     1600 + AUTO_SILENCE_MS,
-    `S5 auto ${source}: send must fire at last-activity + 3000 ms`
+    `S5 auto ${source}: send must fire at last-activity + ${AUTO_SILENCE_MS} ms`
   );
   assert.equal(
     harness.prompts[0].text,
@@ -801,7 +801,7 @@ for (const source of ["system", "microphone"] as const) {
   );
   assert.equal(harness.live(), "", `S5 auto ${source}: live row clears after send`);
   console.log(
-    `  ok    S5 auto ${source}: 2.999 s held, trigger=${harness.prompts[0].trigger} at ${harness.prompts[0].atMs} ms -> one full sentence`
+    `  ok    S5 auto ${source}: ${(AUTO_SILENCE_MS - 1) / 1000} s held, trigger=${harness.prompts[0].trigger} at ${harness.prompts[0].atMs} ms -> one full sentence`
   );
 }
 
@@ -810,15 +810,15 @@ for (const source of ["system", "microphone"] as const) {
 for (const source of ["system", "microphone"] as const) {
   const harness = new StreamingTurnHarness(source, "manual");
   feedSpeech(harness, SPEECH_EVENTS);
-  harness.advance(3500); // first >3 s pause: finalize paragraph, NO send
+  harness.advance(3500); // first >2 s pause: finalize paragraph, NO send
   assert.equal(
     harness.prompts.length,
     0,
-    `S6 manual ${source}: a >3 s silence pause must not send in Manual`
+    `S6 manual ${source}: a >2 s silence pause must not send in Manual`
   );
   harness.interim("and what part of the backend");
   harness.final("and what part of the backend");
-  harness.advance(4000); // second >3 s pause: still NO send
+  harness.advance(4000); // second >2 s pause: still NO send
   assert.equal(
     harness.prompts.length,
     0,
@@ -852,13 +852,13 @@ for (const source of ["system", "microphone"] as const) {
 }
 
 // S7 - Manual mid-utterance Stop on the mic: stop click sends the live
-// paragraph even before 3 s silence elapsed.
+// paragraph even before 2 s silence elapsed.
 {
   const harness = new StreamingTurnHarness("microphone", "manual");
   harness.interim("stop mid sentence");
   harness.final("stop mid sentence");
   harness.advance(500);
-  assert.equal(harness.prompts.length, 0, "S7: no send before Stop or 3 s silence");
+  assert.equal(harness.prompts.length, 0, "S7: no send before Stop or 2 s silence");
   harness.stopClick();
   assert.equal(harness.prompts.length, 1, "S7: Stop click sends exactly once");
   assert.equal(harness.prompts[0].trigger, "manual-stop", "S7: trigger cause");
@@ -870,4 +870,4 @@ for (const source of ["system", "microphone"] as const) {
   console.log("  ok    S7 manual mic stop: trigger=manual-stop sends the live paragraph");
 }
 
-console.log("  ok    realtime trigger harness: 3 s silence (Auto) / Stop click (Manual) only");
+console.log("  ok    realtime trigger harness: 2 s silence (Auto) / Stop click (Manual) only");

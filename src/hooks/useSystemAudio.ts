@@ -65,6 +65,12 @@ import {
   readStoredVadConfig,
   type VadConfig,
 } from "@/lib/vad-config";
+import {
+  SCREEN_OCR_EVENT,
+  appendScreenOcrToListenPrompt,
+  screenOcrErrorMessage,
+  type ScreenOcrEventDetail,
+} from "@/lib/screen-ocr";
 
 // VAD configuration lives in @/lib/vad-config so the Audio Settings page and
 // this hook share one definition instead of two that drift apart.
@@ -282,7 +288,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     ((text: string) => Promise<void>) | null
   >(null);
   // Quiet window after the last streaming transcript event before the
-  // utterance is committed. Uses the shared 3 s turn hangover: a mid-sentence
+  // utterance is committed. Uses the shared 2 s turn hangover: a mid-sentence
   // pause must not split a turn, and new interims reset this timer so a
   // continuing sentence is never flushed after a short provider endpointing
   // pause. In Manual mode the commit only finalizes the held paragraph; the
@@ -380,6 +386,34 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   useEffect(() => {
     pendingScreenshotsRef.current = pendingScreenshots;
   }, [pendingScreenshots]);
+  // OCR01: pending screen OCR text rides the same in-memory attachment
+  // lifecycle as pending screenshots (the next AI call consumes and clears it;
+  // no OCR-only store/persistence).
+  const [pendingScreenOcr, setPendingScreenOcr] = useState<string | null>(null);
+  const pendingScreenOcrRef = useRef<string | null>(null);
+  useEffect(() => {
+    pendingScreenOcrRef.current = pendingScreenOcr;
+  }, [pendingScreenOcr]);
+  // OCR01: the shared overlay handler dispatches captured text to the active
+  // room. In Listen it becomes a pending .txt-style attachment for the next
+  // transcription AI call; the transcript segments/blocks stay untouched.
+  useEffect(() => {
+    const onScreenOcr = (event: Event) => {
+      const detail = (event as CustomEvent<ScreenOcrEventDetail>).detail;
+      if (!detail || detail.mode !== "listen") return;
+      if (detail.error) {
+        setError(screenOcrErrorMessage(detail.error));
+        return;
+      }
+      if (!detail.text) return;
+      pendingScreenOcrRef.current = detail.text;
+      setPendingScreenOcr(detail.text);
+      setError("");
+    };
+    window.addEventListener(SCREEN_OCR_EVENT, onScreenOcr);
+    return () => window.removeEventListener(SCREEN_OCR_EVENT, onScreenOcr);
+  }, []);
+
   // Monotonic counter for transcript segment ids. `Date.now()` collides when a
   // partial and a final land in the same millisecond, which produced duplicate
   // React keys; a counter can never repeat.
@@ -1158,7 +1192,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // sentence fragment, not a turn. Auto used to dispatch every `stt-stream-final`
   // immediately (and each final finalized its own transcript row), which split
   // one sentence at every short breath and sent five-word fragments to the
-  // model. Finals accumulate here instead; ONLY the 3 s transcript-silence gate
+  // model. Finals accumulate here instead; ONLY the 2 s transcript-silence gate
   // commits ONE utterance (Manual commits only on the user's Stop click), while
   // the live partial row grows smoothly through the whole sentence.
   const clearSystemStreamFlushTimer = (): void => {
@@ -1455,7 +1489,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           }
           // Streaming mode: the provider's finals arrive as stt-stream-final
           // text; the flushed batch audio would duplicate them. In streaming
-          // mode the ONLY commit trigger is the 3 s transcript-silence gate
+          // mode the ONLY commit trigger is the 2 s transcript-silence gate
           // (scheduleSystemStreamFlush) or the user's Stop; a VAD boundary
           // must never send on its own.
           if (streamingActiveRef.current) return;
@@ -1915,11 +1949,24 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         pendingScreenshotsRef.current = [];
         setPendingScreenshots([]);
 
+        // OCR01: consume the pending screen OCR text on the same lifecycle as
+        // screenshots, and attach it to the model prompt like a .txt file
+        // without replacing or merging the User/System transcript blocks.
+        const screenOcrForThisCall = pendingScreenOcrRef.current;
+        pendingScreenOcrRef.current = null;
+        setPendingScreenOcr(null);
+
         // Library knowledge rides on top of the system prompt for this call only.
         const knowledge = knowledgeFileRef.current;
-        const promptWithKnowledge = knowledge
+        let promptWithKnowledge = knowledge
           ? `${prompt}\n\nKnowledge from "${knowledge.name}":\n${knowledge.text}`
           : prompt;
+        if (screenOcrForThisCall) {
+          promptWithKnowledge = appendScreenOcrToListenPrompt(
+            promptWithKnowledge,
+            screenOcrForThisCall
+          );
+        }
 
         // R6: order once, at the boundary. The session stores messages
         // newest-first (and the quick-action path pushes onto the end of that
@@ -2803,7 +2850,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       },
       onUtteranceEnd: () => {
         // Streaming mic: the browser VAD boundary is NOT a commit trigger.
-        // The only Auto trigger is the 3 s transcript-silence gate; Manual
+        // The only Auto trigger is the 2 s transcript-silence gate; Manual
         // commits only on the user's Stop click. The VAD boundary only feeds
         // the batch queue for batch providers (Groq / custom batch).
         if (micStreamingActiveRef.current) return;

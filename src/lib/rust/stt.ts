@@ -151,12 +151,19 @@ export interface ConfigureSttStreamingArgs {
   draft?: SttStreamDraft | null;
 }
 
-const call = async <T>(
+export type SttInvoke = (
   command: string,
   args?: Record<string, unknown>
+) => Promise<unknown>;
+
+const call = async <T>(
+  command: string,
+  args?: Record<string, unknown>,
+  invokeImpl?: SttInvoke
 ): Promise<T> => {
   try {
-    return await invoke<T>(command, args);
+    const fn = invokeImpl ?? invoke;
+    return (await fn(command, args)) as T;
   } catch (error) {
     if (
       error &&
@@ -180,11 +187,15 @@ const call = async <T>(
 // ---------------------------------------------------------------------------
 
 export const sttTranscribeBatch = (
-  request: SttBatchRequest
-): Promise<SttResult> => call("stt_transcribe_batch", { request });
+  request: SttBatchRequest,
+  invokeImpl?: SttInvoke
+): Promise<SttResult> =>
+  call("stt_transcribe_batch", { request }, invokeImpl);
 
-export const sttCancelBatch = (requestId: string): Promise<boolean> =>
-  call("stt_cancel_batch", { requestId });
+export const sttCancelBatch = (
+  requestId: string,
+  invokeImpl?: SttInvoke
+): Promise<boolean> => call("stt_cancel_batch", { requestId }, invokeImpl);
 
 // ---------------------------------------------------------------------------
 // Draft/saved batch tests

@@ -6,10 +6,11 @@
  * ---------------
  * A pause of up to ~1 s must not split a turn — humans pause mid-sentence
  * while thinking, so the hangover must stay comfortably above one second.
- * Both sources use TURN_HANGOVER_MS (3000 ms), above the contract so
- * scheduling jitter cannot fragment a sentence, while cutting the old 2000 ms
- * finalize lag by 800 ms. The hangover is *resettable*: any detected speech
- * restarts the countdown in both segmenters (vad-web zeroes
+ * `TURN_SPLIT_UX_MS` (1000 ms) is the UX split contract and
+ * `TURN_HANGOVER_MS` (2000 ms) is the resolved 2 s Auto silence trigger:
+ * both sources use the same number, above the contract so scheduling jitter
+ * cannot fragment a sentence. The hangover is *resettable*: any detected
+ * speech restarts the countdown in both segmenters (vad-web zeroes
  * `redemptionCounter` in frame-processor.js; the Rust loop zeroes
  * `silence_chunks`).
  *
@@ -31,15 +32,16 @@
 export const TURN_SPLIT_UX_MS = 1000;
 
 /** Trailing silence required to finalize a turn - one value, both sources. */
-export const TURN_HANGOVER_MS = 3000;
+export const TURN_HANGOVER_MS = 2000;
 
 /** vad-web's analysis frame: 1536 samples at 16 kHz. */
 export const MIC_FRAME_MS = 96;
 
 /**
  * `redemptionMs` to hand vad-web. It floors to whole frames
- * (`floor(ms / 96)`), so round *up* to the next frame boundary: 3000 ms
- * resolves to 32 frames = 3072 ms of hangover, never below TURN_HANGOVER_MS.
+ * (`floor(ms / 96)`), so round *up* to the next frame boundary: 2000 ms
+ * resolves to `ceil(2000 / 96) = 21` frames = 2016 ms of hangover, never
+ * below TURN_HANGOVER_MS.
  */
 export const micRedemptionMs = (): number =>
   Math.ceil(TURN_HANGOVER_MS / MIC_FRAME_MS) * MIC_FRAME_MS;
@@ -54,7 +56,7 @@ export const micRedemptionFrames = (): number =>
  * `noteActivity` records the last new/changed transcript event (interim or
  * final) at `nowMs` and resets the full pause deadline. `isSatisfied` is true
  * only after the whole pause elapsed with no further activity. Keeping this
- * pure lets the simulation harness drive exact 3 s timelines against the same
+ * pure lets the simulation harness drive exact 2 s timelines against the same
  * clock semantics the hooks use.
  */
 export class TurnSilenceGate {

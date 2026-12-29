@@ -22,7 +22,7 @@
 //   2. the mic option actually derives from the constant (no literal 1400);
 //   3. the Rust loop compares against the derived threshold, not the legacy
 //      `config.silence_chunks` field;
-//   4. FIXTURES, per source: a 2.9 s pause yields exactly ONE block, a 3.2 s
+//   4. FIXTURES, per source: a 1.9 s pause yields exactly ONE block, a 2.1 s
 //      pause yields exactly TWO, and a pause that is interrupted by speech
 //      does not finalize early. System and mic must agree on all of them -
 //      that equality is the pass condition.
@@ -97,10 +97,10 @@ if (!(TURN_HANGOVER_MS > TURN_SPLIT_UX_MS)) {
     `TURN_HANGOVER_MS (${TURN_HANGOVER_MS}) must exceed the UX contract (${TURN_SPLIT_UX_MS} ms)`
   );
 }
-if (TURN_HANGOVER_MS !== 3000) {
+if (TURN_HANGOVER_MS !== 2000) {
   fail(
     "src/lib/turn-boundary.ts",
-    `TURN_HANGOVER_MS must be 3000 ms (the 3 s silence pause trigger); got ${TURN_HANGOVER_MS}`
+    `TURN_HANGOVER_MS must be 2000 ms (the 2 s silence pause trigger); got ${TURN_HANGOVER_MS}`
   );
 }
 
@@ -192,23 +192,28 @@ if (micHangoverMs < TURN_HANGOVER_MS) {
 
 const FIXTURES: Array<{ name: string; timeline: Array<[number, number]>; expected: number }> = [
   {
-    name: "a 2.9 s pause does not split (ONE block)",
-    timeline: [[2000, 2900], [2000, 30000]],
+    name: `a pause at the ${TURN_SPLIT_UX_MS} ms UX contract does not split (ONE block)`,
+    timeline: [[2000, TURN_SPLIT_UX_MS], [2000, 30000]],
     expected: 1,
   },
   {
-    name: "a 3.2 s pause splits (TWO blocks)",
-    timeline: [[2000, 3200], [2000, 30000]],
+    name: "a 1.9 s pause does not split (ONE block)",
+    timeline: [[2000, 1900], [2000, 30000]],
+    expected: 1,
+  },
+  {
+    name: "a 2.1 s pause splits (TWO blocks)",
+    timeline: [[2000, 2100], [2000, 30000]],
     expected: 2,
   },
   {
-    name: "speech inside the 3 s window cancels the finalize (ONE block)",
-    timeline: [[2000, 2900], [400, 30000]],
+    name: "speech inside the 2 s window cancels the finalize (ONE block)",
+    timeline: [[2000, 1900], [400, 30000]],
     expected: 1,
   },
   {
     name: "after the cancel, a full pause still splits (TWO blocks)",
-    timeline: [[2000, 2900], [400, 3200], [2000, 30000]],
+    timeline: [[2000, 1900], [400, 2100], [2000, 30000]],
     expected: 2,
   },
 ];

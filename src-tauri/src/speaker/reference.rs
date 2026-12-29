@@ -92,12 +92,7 @@ impl ReferenceTap {
         }
 
         // Step 1 records enqueue time; the tee does not carry source capture timestamps.
-        let enqueue_ts_ns = self
-            .0
-            .started_at
-            .elapsed()
-            .as_nanos()
-            .min(u64::MAX as u128) as u64;
+        let enqueue_ts_ns = self.0.started_at.elapsed().as_nanos().min(u64::MAX as u128) as u64;
         self.0.queue_depth.fetch_add(1, Ordering::AcqRel);
         let chunk = RawChunk {
             sequence,
@@ -120,7 +115,12 @@ impl ReferenceTap {
 
     pub fn stop(&self) {
         self.0.active.store(false, Ordering::Release);
-        let worker = self.0.worker.lock().ok().and_then(|mut worker| worker.take());
+        let worker = self
+            .0
+            .worker
+            .lock()
+            .ok()
+            .and_then(|mut worker| worker.take());
         if let Some(worker) = worker {
             if worker.thread().id() != thread::current().id() {
                 let _ = worker.join();
@@ -258,9 +258,8 @@ impl SincResampler {
                     (std::f64::consts::PI * cutoff * distance).sin()
                         / (std::f64::consts::PI * distance)
                 };
-                let window = 0.5
-                    + 0.5
-                        * (std::f64::consts::PI * distance / SINC_RADIUS as f64).cos();
+                let window =
+                    0.5 + 0.5 * (std::f64::consts::PI * distance / SINC_RADIUS as f64).cos();
                 let weight = sinc * window;
                 let sample = if index < 0 || index < self.base_index {
                     0.0
@@ -292,8 +291,7 @@ impl SincResampler {
     }
 
     fn timestamp_for_output(&self, output_index: u64) -> u64 {
-        let offset = output_index as u128 * 1_000_000_000u128
-            / TARGET_SAMPLE_RATE as u128;
+        let offset = output_index as u128 * 1_000_000_000u128 / TARGET_SAMPLE_RATE as u128;
         self.epoch_ts_ns
             .saturating_add(offset.min(u64::MAX as u128) as u64)
     }
@@ -327,8 +325,7 @@ fn run_reference_worker(
                     let previous = previous_chunk_sequence.unwrap_or(chunk.sequence);
                     let missing_chunks = chunk.sequence.wrapping_sub(previous).saturating_sub(1);
                     let samples_per_frame = input_sample_rate as f64 * 0.020;
-                    let skipped_frames = (missing_chunks as f64
-                        * CAPTURE_BATCH_SAMPLES as f64
+                    let skipped_frames = (missing_chunks as f64 * CAPTURE_BATCH_SAMPLES as f64
                         / samples_per_frame)
                         .round() as u64;
                     next_frame_sequence = next_frame_sequence.saturating_add(skipped_frames);
@@ -338,10 +335,7 @@ fn run_reference_worker(
                 previous_chunk_sequence = Some(chunk.sequence);
 
                 if resampler.is_none() {
-                    resampler = Some(SincResampler::new(
-                        input_sample_rate,
-                        chunk.enqueue_ts_ns,
-                    ));
+                    resampler = Some(SincResampler::new(input_sample_rate, chunk.enqueue_ts_ns));
                     frame_start_output = 0;
                 }
 
@@ -370,8 +364,8 @@ fn run_reference_worker(
                         }
                         frames_sent = frames_sent.saturating_add(1);
                         next_frame_sequence = next_frame_sequence.saturating_add(1);
-                        frame_start_output = frame_start_output
-                            .saturating_add(FRAME_SAMPLES as u64);
+                        frame_start_output =
+                            frame_start_output.saturating_add(FRAME_SAMPLES as u64);
                     }
                 }
             }

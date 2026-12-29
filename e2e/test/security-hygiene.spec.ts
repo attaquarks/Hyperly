@@ -1,20 +1,75 @@
 /**
- * H01 / SEC01 initial slice — external-link security hygiene real-app E2E.
+ * H01 / SEC01+SEC02 security hygiene real-app E2E.
  *
- * Drives the Rust `open_external_url` command with disallowed schemes and
- * asserts the Rust allowlist rejects them before any OS opener is reached.
- * Deliberately never invokes a valid URL (that would launch a browser on the
- * CI runner). The after hook leaves the dashboard on /chats.
+ * Drives Rust `open_external_url` (disallowed schemes rejected before any OS
+ * opener; a valid URL is never invoked so no browser launches on CI), the
+ * Audio Settings dead-letter clear control, and SEC02 retention invariants:
+ * conversation-owned dead-letter audio is removed with its conversation
+ * (`conversations_delete` / `conversations_delete_all`) while orphan rows stay;
+ * orphan dead-letter rows are capped to the newest 20 (MAX_DEAD_LETTERS) and
+ * conversation-owned rows are exempt. `transcript_prune_orphans` reports
+ * `{events, deadLetters}` counts for expired orphans only.
+ *
+ * Residual (R8): the 90-day startup-retention pass is covered by Rust unit
+ * tests and guards only. No existing command accepts a `created_at`/now
+ * override and production test-only commands are not allowed, so old-timestamp
+ * rows cannot be seeded and asserted across a real app boot here.
+ *
+ * Every seeded row uses unique ids; created conversations and dead-letter
+ * audio are cleaned up. The after hook leaves the dashboard on /chats.
  */
-import { focusDashboardWindow, focusMainWindow } from "../helpers/app.ts";
 import {
+  focusDashboardWindow,
+  focusMainWindow,
+  uniqueId,
+} from "../helpers/app.ts";
+import {
+  conversationsCreate,
+  conversationsDelete,
+  conversationsDeleteAll,
+  conversationsGet,
+  conversationsList,
   openExternalUrl,
+  settingsClearDeadLetterAudio,
   transcriptAddDeadLetter,
   transcriptListDeadLetters,
+  transcriptPruneOrphans,
 } from "../helpers/rust.ts";
 
+const E2E_AUDIO_BASE64 = Buffer.from("sec02-dead-letter-e2e-seed").toString(
+  "base64"
+);
+
 describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
+  const conversationIds: string[] = [];
+
+  const createTestConversation = async (prefix: string): Promise<string> => {
+    const id = uniqueId(prefix);
+    const conversation = await conversationsCreate({
+      id,
+      title: `E2E retention ${id}`,
+      createdAt: 1000,
+      updatedAt: 1000,
+      messages: [],
+    });
+    expect(conversation.id).toBe(id);
+    conversationIds.push(id);
+    return id;
+  };
+
   after(async () => {
+    for (const id of conversationIds) {
+      try {
+        await conversationsDelete(id);
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    try {
+      await settingsClearDeadLetterAudio();
+    } catch {
+      // Best-effort cleanup.
+    }
     await focusDashboardWindow();
     const chatsNav = await $(
       '//button[contains(normalize-space(.), "Chats")]'
@@ -89,5 +144,126 @@ describe("Security hygiene through Rust commands (SEC01/SEC02/H01)", () => {
 
     const afterClear = await transcriptListDeadLetters(1000);
     expect(afterClear.length).toBe(0);
+  });
+
+  it("deletes conversation-owned dead-letter audio with its conversation and on delete-all, preserving orphans", async () => {
+    await focusMainWindow();
+
+    const ownedDeleteId = await createTestConversation("e2e-retention-owned");
+    const ownedKeepId = await createTestConversation("e2e-retention-kept");
+    const ownedDelete = await transcriptAddDeadLetter({
+      source: "microphone",
+      audioBase64: E2E_AUDIO_BASE64,
+      attempts: 2,
+      error: "sec02 owned delete fixture",
+      conversationId: ownedDeleteId,
+    });
+    const ownedKeep = await transcriptAddDeadLetter({
+      source: "system",
+      audioBase64: E2E_AUDIO_BASE64,
+      attempts: 1,
+      error: "sec02 owned keep fixture",
+      conversationId: ownedKeepId,
+    });
+    const orphan = await transcriptAddDeadLetter({
+      source: "microphone",
+      audioBase64: E2E_AUDIO_BASE64,
+      attempts: 3,
+      error: "sec02 orphan fixture",
+      conversationId: null,
+    });
+    expect(ownedDelete.conversationId).toBe(ownedDeleteId);
+    expect(ownedKeep.conversationId).toBe(ownedKeepId);
+    expect(orphan.conversationId).toBeNull();
+
+    const beforeDelete = await transcriptListDeadLetters(1000);
+    expect(beforeDelete.some((row) => row.id === ownedDelete.id)).toBe(true);
+    expect(beforeDelete.some((row) => row.id === ownedKeep.id)).toBe(true);
+    expect(beforeDelete.some((row) => row.id === orphan.id)).toBe(true);
+
+    expect(await conversationsDelete(ownedDeleteId)).toBe(true);
+    expect(await conversationsDelete(ownedDeleteId)).toBe(false);
+    expect(await conversationsGet(ownedDeleteId)).toBeNull();
+
+    const afterDelete = await transcriptListDeadLetters(1000);
+    expect(afterDelete.some((row) => row.id === ownedDelete.id)).toBe(false);
+    expect(
+      afterDelete.find((row) => row.id === ownedKeep.id)?.conversationId
+    ).toBe(ownedKeepId);
+    expect(afterDelete.find((row) => row.id === orphan.id)?.conversationId).toBeNull();
+
+    await conversationsDeleteAll();
+    conversationIds.length = 0;
+    expect((await conversationsList()).some((row) => row.id === ownedKeepId)).toBe(false);
+    expect(await conversationsGet(ownedKeepId)).toBeNull();
+
+    const afterDeleteAll = await transcriptListDeadLetters(1000);
+    expect(afterDeleteAll.some((row) => row.id === ownedKeep.id)).toBe(false);
+    expect(afterDeleteAll.some((row) => row.conversationId === ownedKeepId)).toBe(false);
+    expect(afterDeleteAll.some((row) => row.id === orphan.id)).toBe(true);
+    expect(afterDeleteAll.find((row) => row.id === orphan.id)?.conversationId).toBeNull();
+
+    // Cleanup the surviving orphan row through the existing clear command.
+    const cleared = await settingsClearDeadLetterAudio();
+    expect(cleared).toBeGreaterThanOrEqual(1);
+    expect(
+      (await transcriptListDeadLetters(1000)).some((row) => row.id === orphan.id)
+    ).toBe(false);
+  });
+
+  it("caps orphan dead-letter audio to the newest 20 while preserving conversation-owned audio", async () => {
+    await focusMainWindow();
+
+    const ownedId = await createTestConversation("e2e-retention-cap");
+    const owned = await transcriptAddDeadLetter({
+      source: "microphone",
+      audioBase64: E2E_AUDIO_BASE64,
+      attempts: 1,
+      error: "sec02 cap owned fixture",
+      conversationId: ownedId,
+    });
+
+    // The insert path applies the MAX_DEAD_LETTERS=20 cap to orphan rows only;
+    // seed >20 so the oldest orphans are pruned and the owned row survives.
+    const orphans = [];
+    for (let i = 0; i < 25; i += 1) {
+      orphans.push(
+        await transcriptAddDeadLetter({
+          source: i % 2 === 0 ? "system" : "microphone",
+          audioBase64: Buffer.from(
+            `sec02 overflow fixture ${i} ${uniqueId("audio")}`
+          ).toString("base64"),
+          attempts: 1,
+          error: `sec02 overflow fixture ${i}`,
+          conversationId: null,
+        })
+      );
+    }
+
+    // Fresh rows are within the 90-day window: prune reports its counts and
+    // must not drop fresh orphans or conversation-owned rows.
+    const pruned = await transcriptPruneOrphans();
+    expect(typeof pruned.events).toBe("number");
+    expect(pruned.events).toBeGreaterThanOrEqual(0);
+    expect(typeof pruned.deadLetters).toBe("number");
+    expect(pruned.deadLetters).toBeGreaterThanOrEqual(0);
+
+    const rows = await transcriptListDeadLetters(1000);
+    const orphanRows = rows.filter((row) => row.conversationId === null);
+    expect(orphanRows).toHaveLength(20);
+    const droppedIds = orphans.slice(0, 5).map((row) => row.id);
+    const newestIds = orphans.slice(-20).map((row) => row.id);
+    expect(orphanRows.map((row) => row.id)).toEqual([...newestIds].reverse());
+    expect(orphanRows.some((row) => droppedIds.includes(row.id))).toBe(false);
+    expect(rows.find((row) => row.id === owned.id)?.conversationId).toBe(ownedId);
+    expect(orphanRows.some((row) => row.id === owned.id)).toBe(false);
+
+    expect(await conversationsDelete(ownedId)).toBe(true);
+    expect(
+      (await transcriptListDeadLetters(1000)).some((row) => row.id === owned.id)
+    ).toBe(false);
+    const cleared = await settingsClearDeadLetterAudio();
+    expect(cleared).toBeGreaterThanOrEqual(20);
+    expect(await transcriptListDeadLetters(1000)).toHaveLength(0);
   });
 });

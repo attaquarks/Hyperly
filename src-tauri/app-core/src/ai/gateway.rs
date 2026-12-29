@@ -136,17 +136,49 @@ async fn error_snippet(response: reqwest::Response, redactor: &Redactor) -> Stri
 }
 
 async fn read_non_streaming<F>(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     default_path: &str,
+    cancel: &CancelToken,
     on_delta: &mut F,
     redactor: &Redactor,
 ) -> Result<String, AppError>
 where
     F: FnMut(String),
 {
-    let bytes = read_limited_bytes(response, MAX_BODY_BYTES)
-        .await
-        .map_err(|error| AppError::new(error.code, redactor.redact(&error.message)))?;
+    let mut body: Vec<u8> = Vec::new();
+    if let Some(length) = response.content_length() {
+        if length > MAX_BODY_BYTES as u64 {
+            return Err(AppError::new(
+                ErrorCode::ResponseTooLarge,
+                format!(
+                    "Response is too large ({} bytes; limit {} bytes)",
+                    length, MAX_BODY_BYTES
+                ),
+            ));
+        }
+    }
+    loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        match tokio::time::timeout(Duration::from_millis(100), response.chunk()).await {
+            Err(_) => continue,
+            Ok(Ok(Some(chunk))) => {
+                if body.len() + chunk.len() > MAX_BODY_BYTES {
+                    return Err(AppError::new(
+                        ErrorCode::ResponseTooLarge,
+                        format!("Response exceeded the {} byte limit", MAX_BODY_BYTES),
+                    ));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => {
+                return Err(transport_error(error, redactor));
+            }
+        }
+    }
+    let bytes = body;
     let text = String::from_utf8_lossy(&bytes);
     let value: Value = serde_json::from_str(&text).map_err(|error| {
         AppError::new(
@@ -432,10 +464,24 @@ where
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
-    let response = req
-        .send()
-        .await
-        .map_err(|error| transport_error(error, redactor))?;
+    // Race the request against cancellation so chat_cancel aborts an
+    // in-flight non-streaming connect/read too, not only SSE streams.
+    let response = {
+        let send = req.send();
+        tokio::pin!(send);
+        loop {
+            tokio::select! {
+                result = &mut send => {
+                    break result.map_err(|error| transport_error(error, redactor))?;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                    if cancel.is_cancelled() {
+                        return Err(cancelled_error());
+                    }
+                }
+            }
+        }
+    };
     let status = response.status();
     if !status.is_success() {
         let snippet = error_snippet(response, redactor).await;
@@ -460,7 +506,7 @@ where
         )
         .await
     } else {
-        read_non_streaming(response, default_path, &mut on_delta, redactor).await
+        read_non_streaming(response, default_path, &cancel, &mut on_delta, redactor).await
     }
 }
 
