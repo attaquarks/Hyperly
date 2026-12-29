@@ -4,16 +4,13 @@
 // ---------------
 // The two per-turn injections — the user's personal context (the interview
 // context configured in the dashboard) and the system prompt — are composed
-// at exactly one point: `fetchAIResponse` → `buildEnhancedSystemPrompt`.
-// Every request path (Ask chat, Ask quick action, Ask screenshot, and all
-// three Listen paths — room final, microphone, stop-and-send — plus Listen
-// quick actions) funnels through it. Because the guarantee lives at the
-// single choke point, a refactor that adds a request path bypassing it — or
-// that reorders the composition so personal context stops being FIRST —
-// would be invisible to the user and to every other guard. This script pins
-// the chain.
-//
-// THE COMPOSITION ORDER (what the model actually receives):
+// by the Rust AI gateway: `fetchAIResponse` forwards the base prompt and
+// `rawSystemPrompt` flag to `chat_start`, which reads a fresh settings snapshot
+// and composes via hyperly_core::ai::prompt::PromptComposer. Every request
+// path (Ask chat, Ask quick action, Ask screenshot, and all three Listen paths
+// — room final, microphone, stop-and-send — plus Listen quick actions) funnels
+// through fetchAIResponse -> chat_start. This script pins the chain.
+//// THE COMPOSITION ORDER (what the model actually receives):
 //   1. personal context (getPersonalContext, when isInterviewContextEnabled
 //      and non-empty) — prepended FIRST, highest priority;
 //   2. the path's base system prompt (Ask: SYSTEM_PROMPT setting; Listen:
@@ -48,58 +45,58 @@ const assert = (condition: boolean, message: string): void => {
 // --- A. the single composition point -----------------------------------------
 {
   const ai = code(read("src/lib/functions/ai-response.function.ts"));
-  const builder = code(read("src/lib/system-prompt-builder.ts"));
-  const composer = code(read("src/lib/system-prompt-composer.ts"));
+  const rustCommands = code(read("src-tauri/src/ai_commands.rs"));
+  const rustPrompt = code(read("src-tauri/app-core/src/ai/prompt.rs"));
 
-  // The builder owns the composition and reads EVERY input at call time.
+  // Rust chat_start owns the per-turn composition and reads settings fresh.
   assert(
-    /function buildEnhancedSystemPrompt/.test(builder),
-    "system-prompt-builder.ts: buildEnhancedSystemPrompt missing"
-  );
-  assert(
-    /getPersonalContext\(\)/.test(builder) && /isInterviewContextEnabled\(\)/.test(builder),
-    "system-prompt-builder.ts: the personal context inputs are not read"
-  );
-  assert(
-    /RESPONSE_LENGTHS/.test(builder) &&
-      /LANGUAGES/.test(builder) &&
-      /MARKDOWN_FORMATTING_INSTRUCTIONS/.test(builder),
-    "system-prompt-builder.ts: response length / language / markdown instructions missing"
-  );
-  assert(
-    /composeEnhancedSystemPrompt\(/.test(builder),
-    "system-prompt-builder.ts: the builder must delegate to the pure composer"
+    /pub async fn chat_start\([\s\S]*?settings::settings_snapshot\(&pool\)\.await\?/.test(
+      rustCommands
+    ) &&
+      /PromptComposer::new\(/.test(rustCommands) &&
+      /request\.raw_system_prompt/.test(rustCommands) &&
+      /build_prompt\(&base_prompt, false\)/.test(rustCommands),
+    "ai_commands.rs: chat_start must read settings per request and compose via Rust PromptComposer (honoring rawSystemPrompt)"
   );
 
-  // The ORDER is the contract, and it lives in the pure composer:
-  // personal context FIRST, then the base prompt, then length, then language,
-  // then markdown rules.
-  const contextFirst = composer.indexOf("if (context) {");
-  const lengthSecond = composer.indexOf("input.lengthPrompts.find");
-  const languageThird = composer.indexOf("input.languagePrompts.find");
-  const markdownLast = composer.indexOf("sections.push(input.markdownInstructions)");
-  assert(
-    contextFirst !== -1,
-    "system-prompt-composer.ts: the personal context is not handled first"
-  );
-  assert(
-    lengthSecond !== -1 && languageThird !== -1 && markdownLast !== -1,
-    "system-prompt-composer.ts: response length / language / markdown sections missing"
+  // Composition order in the Rust composer: personal context FIRST, then
+  // length, then language, then markdown rules.
+  const contextFirst = rustPrompt.indexOf("if !context.is_empty()");
+  const lengthSecond = rustPrompt.indexOf("find_prompt(&input.length_prompts");
+  const languageThird = rustPrompt.indexOf("find_prompt(&input.language_prompts");
+  const markdownLast = rustPrompt.indexOf(
+    "sections.push(input.markdown_instructions"
   );
   assert(
     contextFirst !== -1 &&
+      lengthSecond !== -1 &&
+      languageThird !== -1 &&
+      markdownLast !== -1 &&
       contextFirst < lengthSecond &&
       lengthSecond < languageThird &&
       languageThird < markdownLast,
-    "system-prompt-composer.ts: composition order changed — personal context must be first (highest priority), then length, language, markdown"
+    "prompt.rs: composition order changed — personal context must be first, then length, language, markdown"
   );
-
-  // The composition is actually invoked on the request path, per turn.
   assert(
-    /buildEnhancedSystemPrompt\(/.test(ai.slice(ai.indexOf("export async function* fetchAIResponse"))),
-    "ai-response.function.ts: fetchAIResponse no longer applies buildEnhancedSystemPrompt to the outgoing system prompt"
+    /fn full_prompt_order_is_context_base_length_language_markdown/.test(
+      rustPrompt
+    ) &&
+      /fn every_response_length_option_selects_its_own_prompt/.test(rustPrompt) &&
+      /fn every_language_option_selects_its_own_prompt/.test(rustPrompt) &&
+      /fn disabled_or_blank_context_is_omitted/.test(rustPrompt),
+    "prompt.rs: Rust composer option/order tests are missing"
   );
 
+  // The TS adapter forwards the base prompt and raw flag; Rust composes it.
+  assert(
+    /chatStart\(/.test(ai) &&
+      /baseSystemPrompt: systemPrompt \?\? ""/.test(ai) &&
+      /rawSystemPrompt: rawSystemPrompt === true/.test(ai) &&
+      !/buildEnhancedSystemPrompt|system-prompt-builder|system-prompt-composer/.test(
+        ai
+      ),
+    "ai-response.function.ts: fetchAIResponse must pass baseSystemPrompt + rawSystemPrompt to Rust chat_start (no TS composer)"
+  );
   // The legacy composer stays gated + sourcing + prepending (the Personal
   // Context page's preview uses it).
   const storage = code(read("src/lib/storage/personal-context.storage.ts"));

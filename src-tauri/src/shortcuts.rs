@@ -1,3 +1,4 @@
+use crate::command_auth::require_command_window;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -275,7 +276,11 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 /// `window.hide()` directly desyncs the Rust-side hidden flag and turns the
 /// next shortcut press into a no-op.
 #[tauri::command]
-pub fn toggle_main_window(app: tauri::AppHandle) -> Result<(), String> {
+pub fn toggle_main_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "toggle_main_window").map_err(|e| e.message)?;
     handle_toggle_window(&app);
     Ok(())
 }
@@ -412,8 +417,10 @@ fn handle_system_audio_shortcut<R: Runtime>(app: &AppHandle<R>) {
 /// Tauri command to get all registered shortcuts
 #[tauri::command]
 pub fn get_registered_shortcuts<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
     app: AppHandle<R>,
 ) -> Result<HashMap<String, String>, String> {
+    require_command_window(&window, "get_registered_shortcuts").map_err(|e| e.message)?;
     let state = app.state::<RegisteredShortcuts>();
     let registered = match state.shortcuts.lock() {
         Ok(guard) => guard,
@@ -428,9 +435,11 @@ pub fn get_registered_shortcuts<R: Runtime>(
 /// Tauri command to update shortcuts dynamically
 #[tauri::command]
 pub fn update_shortcuts<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
     app: AppHandle<R>,
     config: ShortcutsConfig,
 ) -> Result<(), String> {
+    require_command_window(&window, "update_shortcuts").map_err(|e| e.message)?;
     eprintln!("Updating shortcuts with {} bindings", config.bindings.len());
 
     let mut shortcuts_to_register = Vec::new();
@@ -578,7 +587,11 @@ fn unregister_all_shortcuts<R: Runtime>(app: &AppHandle<R>) -> Result<(), String
 
 /// Tauri command to check if shortcuts are registered
 #[tauri::command]
-pub fn check_shortcuts_registered<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+pub fn check_shortcuts_registered<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    app: AppHandle<R>,
+) -> Result<bool, String> {
+    require_command_window(&window, "check_shortcuts_registered").map_err(|e| e.message)?;
     let state = app.state::<RegisteredShortcuts>();
     let registered = match state.shortcuts.lock() {
         Ok(guard) => guard,
@@ -592,7 +605,8 @@ pub fn check_shortcuts_registered<R: Runtime>(app: AppHandle<R>) -> Result<bool,
 
 /// Tauri command to validate shortcut key
 #[tauri::command]
-pub fn validate_shortcut_key(key: String) -> Result<bool, String> {
+pub fn validate_shortcut_key(window: tauri::WebviewWindow, key: String) -> Result<bool, String> {
+    require_command_window(&window, "validate_shortcut_key").map_err(|e| e.message)?;
     match key.parse::<Shortcut>() {
         Ok(_) => Ok(true),
         Err(e) => {
@@ -604,7 +618,12 @@ pub fn validate_shortcut_key(key: String) -> Result<bool, String> {
 
 /// Tauri command to set app icon visibility in dock/taskbar
 #[tauri::command]
-pub fn set_app_icon_visibility<R: Runtime>(app: AppHandle<R>, visible: bool) -> Result<(), String> {
+pub fn set_app_icon_visibility<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    app: AppHandle<R>,
+    visible: bool,
+) -> Result<(), String> {
+    require_command_window(&window, "set_app_icon_visibility").map_err(|e| e.message)?;
     #[cfg(target_os = "macos")]
     {
         // On macOS, use activation policy to control dock icon
@@ -649,7 +668,12 @@ pub fn set_app_icon_visibility<R: Runtime>(app: AppHandle<R>, visible: bool) -> 
 
 /// Tauri command to set always on top state
 #[tauri::command]
-pub fn set_always_on_top<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+pub fn set_always_on_top<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    require_command_window(&window, "set_always_on_top").map_err(|e| e.message)?;
     if let Some(window) = app.get_webview_window("main") {
         window
             .set_always_on_top(enabled)
@@ -743,6 +767,11 @@ fn handle_move_window<R: Runtime>(app: &AppHandle<R>, direction: &str) {
 
 /// Tauri command to exit the application
 #[tauri::command]
-pub fn exit_app(app_handle: tauri::AppHandle) {
+pub fn exit_app(
+    window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
+) -> Result<(), hyperly_core::AppError> {
+    require_command_window(&window, "exit_app")?;
     app_handle.exit(0);
+    Ok(())
 }

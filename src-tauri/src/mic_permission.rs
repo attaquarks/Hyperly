@@ -36,6 +36,7 @@
 //! Clipboard-read stays approved: that path belongs to WRY's own handler and
 //! this module must not regress paste.
 
+use crate::command_auth::require_command_window;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The user's recorded consent decision. `false` until the UI says otherwise,
@@ -51,12 +52,17 @@ pub fn apply_mic_consent(granted: bool) {
 /// Records the in-app consent answer. Exposed to the frontend as the
 /// `set_mic_consent` Tauri command (see `generate_handler!` in lib.rs).
 #[tauri::command]
-pub fn set_mic_consent(granted: bool) {
+pub fn set_mic_consent(
+    window: tauri::WebviewWindow,
+    granted: bool,
+) -> Result<(), hyperly_core::AppError> {
+    require_command_window(&window, "set_mic_consent")?;
     apply_mic_consent(granted);
     eprintln!(
         "[mic] consent {}",
         if granted { "granted" } else { "revoked" }
     );
+    Ok(())
 }
 
 /// Installs a `PermissionRequested` handler that follows `MIC_CONSENT`.

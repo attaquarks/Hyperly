@@ -43,8 +43,9 @@
 //           and no follow-up is generated from error text;
 //       12. network, parse, missing-body and stream-read failures all throw;
 //       13. the success paths still stream and normalise content unchanged.
-//   D. structurally: no error text is expressible as content, the Tauri HTTP
-//      client is used for http(s) URLs, and the job APIs are declared as such.
+//   D. structurally: no error text is expressible as content, AI/STT requests
+//      route through the Rust gateway/commands, and the job APIs are declared
+//      as such.
 //
 // Run with:  node --experimental-strip-types scripts/stt-typed-result-check.ts
 
@@ -127,6 +128,7 @@ const check = (name: string, condition: boolean, detail: () => string) => {
 
 let fetchSTT: (params: any) => Promise<any>;
 let fetchAIResponse: (params: any) => AsyncIterable<string>;
+let AiGatewayError: any;
 let providers: any[];
 
 try {
@@ -134,6 +136,7 @@ try {
   fetchAIResponse = (
     await import("../src/lib/functions/ai-response.function.ts")
   ).fetchAIResponse;
+  AiGatewayError = (await import("../src/lib/rust/ai.ts")).AiGatewayError;
   providers = (await import("../src/config/stt.constants.ts"))
     .SPEECH_TO_TEXT_PROVIDERS;
 } catch (error) {
@@ -537,12 +540,15 @@ const errorInvoke = (code: string, message: string) =>
     invokeImpl: errorInvoke("provider_error", "401 Unauthorized"),
   });
   check(
-    "a 401 makes the generator throw",
+    "a 401 makes the generator throw a typed AiGatewayError",
     thrown !== null &&
+      thrown instanceof AiGatewayError &&
+      thrown.code === "provider_error" &&
       chunks.length === 0 &&
       chunks.join("") === "" &&
       /401/.test(thrown.message),
-    () => `thrown=${thrown?.message ?? "none"} content=${JSON.stringify(chunks)}`
+    () =>
+      `thrown=${thrown?.message ?? "none"} type=${thrown?.constructor?.name} content=${JSON.stringify(chunks)}`
   );
   check(
     "...so nothing is yielded and no assistant turn can be persisted",
@@ -618,6 +624,56 @@ const errorInvoke = (code: string, message: string) =>
       chunks.join("") === "partial" &&
       !JSON.stringify(chunks).includes("Error reading stream"),
     () => `thrown=${thrown?.message} chunks=${JSON.stringify(chunks)}`
+  );
+}
+
+{
+  const invokeImpl = async (command: string) => {
+    if (command === "chat_start") {
+      throw { code: "missing_secret", message: "Missing provider secret" };
+    }
+    return true;
+  };
+  const { chunks, thrown } = await drain({
+    provider: aiProvider(),
+    selectedProvider: aiVars(),
+    userMessage: "hi",
+    invokeImpl,
+  });
+  check(
+    "a Rust AppError rejection becomes a typed AiGatewayError",
+    thrown !== null &&
+      thrown instanceof AiGatewayError &&
+      thrown.code === "missing_secret" &&
+      /Missing provider secret/.test(thrown.message) &&
+      chunks.length === 0,
+    () =>
+      `thrown=${thrown?.message ?? "none"} code=${(thrown as any)?.code ?? "none"} chunks=${JSON.stringify(chunks)}`
+  );
+}
+
+{
+  const invokeImpl = async (command: string, args?: any) => {
+    if (command === "chat_start") {
+      args?.onEvent?.onmessage({
+        type: "error",
+        code: "cancelled",
+        message: "cancelled",
+      });
+      return "req-1";
+    }
+    return true;
+  };
+  const { chunks, thrown } = await drain({
+    provider: aiProvider(),
+    selectedProvider: aiVars(),
+    userMessage: "hi",
+    invokeImpl,
+  });
+  check(
+    "a cancelled Rust gateway event ends quietly with no error content",
+    thrown === null && chunks.length === 0,
+    () => `thrown=${thrown?.message ?? "none"} chunks=${JSON.stringify(chunks)}`
   );
 }
 
@@ -725,11 +781,24 @@ for (const [name, source] of [
   ["fetch-models", modelsSource],
 ] as const) {
   check(
-    `${name} delegates to the Rust gateway (no plugin-http)`,
-    !/plugin-http|tauriFetch/.test(stripComments(source)),
-    () => "AI networking is still performed in the WebView"
+    `${name} delegates to the Rust gateway (no plugin-http/legacy curl runtime)`,
+    !/plugin-http|tauriFetch|curl2Json|deepVariableReplacer|buildDynamicMessages|buildEnhancedSystemPrompt/.test(
+      stripComments(source)
+    ),
+    () => "AI networking or legacy curl/template interpolation is still in the WebView"
   );
 }
+const rustCommandsSource = readSource("src-tauri/src/ai_commands.rs");
+const rustGatewaySource = readSource("src-tauri/app-core/src/ai/gateway.rs");
+check(
+  "Rust gateway returns errors as typed ChatEvent::Error, never delta content",
+  /ChatEvent::Error\s*\{/.test(rustCommandsSource) &&
+    /Err\(error\)\s*=>/.test(rustCommandsSource) &&
+    /pub async fn run_chat<F>\([\s\S]*?-> Result<String, AppError>/.test(
+      rustGatewaySource
+    ),
+  () => "Rust gateway/chat_start error path is no longer typed error -> ChatEvent::Error"
+);
 
 const jobBasedIds = providers
   .filter((provider) => provider.jobBased === true)

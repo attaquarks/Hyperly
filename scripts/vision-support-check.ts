@@ -141,8 +141,18 @@ expect(
 const probe = read("src/lib/vision-probe.ts");
 expect(
   probe.includes("providerTestVisionDraft") &&
-    probe.includes("providerTestVisionSaved"),
-  "vision probe must run through the Rust vision-test commands"
+    probe.includes("providerTestVisionSaved") &&
+    !/plugin-http|tauriFetch|curl2Json|curl-to-json/.test(probe),
+  "vision probe must run through the Rust vision-test commands (no WebView network/legacy curl)"
+);
+const rustAiCommands = read("src-tauri/src/ai_commands.rs");
+const rustLib = read("src-tauri/src/lib.rs");
+expect(
+  /async fn vision_probe/.test(rustAiCommands) &&
+    rustAiCommands.includes("VISION_TEST_IMAGE_BASE64") &&
+    rustLib.includes("ai_commands::provider_test_vision_draft") &&
+    rustLib.includes("ai_commands::provider_test_vision_saved"),
+  "vision probe must be implemented/registered in Rust"
 );
 
 if (failures.length > 0) {

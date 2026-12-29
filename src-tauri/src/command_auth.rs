@@ -6,10 +6,13 @@
 
 use hyperly_core::command_auth::is_command_allowed_for_window;
 use hyperly_core::{AppError, ErrorCode};
-use tauri::WebviewWindow;
+use tauri::{Runtime, WebviewWindow};
 
 /// Reject callers from a window that is not allowed to invoke `command`.
-pub fn require_command_window(window: &WebviewWindow, command: &str) -> Result<(), AppError> {
+pub fn require_command_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    command: &str,
+) -> Result<(), AppError> {
     let label = window.label();
     if is_command_allowed_for_window(label, command) {
         Ok(())
