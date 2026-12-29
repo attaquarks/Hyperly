@@ -13,6 +13,7 @@ use crate::db::providers::{self, ProviderRow};
 use crate::db::settings;
 use crate::error::AppError;
 use crate::providers::curl::parse_curl;
+use crate::registry::Registry;
 use crate::secrets::SecretStore;
 use crate::template::ProviderTemplate;
 
@@ -83,10 +84,19 @@ fn push_unique(list: &mut Vec<String>, value: &str) {
 }
 
 fn is_secret_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        lower.as_str(),
         "authorization" | "x-api-key" | "api-key" | "x-goog-api-key" | "proxy-authorization"
-    )
+    ) || lower.ends_with("-key")
+        || lower.ends_with("_key")
+        || lower.ends_with("-token")
+        || lower.ends_with("_token")
+        || lower.ends_with("-secret")
+        || lower.ends_with("_secret")
+        || lower.contains("auth")
+        || lower.contains("credential")
+        || lower.contains("apikey")
 }
 
 fn is_secret_field(key: &str) -> bool {
@@ -99,12 +109,20 @@ fn is_secret_field(key: &str) -> bool {
             | "key"
             | "token"
             | "access_token"
+            | "refresh_token"
+            | "id_token"
             | "authorization"
+            | "auth"
             | "secret"
             | "password"
+            | "credential"
     ) || lower.ends_with("_key")
         || lower.ends_with("_token")
         || lower.ends_with("_secret")
+        || lower.ends_with("_password")
+        || lower.ends_with("-key")
+        || lower.ends_with("-token")
+        || lower.ends_with("-secret")
 }
 
 fn is_secret_variable(name: &str) -> bool {
@@ -405,6 +423,15 @@ async fn write_import_version(pool: &SqlitePool, version: i64) -> Result<(), App
     Ok(())
 }
 
+fn builtin_template(provider_id: &str) -> Option<ProviderTemplate> {
+    let registry = Registry::builtin();
+    let builtin = registry.ai_provider(provider_id)?;
+    let mut template = parse_curl(&builtin.curl).ok()?;
+    template.response_content_path = Some(builtin.response_content_path.clone());
+    template.streaming = builtin.streaming;
+    Some(template)
+}
+
 fn provider_display_name(provider: &LegacyProvider, index: usize) -> String {
     if let Some(name) = provider
         .name
@@ -537,6 +564,16 @@ pub async fn import_legacy_ai(
         }
         used_ids.insert(id.clone());
 
+        let existing = providers::get_provider_row(pool, &id).await?;
+        if existing
+            .as_ref()
+            .is_some_and(|row| !row.needs_reentry)
+        {
+            // Already resolved (possibly re-keyed by the user since the first
+            // import pass): never overwrite its secret or template.
+            continue;
+        }
+
         let needs_reentry = distinct.len() != 1;
         let binding = providers::template_origin_binding(Some(&template), &cleaned_vars);
         if distinct.len() == 1 {
@@ -558,10 +595,83 @@ pub async fn import_legacy_ai(
             created_at: now,
             updated_at: now,
         };
-        providers::upsert_provider_row(pool, &row, false).await?;
+        let overwrite = existing
+            .as_ref()
+            .is_some_and(|row| row.needs_reentry);
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
         imported.push(id.clone());
         if needs_reentry {
             needs_reentry_ids.push(id);
+        }
+    }
+
+    // Built-in provider ids present only in `ai_provider_variables` (not in
+    // the custom provider list) still carry a user's key/model. Migrate them
+    // into provider rows + the keychain bound to the built-in template origin
+    // so the legacy key is never lost when localStorage is cleaned up.
+    let builtin_ids: Vec<String> = legacy_variables
+        .keys()
+        .filter(|id| !used_ids.contains(*id) && Registry::builtin().ai_provider(id).is_some())
+        .cloned()
+        .collect();
+    for provider_id in builtin_ids {
+        let Some(mut template) = builtin_template(&provider_id) else {
+            skipped.push(provider_id);
+            continue;
+        };
+        if providers::get_provider_row(pool, &provider_id)
+            .await?
+            .is_some_and(|row| !row.needs_reentry)
+        {
+            used_ids.insert(provider_id);
+            continue;
+        }
+        let existing = providers::get_provider_row(pool, &provider_id).await?;
+        let vars = &legacy_variables[&provider_id];
+        let mut found: Vec<String> = Vec::new();
+        let mut cleaned_vars: BTreeMap<String, String> = BTreeMap::new();
+        for (name, value) in vars {
+            if is_secret_variable(name) {
+                if !value.contains("{{") && !value.trim().is_empty() {
+                    push_unique(&mut found, value);
+                }
+            } else if !name.trim().is_empty() {
+                cleaned_vars.insert(name.clone(), value.clone());
+            }
+        }
+        found.extend(scrub_template_secrets(&mut template));
+        let mut distinct: Vec<String> = Vec::new();
+        for secret in found {
+            push_unique(&mut distinct, &secret);
+        }
+        let needs_reentry = distinct.len() > 1;
+        let binding = providers::template_origin_binding(Some(&template), &cleaned_vars);
+        if distinct.len() == 1 {
+            crate::secrets::write_provider_secret(store, &provider_id, &distinct[0], &binding)?;
+        }
+        let now = now_ms();
+        let streaming = template.streaming;
+        let row = ProviderRow {
+            id: provider_id.clone(),
+            kind: "ai".to_string(),
+            name: provider_id.clone(),
+            is_custom: false,
+            template: Some(template),
+            variables: cleaned_vars,
+            supports_images: None,
+            streaming,
+            needs_reentry,
+            created_at: now,
+            updated_at: now,
+        };
+        let overwrite = existing
+            .as_ref()
+            .is_some_and(|row| row.needs_reentry);
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
+        used_ids.insert(provider_id.clone());
+        imported.push(provider_id.clone());
+        if needs_reentry {
+            needs_reentry_ids.push(provider_id);
         }
     }
 
@@ -600,9 +710,19 @@ pub async fn import_legacy_ai(
         .await;
     }
 
-    write_import_version(pool, LEGACY_AI_IMPORT_VERSION).await?;
+    // Only mark the one-time import complete when nothing was skipped and no
+    // ambiguous secret needs re-entry. Otherwise the legacy localStorage copy
+    // remains the only copy of that data and must be retained/retried.
+    let complete = skipped.is_empty() && needs_reentry_ids.is_empty();
+    if complete {
+        write_import_version(pool, LEGACY_AI_IMPORT_VERSION).await?;
+    }
     Ok(LegacyAiReport {
-        version: LEGACY_AI_IMPORT_VERSION,
+        version: if complete {
+            LEGACY_AI_IMPORT_VERSION
+        } else {
+            current
+        },
         already_imported: false,
         imported,
         skipped,

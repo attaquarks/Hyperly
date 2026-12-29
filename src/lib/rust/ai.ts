@@ -298,7 +298,13 @@ export const chatStart = async (
   options: ChatStartOptions = {}
 ): Promise<ChatStreamHandle> => {
   const stream = new ChatEventStream();
-  const channel = (options.createChannel ?? defaultCreateChannel)();
+  // Guard scripts inject invokeImpl; they do not have a WebView to create a
+  // real Tauri Channel. Production always uses the real Channel.
+  const channel = options.createChannel
+    ? options.createChannel()
+    : options.invokeImpl
+      ? { onmessage: () => {} }
+      : defaultCreateChannel();
   channel.onmessage = (event: ChatEvent) => {
     stream.push(event);
     options.onEvent?.(event);

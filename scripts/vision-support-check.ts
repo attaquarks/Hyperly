@@ -124,8 +124,8 @@ expect(
   "BYOK form must expose the vision toggle and Check vision action"
 );
 expect(
-  byokCard.includes("updateCustomAiProvider"),
-  "BYOK form must support updating an existing provider"
+  byokCard.includes("providerSave") && byokCard.includes("editingId"),
+  "BYOK form must support updating an existing provider (Rust provider store)"
 );
 const providerList = read("src/pages/dev/components/byok/CustomProviderList.tsx");
 expect(
@@ -140,9 +140,9 @@ expect(
 );
 const probe = read("src/lib/vision-probe.ts");
 expect(
-  probe.includes("rawSystemPrompt: true") &&
-    probe.includes("imagesBase64: [VISION_TEST_IMAGE_BASE64]"),
-  "vision probe must send the test image and skip personal context"
+  probe.includes("providerTestVisionDraft") &&
+    probe.includes("providerTestVisionSaved"),
+  "vision probe must run through the Rust vision-test commands"
 );
 
 if (failures.length > 0) {

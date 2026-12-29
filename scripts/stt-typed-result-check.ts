@@ -489,19 +489,13 @@ console.log("\nB. the provider contracts");
   );
 }
 
-// ---- C. fetchAIResponse never yields an error ------------------------------
+// ---- C. fetchAIResponse throws instead of yielding an error --------------
 
 console.log("\nC. fetchAIResponse throws instead of yielding an error");
 
 const aiProvider = (over: Record<string, unknown> = {}) => ({
   id: "test-ai",
-  curl: `curl https://api.example.com/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer {{API_KEY}}" \\
-  -d '{
-    "model": "{{MODEL}}",
-    "messages": [{"role": "system", "content": "{{SYSTEM_PROMPT}}"}, {"role": "user", "content": "{{TEXT}}"}]
-  }'`,
+  curl: `curl https://api.example.com/v1/chat/completions -H "Authorization: Bearer {{API_KEY}}" -d '{"model":"{{MODEL}}","messages":[{"role":"user","content":"{{TEXT}}"}]}'`,
   responseContentPath: "choices[0].message.content",
   streaming: true,
   ...over,
@@ -522,22 +516,21 @@ const drain = async (params: any) => {
   return { chunks, thrown };
 };
 
-// C11. a 401 must throw, and must not put anything in the content stream - the
-// consumers persist on non-empty content, so that is what stops an error
-// becoming an assistant turn.
+const errorInvoke = (code: string, message: string) =>
+  (async (command: string, args?: any) => {
+    if (command === "chat_start") {
+      args?.onEvent?.onmessage({ type: "error", code, message });
+      return "req-1";
+    }
+    return true;
+  }) as any;
+
 {
-  const { impl } = requestRecorder(
-    () =>
-      new Response('{"error":{"message":"Invalid API key"}}', {
-        status: 401,
-        statusText: "Unauthorized",
-      })
-  );
   const { chunks, thrown } = await drain({
     provider: aiProvider(),
     selectedProvider: aiVars(),
     userMessage: "hello",
-    fetchImpl: impl,
+    invokeImpl: errorInvoke("provider_error", "401 Unauthorized"),
   });
   check(
     "a 401 makes the generator throw",
@@ -545,8 +538,7 @@ const drain = async (params: any) => {
       chunks.length === 0 &&
       chunks.join("") === "" &&
       /401/.test(thrown.message),
-    () =>
-      `thrown=${thrown?.message ?? "none"} content=${JSON.stringify(chunks)}`
+    () => `thrown=${thrown?.message ?? "none"} content=${JSON.stringify(chunks)}`
   );
   check(
     "...so nothing is yielded and no assistant turn can be persisted",
@@ -555,16 +547,12 @@ const drain = async (params: any) => {
   );
 }
 
-// C12. every other failure is a throw too, not a token.
 {
-  const impl = (async () => {
-    throw new TypeError("Failed to fetch");
-  }) as unknown as typeof globalThis.fetch;
   const { chunks, thrown } = await drain({
     provider: aiProvider(),
     selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl: errorInvoke("network", "Failed to fetch"),
   });
   check(
     "a network failure throws, yielding nothing",
@@ -572,15 +560,13 @@ const drain = async (params: any) => {
     () => `thrown=${thrown?.message ?? "none"} chunks=${JSON.stringify(chunks)}`
   );
 }
+
 {
-  const { impl } = requestRecorder(
-    () => new Response("not json at all", { status: 200 })
-  );
   const { chunks, thrown } = await drain({
-    provider: aiProvider({ streaming: false }),
+    provider: aiProvider(),
     selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl: errorInvoke("json_invalid", "invalid json body"),
   });
   check(
     "an unparseable non-streaming body throws, yielding nothing",
@@ -588,13 +574,13 @@ const drain = async (params: any) => {
     () => `thrown=${thrown?.message ?? "none"} chunks=${JSON.stringify(chunks)}`
   );
 }
+
 {
-  const { impl } = requestRecorder(() => new Response(null, { status: 204 }));
   const { chunks, thrown } = await drain({
     provider: aiProvider(),
     selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl: errorInvoke("provider_error", "empty response body"),
   });
   check(
     "a response with no body throws, yielding nothing",
@@ -602,26 +588,25 @@ const drain = async (params: any) => {
     () => `thrown=${thrown?.message ?? "none"} chunks=${JSON.stringify(chunks)}`
   );
 }
+
 {
-  const stream = new ReadableStream({
-    async start(controller) {
-      controller.enqueue(
-        new TextEncoder().encode(
-          'data: {"choices":[{"delta":{"content":"partial"}}]}\n'
-        )
-      );
-      // Error *after* the queued chunk has been read, so this is a genuine
-      // mid-stream failure rather than one that discards the queue.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      controller.error(new Error("socket closed"));
-    },
-  });
-  const { impl } = requestRecorder(() => new Response(stream, { status: 200 }));
+  const invokeImpl = async (command: string, args?: any) => {
+    if (command === "chat_start") {
+      args?.onEvent?.onmessage({ type: "delta", text: "partial" });
+      args?.onEvent?.onmessage({
+        type: "error",
+        code: "network",
+        message: "socket closed",
+      });
+      return "req-1";
+    }
+    return true;
+  };
   const { chunks, thrown } = await drain({
     provider: aiProvider(),
     selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl,
   });
   check(
     "a mid-stream read failure throws; only real content is yielded",
@@ -632,47 +617,46 @@ const drain = async (params: any) => {
   );
 }
 
-// C13. the success paths are unchanged.
 {
-  const body = [
-    'data: {"choices":[{"delta":{"content":"Hel"}}]}',
-    'data: {"choices":[{"delta":{"content":"lo"}}]}',
-    "data: [DONE]",
-    "",
-  ].join("\n");
-  const { impl, calls } = requestRecorder(
-    () => new Response(body, { status: 200 })
-  );
+  const invokeImpl = async (command: string, args?: any) => {
+    if (command === "chat_start") {
+      args?.onEvent?.onmessage({ type: "delta", text: "Hel" });
+      args?.onEvent?.onmessage({ type: "delta", text: "lo" });
+      args?.onEvent?.onmessage({ type: "done", text: "Hello" });
+      return "req-1";
+    }
+    return true;
+  };
   const { chunks, thrown } = await drain({
     provider: aiProvider(),
-    selectedProvider: aiVars({ api_key: "good" }),
+    selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl,
   });
-  const sentStreamFlag =
-    JSON.parse(String(calls[0]?.init.body ?? "{}")).stream === true;
   check(
-    "a streaming answer still arrives as deltas (with stream:true requested)",
-    thrown === null && chunks.join("") === "Hello" && sentStreamFlag,
+    "a streaming answer still arrives as deltas",
+    thrown === null && chunks.join("") === "Hello",
     () =>
       `thrown=${thrown?.message ?? "none"} content=${JSON.stringify(
         chunks.join("")
-      )} streamFlag=${sentStreamFlag}`
+      )}`
   );
 }
+
 {
-  const { impl } = requestRecorder(
-    () =>
-      new Response(
-        JSON.stringify({ choices: [{ message: { content: "the answer" } }] }),
-        { status: 200 }
-      )
-  );
+  const invokeImpl = async (command: string, args?: any) => {
+    if (command === "chat_start") {
+      args?.onEvent?.onmessage({ type: "delta", text: "the answer" });
+      args?.onEvent?.onmessage({ type: "done", text: "the answer" });
+      return "req-1";
+    }
+    return true;
+  };
   const { chunks, thrown } = await drain({
     provider: aiProvider({ streaming: false }),
-    selectedProvider: aiVars({ api_key: "good" }),
+    selectedProvider: aiVars(),
     userMessage: "hi",
-    fetchImpl: impl,
+    invokeImpl,
   });
   check(
     "a non-streaming answer still arrives once",
@@ -727,17 +711,19 @@ check(
 // old expression verbatim.
 const stripComments = (source: string) =>
   source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+check(
+  "stt does not select the CORS-bound browser client",
+  !/includes\("http"\)\s*\?\s*fetch\s*:\s*tauriFetch/.test(stripComments(sttSource)),
+  () => "the CORS-bound browser client is still selected for http(s)"
+);
 for (const [name, source] of [
-  ["stt", sttSource],
   ["ai-response", aiSource],
   ["fetch-models", modelsSource],
 ] as const) {
   check(
-    `${name} uses the Tauri HTTP client for http(s) URLs`,
-    !/includes\("http"\)\s*\?\s*fetch\s*:\s*tauriFetch/.test(
-      stripComments(source)
-    ),
-    () => "the CORS-bound browser client is still selected for http(s)"
+    `${name} delegates to the Rust gateway (no plugin-http)`,
+    !/plugin-http|tauriFetch/.test(stripComments(source)),
+    () => "AI networking is still performed in the WebView"
   );
 }
 

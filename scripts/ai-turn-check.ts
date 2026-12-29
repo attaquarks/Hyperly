@@ -343,52 +343,58 @@ const aiProvider = {
 };
 const aiVars = { provider: "test-ai", variables: { api_key: "k", model: "gpt-4o" } };
 
-/** A streaming response whose body the test controls chunk by chunk. */
-const controlledStream = () => {
+/** A channel-backed stream whose events the test controls chunk by chunk. */
+const controlledStream = (cancelEmitsError = true) => {
+  const queue: any[] = [];
+  let handler: (event: any) => void = (event) => queue.push(event);
+  const channel = {
+    get onmessage() {
+      return handler;
+    },
+    set onmessage(fn: (event: any) => void) {
+      handler = fn;
+      for (const event of queue.splice(0)) fn(event);
+    },
+  };
   const state = {
     aborted: false,
     bodyCancelled: false,
     push: (_text: string): void => {},
-    error: (_error: unknown): void => {},
     close: (): void => {},
+    channel,
   };
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      state.push = (text) => controller.enqueue(sse(text));
-      state.error = (error) => controller.error(error);
-      state.close = () => controller.close();
-    },
-    cancel() {
+  state.push = (text) => channel.onmessage({ type: "delta", text });
+  state.close = () => channel.onmessage({ type: "done", text: "" });
+  const invokeImpl = async (command: string) => {
+    if (command === "chat_start") return "req-1";
+    if (command === "chat_cancel") {
+      state.aborted = true;
       state.bodyCancelled = true;
-    },
-  });
-  /**
-   * The client. With `errorOnAbort` it mirrors the Tauri HTTP client, which
-   * cancels the request when the signal aborts; without it the body is left
-   * alone, so only the generator's own abort handling can stop the stream.
-   */
-  const client = (errorOnAbort: boolean) =>
-    (async (_input: any, init?: RequestInit) => {
-      const signal = init?.signal as AbortSignal | undefined;
-      signal?.addEventListener("abort", () => {
-        state.aborted = true;
-        if (errorOnAbort) state.error(new Error("Request cancelled"));
-      });
-      return new Response(stream, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
-    }) as unknown as typeof globalThis.fetch;
-  return { state, client };
+      if (cancelEmitsError) {
+        state.channel.onmessage({
+          type: "error",
+          code: "cancelled",
+          message: "cancelled",
+        });
+      }
+      return true;
+    }
+    return null;
+  };
+  return { state, invokeImpl };
 };
 
-const openTurn = (client: typeof globalThis.fetch, turn: Turn) =>
+const openTurn = (
+  stream: ReturnType<typeof controlledStream>,
+  turn: Turn
+) =>
   fetchAIResponse!({
     provider: aiProvider,
     selectedProvider: aiVars,
     userMessage: "hello",
     history: [],
-    fetchImpl: client,
+    invokeImpl: stream.invokeImpl,
+    createChannel: () => stream.state.channel,
     signal: turn.signal,
   })[Symbol.asyncIterator]();
 
@@ -397,9 +403,10 @@ if (GateClass && fetchAIResponse) {
     // Stop mid-answer, with a client that leaves the body alone: the generator
     // itself must stop, drop the in-flight chunk, and cancel the body.
     const gate = new GateClass();
-    const { state, client } = controlledStream();
+    const stream = controlledStream();
+    const { state } = stream;
     const turn = gate.begin();
-    const iterator = openTurn(client(false), turn);
+    const iterator = openTurn(stream, turn);
 
     state.push("Hel");
     const first = await iterator.next();
@@ -433,12 +440,13 @@ if (GateClass && fetchAIResponse) {
   }
 
   {
-    // The same Stop, with a client that cancels the request on abort (the real
-    // one). The cancellation must not surface as an error to the user.
+    // The same Stop, with chat_cancel emitting the cancelled event. The
+    // cancellation must not surface as an error to the user.
     const gate = new GateClass();
-    const { state, client } = controlledStream();
+    const stream = controlledStream(true);
+    const { state } = stream;
     const turn = gate.begin();
-    const iterator = openTurn(client(true), turn);
+    const iterator = openTurn(stream, turn);
 
     state.push("Par");
     await iterator.next();
@@ -463,9 +471,10 @@ if (GateClass && fetchAIResponse) {
     // Control: an uninterrupted turn still publishes, so the guard is not
     // trivially refusing every answer.
     const gate = new GateClass();
-    const { state, client } = controlledStream();
+    const stream = controlledStream();
+    const { state } = stream;
     const turn = gate.begin();
-    const iterator = openTurn(client(false), turn);
+    const iterator = openTurn(stream, turn);
 
     state.push("Hel");
     state.push("lo");
@@ -493,14 +502,14 @@ if (GateClass && fetchAIResponse) {
     const first = controlledStream();
     const second = controlledStream();
     const turnA = gate.begin();
-    const iteratorA = openTurn(first.client(false), turnA);
+    const iteratorA = openTurn(first, turnA);
 
     first.state.push("old-answer-part");
     await iteratorA.next();
     const turnB = gate.begin();
     second.state.push("new-answer");
     second.state.close();
-    const iteratorB = openTurn(second.client(false), turnB);
+    const iteratorB = openTurn(second, turnB);
     const collected: string[] = [];
     for (;;) {
       const step = await iteratorB.next();

@@ -29,6 +29,8 @@ import {
   getRegisteredShortcuts,
   ocrScanScreen,
   overlaySurfaceState,
+  providerDelete,
+  providerSave,
   settingsGetAll,
   settingsSet,
 } from "../helpers/rust.ts";
@@ -96,6 +98,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
   let server: MockProviderServer;
   const originals: Record<string, string | null> = {};
   const originalSettings: Record<string, unknown> = {};
+  let providerId = "";
 
   before(async () => {
     server = await startMockProviderServer({
@@ -106,6 +109,8 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     for (const key of [PROVIDER_KEY, SELECTED_KEY, VARIABLES_KEY]) {
       originals[key] = await lsGet(key);
     }
+    // Provider definitions now live in the Rust provider store; only the
+    // selected id remains in settings (seeded below).
     // F07 moved selected AI provider + non-secret variables to the Rust settings
     // store; localStorage seeding for these two keys is no longer read.
     const snapshot = await settingsGetAll();
@@ -113,24 +118,33 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
       originalSettings[key] = snapshot.values[key];
     }
 
-    const providerId = uniqueId("e2e-ocr-provider");
-    const curl = `curl -X POST ${server.url}/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer e2e-ocr-key" -d '{"model":"{{MODEL}}","messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{TEXT}}"}]}'`;
-    await lsSet(
-      PROVIDER_KEY,
-      JSON.stringify([
-        {
-          id: providerId,
-          name: "E2E OCR Mock",
-          curl,
-          responseContentPath: "choices[0].message.content",
-          streaming: false,
-          isCustom: true,
+    providerId = uniqueId("e2e-ocr-provider");
+    await providerSave({
+      id: providerId,
+      kind: "ai",
+      name: "E2E OCR Mock",
+      template: {
+        method: "POST",
+        url: `${server.url}/v1/chat/completions`,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer {{API_KEY}}",
         },
-      ])
-    );
-    await lsRemove(SELECTED_KEY);
-    await lsRemove(VARIABLES_KEY);
-    await settingsSet(VARIABLES_KEY, { [providerId]: { model: "mock-model" } });
+        body: {
+          model: "{{MODEL}}",
+          messages: [
+            { role: "system", content: "{{SYSTEM_PROMPT}}" },
+            { role: "user", content: "{{TEXT}}" },
+          ],
+        },
+        responseContentPath: "choices[0].message.content",
+        streaming: false,
+      },
+      variables: { MODEL: "mock-model" },
+      supportsImages: false,
+      streaming: false,
+      apiKey: "e2e-ocr-key",
+    });
     await settingsSet(SELECTED_KEY, providerId);
     await reloadApp();
   });
@@ -139,6 +153,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     await restoreOcrMock();
     try {
       await focusMainWindow();
+      if (providerId) await providerDelete(providerId);
       for (const key of [PROVIDER_KEY, SELECTED_KEY, VARIABLES_KEY]) {
         if (originals[key] === null) await lsRemove(key);
         else await lsSet(key, originals[key] as string);

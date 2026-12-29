@@ -2,16 +2,12 @@ import { useState } from "react";
 import { TYPE_PROVIDER } from "@/types";
 import { AI_PROVIDERS } from "@/config";
 import { useApp } from "@/contexts";
-import {
-  getCustomAiProviders,
-  addCustomAiProvider,
-  updateCustomAiProvider,
-  removeCustomAiProvider,
-  validateCurl,
-} from "@/lib";
+import { validateCurl } from "@/lib";
+import { providerDelete, providerSave } from "@/lib/rust/providers";
+import { templateFromCurl } from "@/lib/rust/provider-template";
 
 export function useCustomAiProviders() {
-  const { loadData } = useApp();
+  const { loadData, allAiProviders } = useApp();
   const [showForm, setShowForm] = useState(false);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [formData, setFormData] = useState<TYPE_PROVIDER>({
@@ -26,13 +22,10 @@ export function useCustomAiProviders() {
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
   const handleEdit = (providerId: string) => {
-    const customProviders = getCustomAiProviders();
-    const provider = customProviders.find((p) => p.id === providerId);
+    const provider = allAiProviders.find((p) => p.id === providerId);
     if (!provider) return;
 
-    setFormData({
-      ...provider,
-    });
+    setFormData({ ...provider });
     setEditingProvider(providerId);
     setShowForm(!showForm);
     setErrors({});
@@ -56,13 +49,10 @@ export function useCustomAiProviders() {
 
   const confirmDelete = async () => {
     if (!deleteConfirm) return;
-
     try {
-      const success = removeCustomAiProvider(deleteConfirm);
-      if (success) {
-        setDeleteConfirm(null);
-        loadData(); // Refresh data
-      }
+      await providerDelete(deleteConfirm);
+      setDeleteConfirm(null);
+      loadData();
     } catch (error) {
       console.error("Error deleting custom provider:", error);
     }
@@ -73,7 +63,6 @@ export function useCustomAiProviders() {
   };
 
   const handleSave = async () => {
-    // Validate form
     const newErrors: { [key: string]: string } = {};
 
     if (!formData.curl.trim()) {
@@ -90,55 +79,42 @@ export function useCustomAiProviders() {
     }
 
     setErrors(newErrors);
-
-    if (Object.keys(newErrors).length > 0) {
-      return;
-    }
+    if (Object.keys(newErrors).length > 0) return;
 
     try {
-      if (editingProvider) {
-        // Update existing provider
-        const success = updateCustomAiProvider(editingProvider, {
-          curl: formData.curl,
-          streaming: formData.streaming,
-          responseContentPath: formData.responseContentPath,
-        });
+      const extracted = templateFromCurl(formData.curl, {
+        responseContentPath: formData.responseContentPath ?? null,
+        streaming: formData.streaming === true,
+        scrubSecrets: true,
+      });
+      const id =
+        editingProvider ||
+        `custom-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+      await providerSave({
+        id,
+        kind: "ai",
+        name: formData.name || id,
+        template: extracted.template,
+        variables: {},
+        supportsImages:
+          formData.supportsImages ?? formData.curl.includes("{{IMAGE}}"),
+        streaming: formData.streaming === true,
+        ...(extracted.apiKey ? { apiKey: extracted.apiKey } : {}),
+      });
 
-        if (success) {
-          setEditingProvider(null);
-          setShowForm(false);
-          setFormData({
-            id: "",
-            streaming: false,
-            responseContentPath: "",
-            isCustom: true,
-            curl: "",
-          });
-          loadData(); // Refresh data
-        }
-      } else {
-        // Create new provider
-        const newProvider = {
-          curl: formData.curl,
-          streaming: formData.streaming,
-          responseContentPath: formData.responseContentPath,
-        };
-
-        const saved = addCustomAiProvider(newProvider);
-        if (saved) {
-          setShowForm(false);
-          setFormData({
-            id: "",
-            streaming: false,
-            responseContentPath: "",
-            isCustom: true,
-            curl: "",
-          });
-          loadData(); // Refresh data
-        }
-      }
+      setEditingProvider(null);
+      setShowForm(false);
+      setFormData({
+        id: "",
+        streaming: false,
+        responseContentPath: "",
+        isCustom: true,
+        curl: "",
+      });
+      loadData();
     } catch (error) {
       console.error("Error saving custom provider:", error);
+      setErrors({ curl: "Could not save the provider — try again." });
     }
   };
 

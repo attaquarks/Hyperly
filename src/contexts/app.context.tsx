@@ -7,7 +7,6 @@ import {
 import {
   getPlatform,
   safeLocalStorage,
-  updateCustomAiProvider,
   parseSelectedProviderId,
   resolveSavedAiSelection,
   resolveSavedSttSelection,
@@ -22,6 +21,22 @@ import {
   getKnownProviderIds,
   rustKnownProviders,
 } from "@/lib/rust/provider-ids";
+import { importLegacyAiState } from "@/lib/rust/ai-legacy";
+import {
+  providerGet,
+  providerList,
+  providerSave,
+  type ProviderDetail,
+  type ProviderSummary,
+} from "@/lib/rust/providers";
+import {
+  curlFromTemplate,
+  templateFromCurl,
+  templateHasImageSlot,
+} from "@/lib/rust/provider-template";
+import {
+  isSecretVariableKey,
+} from "@/lib/secret-variables.ts";
 import {
   subscribeSettingsChanged,
   watchCosmeticStorageEvents,
@@ -93,6 +108,101 @@ const validateAndProcessCurlProviders = (
   } catch (e) {
     console.warn(`Failed to parse custom ${providerType} providers`, e);
     return [];
+  }
+};
+
+const detailToAiProvider = (detail: ProviderDetail): TYPE_PROVIDER => {
+  const template = detail.template;
+  const curl = template ? curlFromTemplate(template) : "";
+  const body =
+    template?.body && typeof template.body === "object" && !Array.isArray(template.body)
+      ? (template.body as Record<string, unknown>)
+      : {};
+  const rawModel = body.model;
+  const model = typeof rawModel === "string" ? rawModel : "";
+  const baseUrl = template?.url
+    ? template.url.replace(/\/chat\/completions.*$/, "")
+    : "";
+  const isBuiltIn = AI_PROVIDERS.some((provider) => provider.id === detail.id);
+  return {
+    id: detail.id,
+    name: detail.name,
+    isCustom: !isBuiltIn,
+    curl,
+    responseContentPath:
+      template?.responseContentPath ?? "choices[0].message.content",
+    streaming: detail.streaming,
+    supportsImages:
+      detail.supportsImages ?? templateHasImageSlot(template),
+    ...(!isBuiltIn && baseUrl
+      ? {
+          byok: {
+            baseUrl,
+            apiKey: "",
+            model,
+          },
+        }
+      : {}),
+  };
+};
+
+const detailVariables = (detail: ProviderDetail | undefined): Record<string, string> => {
+  const variables: Record<string, string> = {
+    ...(detail?.variables ?? {}),
+  };
+  if (detail?.secretMask) variables.api_key = detail.secretMask;
+  return variables;
+};
+
+const isMaskedSecret = (value: string | undefined): boolean =>
+  typeof value === "string" && value.includes("*");
+
+const splitAiVariables = (
+  variables: Record<string, string>
+): { variables: Record<string, string>; apiKey?: string } => {
+  const nonSecret: Record<string, string> = {};
+  let apiKey: string | undefined;
+  for (const [key, value] of Object.entries(variables || {})) {
+    if (typeof value !== "string") continue;
+    if (isSecretVariableKey(key)) {
+      if (key.toLowerCase() === "api_key" && value.trim() && !isMaskedSecret(value)) {
+        apiKey = value.trim();
+      }
+      continue;
+    }
+    nonSecret[key] = value;
+  }
+  return { variables: nonSecret, apiKey };
+};
+
+const persistAiProvider = async (
+  provider: TYPE_PROVIDER,
+  variables: Record<string, string>
+): Promise<ProviderSummary | null> => {
+  const providerId = provider.id;
+  if (!providerId || !provider.curl?.trim()) return null;
+  try {
+    const extracted = templateFromCurl(provider.curl, {
+      responseContentPath: provider.responseContentPath ?? null,
+      streaming: provider.streaming === true,
+      scrubSecrets: true,
+    });
+    const split = splitAiVariables(variables);
+    const apiKey = split.apiKey ?? extracted.apiKey;
+    return await providerSave({
+      id: providerId,
+      kind: "ai",
+      name: provider.name || providerId,
+      template: extracted.template,
+      variables: split.variables,
+      supportsImages:
+        provider.supportsImages ?? provider.curl.includes("{{IMAGE}}"),
+      streaming: provider.streaming === true,
+      ...(apiKey ? { apiKey } : {}),
+    });
+  } catch (error) {
+    console.warn("Could not persist AI provider", providerId, error);
+    return null;
   }
 };
 
@@ -205,6 +315,49 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     syncShortcuts();
   }, []);
 
+  // Read AI providers + the selected AI provider/variables from Rust.
+  const loadAiStateFromRust = async () => {
+    try {
+      const rows = (await providerList()).filter((row) => row.kind === "ai");
+      const details = (
+        await Promise.all(rows.map((row) => providerGet(row.id)))
+      ).filter((detail): detail is ProviderDetail => detail !== null);
+      const custom = details
+        .filter(
+          (detail) => !AI_PROVIDERS.some((builtIn) => builtIn.id === detail.id)
+        )
+        .map(detailToAiProvider);
+      setCustomAiProviders(custom);
+
+      const savedAiId = parseSelectedProviderId(
+        getSetting<unknown>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "")
+      );
+      const known = rustKnownProviders(
+        [...AI_PROVIDERS, ...custom],
+        getKnownProviderIds().ai
+      );
+      const resolved = resolveSavedAiSelection(
+        { provider: savedAiId, variables: {} },
+        known
+      );
+      if (resolved.changed) {
+        void setSetting(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "");
+      }
+      const selectedId = resolved.selection.provider;
+      const detail = details.find((row) => row.id === selectedId);
+      setSelectedAIProvider({
+        provider: selectedId,
+        variables: detail
+          ? detailVariables(detail)
+          : selectedId
+            ? getProviderVariables("ai", selectedId)
+            : {},
+      });
+    } catch (error) {
+      console.warn("Could not load AI providers from Rust", error);
+    }
+  };
+
   // Function to load Rust-backed settings and local cosmetic prefs.
   const loadData = () => {
     setSystemPromptState(
@@ -218,13 +371,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       })
     );
 
-    // Load custom AI providers
-    const savedAi = safeLocalStorage.getItem(STORAGE_KEYS.CUSTOM_AI_PROVIDERS);
-    let aiList: TYPE_PROVIDER[] = [];
-    if (savedAi) {
-      aiList = validateAndProcessCurlProviders(savedAi, "AI");
-    }
-    setCustomAiProviders(aiList);
+    // Load AI providers + selected provider from the Rust provider store.
+    // Legacy localStorage providers are imported once before this runs.
+    void loadAiStateFromRust();
     setVisionOverrides(getVisionOverrides());
 
     // Load custom STT providers
@@ -236,35 +385,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       sttList = validateAndProcessCurlProviders(savedStt, "STT");
     }
     setCustomSttProviders(sttList);
-
-    // Load selected AI provider. Rust stores only the id string; variables
-    // live in the separate ai_provider_variables map. Resolve against the
-    // freshly loaded list PLUS ids known in the Rust provider store: an import
-    // via provider_import_legacy emits settings-changed "*" before the
-    // dashboard mirrors the new provider into localStorage, so treating it as
-    // unknown would wipe the freshly imported selection and variables.
-    const savedAiId = parseSelectedProviderId(
-      getSetting<unknown>(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "")
-    );
-    const savedAiSelection = {
-      provider: savedAiId,
-      variables: savedAiId ? getProviderVariables("ai", savedAiId) : {},
-    };
-    const resolvedAi = resolveSavedAiSelection(
-      savedAiSelection,
-      rustKnownProviders(
-        [...AI_PROVIDERS, ...aiList],
-        getKnownProviderIds().ai
-      )
-    );
-    setSelectedAIProvider(resolvedAi.selection);
-    if (resolvedAi.changed) {
-      if (savedAiId) removeProviderVariables("ai", savedAiId);
-      void setSetting(
-        SETTINGS_KEYS.SELECTED_AI_PROVIDER,
-        resolvedAi.selection.provider || ""
-      );
-    }
 
     const savedSttId = parseSelectedProviderId(
       getSetting<unknown>(SETTINGS_KEYS.SELECTED_STT_PROVIDER, "")
@@ -351,11 +471,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const loadDataRef = useRef(loadData);
   loadDataRef.current = loadData;
 
-  // Load data on mount; resync once the boot import has populated the cache.
-  // Refresh known Rust provider ids before loadData so a provider imported
-  // into Rust is never treated as deleted by localStorage-only resolution.
+  // Load data on mount; first import legacy AI provider state into Rust
+  // (verify-before-delete inside importLegacyAiState), then refresh the
+  // settings snapshot and known provider ids before loadData.
   useEffect(() => {
-    void refreshSettings()
+    void importLegacyAiState()
+      .catch((error) => console.warn("Legacy AI import failed", error))
+      .then(() => refreshSettings())
       .then(refreshKnownProviderIds)
       .then(loadData);
     return subscribeSettingsChanged(() => loadDataRef.current());
@@ -503,22 +625,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    if (selectedAIProvider.provider) {
-      setProviderVariables("ai", selectedAIProvider.provider, selectedAIProvider.variables);
-    }
     const nextVariables =
-      provider !== selectedAIProvider.provider && Object.keys(variables).length === 0
+      provider !== selectedAIProvider.provider &&
+      Object.keys(variables).length === 0
         ? getProviderVariables("ai", provider)
         : variables;
-    if (provider) {
-      setProviderVariables("ai", provider, nextVariables);
-    } else {
-      // Deleting the selected provider must not leave its id behind in
-      // storage (otherwise the next loadData resurrects the dead selection).
+    if (!provider) {
       void setSetting(SETTINGS_KEYS.SELECTED_AI_PROVIDER, "");
+    } else {
+      void setSetting(SETTINGS_KEYS.SELECTED_AI_PROVIDER, provider);
     }
 
-    // Update supportsImages immediately when provider changes
     const selectedProvider = allAiProviders.find((p) => p.id === provider);
     setSupportsImages(
       resolveProviderVisionSupport(
@@ -527,11 +644,33 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         visionOverrides
       )
     );
-
     setSelectedAIProvider({
       provider,
       variables: nextVariables,
     });
+
+    if (!provider || !selectedProvider) return;
+
+    if (Object.keys(nextVariables).length > 0) {
+      // Persisting the provider stores non-secret variables in SQLite and a
+      // typed/replaced key in the OS keychain (never localStorage/DOM).
+      void persistAiProvider(selectedProvider, nextVariables);
+      return;
+    }
+
+    // Selecting a provider with no variables in hand: fetch the secret-free
+    // row variables from Rust and merge them in WITHOUT overwriting the stored
+    // variables with an empty map.
+    void providerGet(provider)
+      .then((detail) => {
+        if (!detail) return;
+        setSelectedAIProvider((prev) =>
+          prev.provider === provider
+            ? { provider, variables: detailVariables(detail) }
+            : prev
+        );
+      })
+      .catch(() => undefined);
   };
 
   // Setter for selected STT with validation
@@ -589,18 +728,28 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           },
           "ai"
         );
-        const ok = updateCustomAiProvider(providerId, rebuilt);
-        if (ok) loadData();
-        return ok;
+        const nextProvider: TYPE_PROVIDER = {
+          ...provider,
+          ...rebuilt,
+          id: providerId,
+          isCustom: true,
+        };
+        void persistAiProvider(nextProvider, selectedAIProvider.variables).then(
+          () => loadAiStateFromRust()
+        );
+        return true;
       }
       if (supported && !(provider.curl ?? "").includes("{{IMAGE}}")) {
         return false;
       }
-      const ok = updateCustomAiProvider(providerId, {
+      const nextProvider: TYPE_PROVIDER = {
+        ...provider,
         supportsImages: supported,
-      });
-      if (ok) loadData();
-      return ok;
+      };
+      void persistAiProvider(nextProvider, selectedAIProvider.variables).then(
+        () => loadAiStateFromRust()
+      );
+      return true;
     }
     const model = providerModelValue(provider, selectedAIProvider.variables);
     const next = setVisionOverride(providerId, model, supported);

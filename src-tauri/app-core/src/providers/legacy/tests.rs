@@ -305,6 +305,210 @@ async fn malformed_legacy_import_never_leaks_a_fake_secret_or_fails() {
 }
 
 #[tokio::test]
+async fn legacy_import_does_not_mark_complete_on_skips_or_needs_reentry() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let bad_providers = serde_json::json!([
+        {"id": "bad", "curl": "curl -d '{broken json'", "streaming": false}
+    ])
+    .to_string();
+    let report = import_legacy_ai(&pool, &store, &import(&bad_providers, "{}", ""))
+        .await
+        .unwrap();
+    assert!(!report.already_imported);
+    assert_eq!(report.skipped, vec!["bad".to_string()]);
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+
+    let good_providers = serde_json::json!([
+        {"id": "good", "curl": r#"curl https://api.example.com/v1/chat/completions -H "Authorization: Bearer {{API_KEY}}" -d '{"model":"m"}'"#, "streaming": false}
+    ])
+    .to_string();
+    let good_variables = serde_json::json!({
+        "good": {"API_KEY": "good-key-abcd"}
+    })
+    .to_string();
+    let retry = import_legacy_ai(
+        &pool,
+        &store,
+        &import(&good_providers, &good_variables, ""),
+    )
+    .await
+    .unwrap();
+    assert!(retry.skipped.is_empty());
+    assert!(retry.imported.contains(&"good".to_string()));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 1);
+    cleanup(pool, path).await;
+
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let ambiguous = serde_json::json!([
+        {"id": "p-ambiguous", "curl": r#"curl https://api.two.example/v1 -H "Authorization: Bearer first-secret-abcd" -H "x-api-key: second-secret-wxyz" -d '{"model":"m"}'"#}
+    ])
+    .to_string();
+    let ambiguous_report =
+        import_legacy_ai(&pool, &store, &import(&ambiguous, "{}", ""))
+            .await
+            .unwrap();
+    assert!(ambiguous_report
+        .needs_reentry
+        .contains(&"p-ambiguous".to_string()));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn legacy_import_migrates_builtin_variables_and_secret_to_keychain() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let key = "builtin-legacy-key-1234";
+    let variables = serde_json::json!({
+        "openai": {"api_key": key, "model": "gpt-4o-legacy"}
+    })
+    .to_string();
+    let report = import_legacy_ai(&pool, &store, &import("[]", &variables, "openai"))
+        .await
+        .unwrap();
+    assert!(report.imported.contains(&"openai".to_string()));
+    assert!(report.skipped.is_empty());
+    assert!(report.needs_reentry.is_empty());
+
+    let detail = get_provider(&pool, &store, "openai")
+        .await
+        .unwrap()
+        .expect("built-in provider row imported");
+    assert!(detail.summary.has_secret);
+    assert!(!detail.summary.needs_reentry);
+    assert_eq!(
+        detail.variables.get("model").map(String::as_str),
+        Some("gpt-4o-legacy")
+    );
+    assert!(!detail.variables.contains_key("api_key"));
+    let template_wire = serde_json::to_string(&detail.template).unwrap();
+    assert!(template_wire.contains("{{API_KEY}}"));
+    assert!(!template_wire.contains(key));
+    assert!(!all_persisted_text(&pool).await.contains(key));
+    let snapshot = crate::db::settings::settings_snapshot(&pool).await.unwrap();
+    assert!(!serde_json::to_string(&snapshot).unwrap().contains(key));
+    cleanup(pool, path).await;
+}
+
+#[test]
+fn scrub_template_secrets_covers_url_userinfo_query_headers_and_body() {
+    let curl = r#"curl "https://user:userinfo-secret@api.example.com/v1/chat/completions?key=query-secret&x=1" -H "Content-Type: application/json" -H "X-Credential: header-secret" -d '{"api_key":"body-secret","model":"m","messages":[]}'"#;
+    let mut template = parse_curl(curl).unwrap();
+    let found = scrub_template_secrets(&mut template);
+    let wire = serde_json::to_string(&template).unwrap();
+    for secret in [
+        "userinfo-secret",
+        "query-secret",
+        "header-secret",
+        "body-secret",
+    ] {
+        assert!(!wire.contains(secret), "template leaked {secret}: {wire}");
+    }
+    assert!(found.iter().any(|value| value == "query-secret"));
+    assert!(found.iter().any(|value| value == "header-secret"));
+    assert!(found.iter().any(|value| value == "body-secret"));
+    assert!(template.url.contains("key={{API_KEY}}"));
+    assert!(!template.url.contains("userinfo-secret@"));
+    assert_eq!(
+        template.headers.get("X-Credential").map(String::as_str),
+        Some("{{API_KEY}}")
+    );
+    assert_eq!(
+        template.body.as_ref().unwrap()["api_key"].as_str(),
+        Some("{{API_KEY}}")
+    );
+}
+
+#[tokio::test]
+async fn legacy_retry_preserves_user_replaced_keys_and_converges() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let legacy_key = "legacy-old-key";
+    let user_fixed_key = "user-new-key";
+    let needs_fixed_key = "needs-fixed-key";
+    let final_key = "final-new-provider-key";
+
+    let providers = serde_json::json!([
+        {"id": "p-fixed", "curl": format!("curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {legacy_key}\" -d '{{\"model\":\"m\"}}'")},
+        {"id": "p-needs", "curl": "curl https://api.needs.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"},
+        {"id": "p-bad", "curl": "curl -d '{broken json'"}
+    ])
+    .to_string();
+    let variables = serde_json::json!({
+        "p-bad": {"API_KEY": final_key}
+    })
+    .to_string();
+
+    let first = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert!(first.skipped.contains(&"p-bad".to_string()));
+    assert!(first.needs_reentry.contains(&"p-needs".to_string()));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+
+    // Simulate the user fixing both imported providers through provider_save.
+    for (id, key) in [
+        ("p-fixed", user_fixed_key),
+        ("p-needs", needs_fixed_key),
+    ] {
+        let template = parse_curl(&format!(
+            "curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {{{{API_KEY}}}}\" -d '{{\"model\":\"m\"}}'"
+        ))
+        .unwrap();
+        let input = providers::ProviderSaveInput {
+            id: id.to_string(),
+            kind: "ai".to_string(),
+            name: id.to_string(),
+            template: Some(template),
+            variables: BTreeMap::new(),
+            supports_images: None,
+            streaming: false,
+            api_key: Some(key.to_string()),
+        };
+        providers::save_provider(&pool, &store, input)
+            .await
+            .unwrap();
+    }
+
+    // Retry while p-bad is still corrupt: fixed rows are skipped (keys kept),
+    // no needs-reentry is reported for them, and the marker stays incomplete.
+    let retry = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert_eq!(retry.skipped, vec!["p-bad".to_string()]);
+    assert!(retry.needs_reentry.is_empty(), "{:?}", retry.needs_reentry);
+    let fixed_raw = store.get(&crate::secrets::provider_secret_key("p-fixed")).unwrap().unwrap();
+    assert!(fixed_raw.contains(user_fixed_key) && !fixed_raw.contains(legacy_key));
+    let needs_raw = store.get(&crate::secrets::provider_secret_key("p-needs")).unwrap().unwrap();
+    assert!(needs_raw.contains(needs_fixed_key));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+
+    // Repair the corrupt entry: the retry now converges and marks complete
+    // without overwriting either user-replaced key.
+    let repaired = serde_json::json!([
+        {"id": "p-fixed", "curl": format!("curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {legacy_key}\" -d '{{\"model\":\"m\"}}'")},
+        {"id": "p-needs", "curl": "curl https://api.needs.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"},
+        {"id": "p-bad", "curl": "curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"}
+    ])
+    .to_string();
+    let done = import_legacy_ai(&pool, &store, &import(&repaired, &variables, ""))
+        .await
+        .unwrap();
+    assert!(done.skipped.is_empty());
+    assert!(done.needs_reentry.is_empty());
+    assert_eq!(read_import_version(&pool).await.unwrap(), 1);
+    let fixed_raw2 = store.get(&crate::secrets::provider_secret_key("p-fixed")).unwrap().unwrap();
+    assert!(fixed_raw2.contains(user_fixed_key) && !fixed_raw2.contains(legacy_key));
+    let needs_raw2 = store.get(&crate::secrets::provider_secret_key("p-needs")).unwrap().unwrap();
+    assert!(needs_raw2.contains(needs_fixed_key));
+    let bad_raw = store.get(&crate::secrets::provider_secret_key("p-bad")).unwrap().unwrap();
+    assert!(bad_raw.contains(final_key));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
 async fn legacy_import_scrubs_url_query_and_unknown_header_secrets() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
