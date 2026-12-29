@@ -124,16 +124,17 @@ fn get_app_version() -> String {
 pub(crate) fn teardown_stt_streaming_sessions(app: &tauri::AppHandle) {
     let state = app.state::<AudioState>();
     let streaming = std::sync::Arc::clone(&state.stt_streaming);
-    if let Ok(mut sessions) = streaming.lock() {
-        for channel in ["system", "microphone"] {
-            if let Some(session) = sessions.remove(channel) {
-                session.engine.task.abort();
-                session.forwarder.abort();
-                let _ = app.emit(
-                    "stt-stream-status",
-                    serde_json::json!({ "active": false, "channel": channel }),
-                );
-            }
+    let Ok(mut sessions) = streaming.lock() else {
+        return;
+    };
+    for channel in ["system", "microphone"] {
+        if let Some(session) = sessions.remove(channel) {
+            session.engine.task.abort();
+            session.forwarder.abort();
+            let _ = app.emit(
+                "stt-stream-status",
+                serde_json::json!({ "active": false, "channel": channel }),
+            );
         }
     }
 }
