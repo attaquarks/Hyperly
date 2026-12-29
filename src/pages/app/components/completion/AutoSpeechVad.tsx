@@ -2,7 +2,7 @@ import { UseCompletionReturn } from "@/types";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useMicSttStream } from "@/hooks/useMicSttStream";
 import { useApp } from "@/contexts";
-import { resolveSttStreamConfig, STREAMING_STT_PROVIDER_IDS } from "@/lib/byok";
+import { isSttStreamingReady, STREAMING_STT_PROVIDER_IDS } from "@/lib/byok";
 import { useEffect, useRef, useState } from "react";
 import { captureOwnership } from "@/lib/capture-owner";
 
@@ -61,15 +61,15 @@ export const AutoSpeechVAD = ({
     ((provider.customStt?.streaming?.enabled === true) ||
       (!!provider.byok && provider.streaming === true) ||
       STREAMING_STT_PROVIDER_IDS.includes(provider.id ?? ""));
-  const streamConfig = streamingProvider
-    ? resolveSttStreamConfig(provider, selectedSttProvider?.variables)
-    : null;
+  const streamReady = streamingProvider
+    ? isSttStreamingReady(provider, selectedSttProvider?.variables)
+    : false;
 
   // A streaming provider with an incomplete configuration (missing key,
   // legacy batch-only model, unresolved language) has NO batch endpoint, so
   // the hold must fail loudly instead of silently transcribing nothing.
   useEffect(() => {
-    if (!streamingProvider || streamConfig) return;
+    if (!streamingProvider || streamReady) return;
     setState((prev: any) => ({
       ...prev,
       error:
@@ -78,7 +78,7 @@ export const AutoSpeechVAD = ({
         `Check the API key, model and language in Settings. Batch ` +
         `transcription is disabled for this provider.`,
     }));
-  }, [streamingProvider, streamConfig, provider?.name, setState]);
+  }, [streamingProvider, streamReady, provider?.name, setState]);
 
   // Everything finalized during one hold, joined in order on release.
   const bufferRef = useRef<string[]>([]);
@@ -111,7 +111,7 @@ export const AutoSpeechVAD = ({
   };
 
   const stream = useMicSttStream({
-    config: streamConfig,
+    providerId: provider?.id ?? null,
     // Keep the session alive across the release grace window so the final
     // transcript requested by commit() can actually arrive.
     enabled: streamingProvider && (enableVAD || releasePending),

@@ -16,6 +16,7 @@ import {
   providerDelete,
   providerGet,
   settingsGetAll,
+  settingsSet,
 } from "../helpers/rust.ts";
 import {
   configureSttStreaming,
@@ -69,9 +70,12 @@ describe("STT service (STT01/H01)", () => {
   const server = new MockProviderServer();
   const savedProviderId = uniqueId("e2e-stt-saved");
   const legacyProviderId = uniqueId("e2e-stt-legacy");
+  let originalSelectedStt: unknown;
   before(async () => {
     await focusMainWindow();
     await server.start();
+    originalSelectedStt = (await settingsGetAll()).values
+      .curl_selected_stt_provider;
     try {
       await sttClearLegacyImportMarker();
     } catch {
@@ -91,6 +95,13 @@ describe("STT service (STT01/H01)", () => {
       } catch {
         // Best-effort cleanup.
       }
+    }
+    try {
+      if (originalSelectedStt !== undefined) {
+        await settingsSet("curl_selected_stt_provider", originalSelectedStt);
+      }
+    } catch {
+      // Best-effort cleanup.
     }
     try {
       await sttClearLegacyImportMarker();
@@ -366,11 +377,17 @@ describe("STT service (STT01/H01)", () => {
         },
       },
     ];
-    const payload = { customSpeechProviders: JSON.stringify(providers) };
+    const payload = {
+      customSpeechProviders: JSON.stringify(providers),
+      selectedSttProvider: legacyProviderId,
+    };
 
     const first = await sttImportLegacy(payload);
     expect(first.alreadyImported).toBe(false);
     expect(first.imported).toContain(legacyProviderId);
+    expect(
+      (await settingsGetAll()).values.curl_selected_stt_provider
+    ).toBe(legacyProviderId);
 
     const second = await sttImportLegacy(payload);
     expect(second.alreadyImported).toBe(true);
@@ -403,7 +420,6 @@ describe("STT service (STT01/H01)", () => {
 
     const badChannel = await rejectionMessage(
       configureSttStreaming({
-        config: null,
         channel: "bogus",
         providerId: null,
         variables: null,
@@ -414,7 +430,6 @@ describe("STT service (STT01/H01)", () => {
 
     const nonStreaming = await rejectionMessage(
       configureSttStreaming({
-        config: null,
         channel: "system",
         providerId: "groq",
         variables: { model: "whisper-large-v3-turbo" },
@@ -425,7 +440,6 @@ describe("STT service (STT01/H01)", () => {
 
     const badWs = await rejectionMessage(
       configureSttStreaming({
-        config: null,
         channel: "microphone",
         providerId: "custom-provider",
         variables: null,
@@ -438,5 +452,20 @@ describe("STT service (STT01/H01)", () => {
       })
     );
     expect(badWs.toLowerCase()).toContain("localhost");
+
+    const webviewConfig = await rejectionMessage(
+      configureSttStreaming({
+        config: {
+          base_url: "wss://api.example.com/ws",
+          api_key: "should-never-be-accepted",
+          model: "stream-model",
+        },
+        channel: "system",
+        providerId: "groq",
+        variables: null,
+        draft: null,
+      })
+    );
+    expect(webviewConfig).toContain("providerId and channel only");
   });
 });

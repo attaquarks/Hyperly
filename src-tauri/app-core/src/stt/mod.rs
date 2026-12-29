@@ -55,6 +55,8 @@ impl SttResult {
 /// structured STT profiles (secrets always live in the OS credential store).
 pub const STT_BATCH_VAR_KEY: &str = "__stt_batch";
 pub const STT_STREAM_VAR_KEY: &str = "__stt_stream";
+/// UI-only capability flag persisted alongside an STT provider row.
+pub const STT_AUTO_DETECT_VAR_KEY: &str = "__stt_auto_detect_language";
 
 /// One batch transcription request accepted by `stt_transcribe_batch`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

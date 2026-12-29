@@ -2,63 +2,31 @@ import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ApiKeyInput, Button, Card, Header, Selection, TextInput } from "@/components";
 import { useApp } from "@/contexts";
+import { providerCopySecret } from "@/lib/rust/providers";
 import {
-  addCustomSttProvider,
-  updateCustomSttProvider,
-} from "@/lib/storage/stt-providers";
+  sttProviderSave,
+  sttTestBatchDraft,
+  sttTestBatchSaved,
+  sttTestStreamDraft,
+  sttTestStreamSaved,
+} from "@/lib/rust/stt";
+import {
+  buildSttProviderSaveInput,
+  DEFAULT_STT_BATCH_SETTINGS,
+  DEFAULT_STT_STREAM_SETTINGS,
+} from "@/lib/stt-profile";
 import type {
   CustomSttBatchSettings,
   CustomSttStreamSettings,
   TYPE_PROVIDER,
 } from "@/types";
+import {
+  STT_VARIABLE_KEYS,
+} from "@/config";
+import { getSttVariable } from "@/lib/stt-request";
 
-const DEFAULT_STREAMING: CustomSttStreamSettings = {
-  enabled: true,
-  url: "",
-  apiKey: "",
-  model: "",
-  authType: "header",
-  authHeader: "Authorization",
-  authPrefix: "Bearer",
-  queryParams: "",
-  extraHeaders: "",
-  audioEncoding: "pcm_s16le",
-  sampleRate: 16000,
-  frameType: "binary",
-  audioTemplate: '{"audio":"{{AUDIO_BASE64}}"}',
-  initMessage: "",
-  initAfterMarker: "",
-  startMessage: "",
-  commitMessage: "",
-  waitForReady: false,
-  readyMarker: "setupComplete",
-  partialAccumulate: false,
-  partialEventField: "event",
-  partialEventValue: "",
-  partialTextPath: "",
-  finalEventField: "event",
-  finalEventValue: "",
-  finalTextPath: "text",
-  errorTextPath: "",
-};
-
-const DEFAULT_BATCH: CustomSttBatchSettings = {
-  enabled: false,
-  url: "",
-  apiKey: "",
-  model: "",
-  authType: "header",
-  authHeader: "Authorization",
-  authPrefix: "Bearer",
-  queryParams: "",
-  extraHeaders: "",
-  bodyType: "multipart",
-  audioField: "file",
-  extraFields: "",
-  jsonTemplate: '{"model":"{{MODEL}}","audio":"{{AUDIO_BASE64}}"}',
-  responseType: "text",
-  responseTextPath: "text",
-};
+const DEFAULT_STREAMING = DEFAULT_STT_STREAM_SETTINGS;
+const DEFAULT_BATCH = DEFAULT_STT_BATCH_SETTINGS;
 
 type TestState = { ok: boolean; message: string } | null;
 
@@ -87,10 +55,19 @@ const CustomSttForm = ({
   const savedStreaming = editing?.customStt?.streaming;
   const savedBatch = editing?.customStt?.batch;
   const legacyByok = editing?.byok;
+  const storedKeyMask =
+    editingId && editing?.hasSecret
+      ? editing.secretMask || "**********"
+      : "";
+  const getStoredSecret = (): (() => Promise<boolean>) | undefined =>
+    editingId && editing?.hasSecret
+      ? () => providerCopySecret(editingId)
+      : undefined;
 
   const [name, setName] = useState(editing?.name ?? "");
   const [streamingEnabled, setStreamingEnabled] = useState(
-    savedStreaming?.enabled ?? (legacyByok ? editing?.streaming !== false : true)
+    savedStreaming?.enabled ??
+      (legacyByok ? editing?.streaming !== false : !editing)
   );
   const [batchEnabled, setBatchEnabled] = useState(savedBatch?.enabled ?? false);
   const [streaming, setStreaming] = useState<CustomSttStreamSettings>({
@@ -136,34 +113,61 @@ const CustomSttForm = ({
   const updateBatch = (patch: Partial<CustomSttBatchSettings>) =>
     setBatch((prev) => ({ ...prev, ...patch }));
 
-  const buildStreamConfigForBackend = () => {
-    const { enabled: _enabled, apiKey, model, ...wire } = streaming;
-    return {
-      base_url: streaming.url.trim(),
-      api_key: apiKey.trim(),
-      model: model.trim(),
-      protocol: "custom",
-      language: null,
-      custom: wire,
-    };
-  };
+  const buildStreamDraftForBackend = () => ({
+    providerId: editingId ?? undefined,
+    protocol: "custom",
+    baseUrl: streaming.url.trim(),
+    ...(streaming.apiKey.trim() ? { apiKey: streaming.apiKey.trim() } : {}),
+    model: streaming.model.trim(),
+    language:
+      getSttVariable(editing?.sttVariables, STT_VARIABLE_KEYS.languageMode) ===
+      "single"
+        ? getSttVariable(editing?.sttVariables, STT_VARIABLE_KEYS.language)
+        : undefined,
+    custom: {
+      authType: streaming.authType,
+      authHeader: streaming.authHeader,
+      authPrefix: streaming.authPrefix,
+      queryParams: streaming.queryParams,
+      extraHeaders: streaming.extraHeaders,
+      audioEncoding: streaming.audioEncoding,
+      sampleRate: streaming.sampleRate,
+      frameType: streaming.frameType,
+      audioTemplate: streaming.audioTemplate,
+      initMessage: streaming.initMessage,
+      initAfterMarker: streaming.initAfterMarker,
+      startMessage: streaming.startMessage,
+      commitMessage: streaming.commitMessage,
+      waitForReady: streaming.waitForReady,
+      readyMarker: streaming.readyMarker,
+      partialAccumulate: streaming.partialAccumulate,
+      partialEventField: streaming.partialEventField,
+      partialEventValue: streaming.partialEventValue,
+      partialTextPath: streaming.partialTextPath,
+      finalEventField: streaming.finalEventField,
+      finalEventValue: streaming.finalEventValue,
+      finalTextPath: streaming.finalTextPath,
+      errorTextPath: streaming.errorTextPath,
+    },
+  });
 
   const testStreaming = async () => {
     setTestingStream(true);
     setStreamResult(null);
     try {
-      const outcome = await invoke<{
-        text: string;
-        latencyMs: number;
-        partials: number;
-      }>("custom_stt_stream_test", {
-        config: buildStreamConfigForBackend(),
-      });
+      const canUseSavedStream = Boolean(
+        editingId &&
+          savedStreaming?.enabled &&
+          !streaming.apiKey.trim() &&
+          streaming.url.trim() === savedStreaming.url.trim() &&
+          streaming.model.trim() === savedStreaming.model.trim()
+      );
+      const outcome = canUseSavedStream
+        ? await sttTestStreamSaved(editingId as string)
+        : await sttTestStreamDraft(buildStreamDraftForBackend());
       setStreamResult({
-        ok: true,
-        message: `✓ ${outcome.text} (${outcome.latencyMs} ms${
-          outcome.partials ? `, ${outcome.partials} partials` : ""
-        })`,
+        ok: outcome.supported,
+        message: `${outcome.supported ? "✓" : "✗"} ${outcome.message}`,
       });
     } catch (error) {
       setStreamResult({
@@ -181,14 +185,51 @@ const CustomSttForm = ({
     setTestingBatch(true);
     setBatchResult(null);
     try {
-      const outcome = await invoke<{ text: string; latencyMs: number }>(
-        "custom_stt_batch_test",
-        { config: batch, language: null }
+      const sampleBase64 = await invoke<string>("stt_test_sample_base64");
+      const canUseSavedBatch = Boolean(
+        editingId &&
+          savedBatch?.enabled &&
+          !batch.apiKey.trim() &&
+          batch.url.trim() === savedBatch.url.trim() &&
+          batch.model.trim() === savedBatch.model.trim()
       );
-      setBatchResult({
-        ok: true,
-        message: `✓ ${outcome.text} (${outcome.latencyMs} ms)`,
-      });
+      const outcome = canUseSavedBatch
+        ? await sttTestBatchSaved(editingId as string, sampleBase64, "sample.wav")
+        : await sttTestBatchDraft({
+              profile: {
+                url: batch.url.trim(),
+                ...(batch.apiKey.trim() ? { apiKey: batch.apiKey.trim() } : {}),
+                model: batch.model.trim(),
+                authType: batch.authType,
+                authHeader: batch.authHeader,
+                authPrefix: batch.authPrefix,
+                queryParams: batch.queryParams,
+                extraHeaders: batch.extraHeaders,
+                bodyType: batch.bodyType,
+                audioField: batch.audioField,
+                extraFields: batch.extraFields,
+                jsonTemplate: batch.jsonTemplate,
+                responseType: batch.responseType,
+                responseTextPath: batch.responseTextPath,
+              },
+              audioBase64: sampleBase64,
+              fileName: "sample.wav",
+            });
+      if (outcome.result.status === "ok") {
+        setBatchResult({
+          ok: true,
+          message: `✓ ${outcome.result.text} (${outcome.latencyMs} ms)`,
+        });
+      } else {
+        setBatchResult({
+          ok: false,
+          message: `✗ ${
+            outcome.result.status === "error"
+              ? outcome.result.message
+              : "Empty transcription"
+          }`,
+        });
+      }
     } catch (error) {
       setBatchResult({
         ok: false,
@@ -201,7 +242,7 @@ const CustomSttForm = ({
     }
   };
 
-  const save = () => {
+  const save = async () => {
     setSaveError("");
     if (!name.trim()) {
       setSaveError("Provider name is required.");
@@ -220,6 +261,9 @@ const CustomSttForm = ({
       return;
     }
     const record: TYPE_PROVIDER = {
+      id:
+        editingId ??
+        `custom-stt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       name: name.trim(),
       isCustom: true,
       curl: "",
@@ -233,11 +277,16 @@ const CustomSttForm = ({
         batch: batchEnabled ? { ...batch, enabled: true } : undefined,
       },
     };
-    const saved = editingId
-      ? updateCustomSttProvider(editingId, record)
-      : addCustomSttProvider(record);
-    if (!saved) {
-      setSaveError("Could not save the provider — try again.");
+    try {
+      await sttProviderSave(
+        buildSttProviderSaveInput(record, editing?.sttVariables ?? {})
+      );
+    } catch (error) {
+      setSaveError(
+        `Could not save the provider — ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
       return;
     }
     loadData();
@@ -315,9 +364,21 @@ const CustomSttForm = ({
             </Field>
             <Field label="API key">
               <ApiKeyInput
-                placeholder="API key (optional for localhost / no-auth)"
+                placeholder={
+                  editingId && editing?.hasSecret && !streaming.apiKey
+                    ? storedKeyMask
+                    : "API key (optional for localhost / no-auth)"
+                }
                 value={streaming.apiKey}
                 onChange={(apiKey) => updateStreaming({ apiKey })}
+                hideReveal={Boolean(
+                  editingId && editing?.hasSecret && !streaming.apiKey
+                )}
+                onCopy={
+                  editingId && editing?.hasSecret && !streaming.apiKey
+                    ? getStoredSecret()
+                    : undefined
+                }
               />
             </Field>
             <Field label="Model">
@@ -578,9 +639,21 @@ const CustomSttForm = ({
             </Field>
             <Field label="API key">
               <ApiKeyInput
-                placeholder="API key (optional for localhost / no-auth)"
+                placeholder={
+                  editingId && editing?.hasSecret && !batch.apiKey
+                    ? storedKeyMask
+                    : "API key (optional for localhost / no-auth)"
+                }
                 value={batch.apiKey}
                 onChange={(apiKey) => updateBatch({ apiKey })}
+                hideReveal={Boolean(
+                  editingId && editing?.hasSecret && !batch.apiKey
+                )}
+                onCopy={
+                  editingId && editing?.hasSecret && !batch.apiKey
+                    ? getStoredSecret()
+                    : undefined
+                }
               />
             </Field>
             <Field label="Model">
@@ -747,7 +820,7 @@ const CustomSttForm = ({
       )}
 
       <div className="flex items-center gap-2">
-        <Button className="text-xs" onClick={save}>
+        <Button className="text-xs" onClick={() => void save()}>
           {editing ? "Update provider" : "Save provider"}
         </Button>
       </div>

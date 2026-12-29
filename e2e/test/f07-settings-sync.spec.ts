@@ -77,14 +77,6 @@ const selectedValue = async (key: string): Promise<unknown> => {
   return snapshot.values[key];
 };
 
-const variablesMap = async (key: string): Promise<ProviderVariables> => {
-  const snapshot = await settingsGetAll();
-  const value = snapshot.values[key];
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as ProviderVariables)
-    : {};
-};
-
 describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
   const originals: Record<string, unknown> = {};
 
@@ -244,6 +236,17 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     const uniqueModel = uniqueId("e2e-model");
     const uniqueAiSecret = uniqueId("e2e-ai-secret");
     const uniqueSttSecret = uniqueId("e2e-stt-secret");
+    const sttRowModel = async (id: string): Promise<string> => {
+      const detail = await providerGet(id);
+      const raw =
+        detail?.variables?.__stt_stream ?? detail?.variables?.__stt_batch;
+      if (typeof raw !== "string" || !raw.trim()) return "";
+      try {
+        return String((JSON.parse(raw) as { model?: unknown }).model ?? "");
+      } catch {
+        return "";
+      }
+    };
 
     const assertSecretNotPersisted = async (secret: string): Promise<void> => {
       await browser.pause(250);
@@ -332,21 +335,35 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     await sttModelOption.waitForExist({ timeout: 10_000 });
     await sttModelOption.click();
     await browser.waitUntil(
-      async () =>
-        (await variablesMap("stt_provider_variables"))[targetStt]?.model ===
-        targetSttModelId,
+      async () => (await sttRowModel(targetStt)) === targetSttModelId,
       {
         timeout: 15_000,
-        timeoutMsg: "non-secret STT provider variables did not persist to Rust settings",
+        timeoutMsg:
+          "non-secret STT provider profile did not persist to the Rust provider row",
       }
     );
 
-    // Type an STT key through the UI: it must never be persisted either.
+    // Type an STT key through the UI: it must never be persisted in settings,
+    // localStorage, or the provider row (only the OS keychain holds it).
     const sttKeyInput = await $("#stt-providers input[type='password']");
     await sttKeyInput.waitForExist({ timeout: 15_000 });
     await sttKeyInput.setValue(uniqueSttSecret);
     expect(await sttKeyInput.getValue()).toBe(uniqueSttSecret);
     await assertSecretNotPersisted(uniqueSttSecret);
+    await browser.waitUntil(
+      async () => {
+        const detail = await providerGet(targetStt);
+        return Boolean(
+          detail?.hasSecret &&
+            (detail.secretMask ?? "").includes("*") &&
+            !JSON.stringify(detail).includes(uniqueSttSecret)
+        );
+      },
+      {
+        timeout: 15_000,
+        timeoutMsg: "STT key did not move to the keychain as a masked secret",
+      }
+    );
 
     // Rust F06 validates these keys as STRING ids, never {provider, variables}.
     const persisted = await settingsGetAll();
@@ -354,10 +371,14 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     expect(persisted.values.curl_selected_ai_provider).toBe(targetAi);
     expect(typeof persisted.values.curl_selected_stt_provider).toBe("string");
     expect(persisted.values.curl_selected_stt_provider).toBe(targetStt);
-    const persistedSttVars = await variablesMap("stt_provider_variables");
-    expect(Object.keys(persistedSttVars[targetStt] ?? {})).not.toContain(
+    const persistedSttRow = await providerGet(targetStt);
+    expect(persistedSttRow?.hasSecret).toBe(true);
+    expect(persistedSttRow?.secretMask ?? "").toContain("*");
+    expect(JSON.stringify(persistedSttRow)).not.toContain(uniqueSttSecret);
+    expect(Object.keys(persistedSttRow?.variables ?? {})).not.toContain(
       "api_key"
     );
+    expect(await sttRowModel(targetStt)).toBe(targetSttModelId);
     const persistedAiRow = await providerGet(targetAi);
     expect(persistedAiRow?.variables?.model).toBe(uniqueModel);
     expect(Object.keys(persistedAiRow?.variables ?? {})).not.toContain(
@@ -396,6 +417,12 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
               aiModel: aiModel?.value ?? null,
               aiKey: aiKey?.value ?? null,
               sttKey: sttKey?.value ?? null,
+              sttKeyPlaceholder: sttKey?.placeholder ?? null,
+              sttMaskedReveal: Boolean(
+                document.querySelector(
+                  "#stt-providers button[aria-label='Show API key']"
+                )
+              ),
               sttHasLabel: (
                 document.querySelector("#stt-providers")?.textContent ?? ""
               ).includes(sttLabel),
@@ -410,7 +437,10 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
           dom.aiModel === uniqueModel &&
           dom.sttModelTrigger.includes(targetSttAltModelLabel) &&
           dom.aiKey !== uniqueAiSecret &&
-          dom.sttKey !== uniqueSttSecret
+          dom.sttKey !== uniqueSttSecret &&
+          dom.sttKey === "" &&
+          String(dom.sttKeyPlaceholder ?? "").includes("*") &&
+          dom.sttMaskedReveal === false
         );
       },
       {
@@ -419,6 +449,7 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
           "selected AI/STT providers or non-secret provider variables did not survive reload",
       }
     );
+    await assertSecretNotPersisted(uniqueSttSecret);
   });
 
   it("rehydrates persisted mic consent across reload without re-prompting (R5)", async () => {

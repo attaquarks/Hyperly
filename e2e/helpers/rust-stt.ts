@@ -67,6 +67,7 @@ export interface SttProviderSaveInput {
   name: string;
   profile: SttBatchProfileInput;
   stream?: SttStreamDraft;
+  autoDetectLanguage?: boolean;
 }
 
 export interface LegacySttImport {

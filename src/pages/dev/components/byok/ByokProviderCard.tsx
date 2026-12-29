@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ApiKeyInput, Button, Card, Header, Selection, TextInput } from "@/components";
 import { useApp } from "@/contexts";
-import { providerSave } from "@/lib/rust/providers";
+import { providerCopySecret, providerSave } from "@/lib/rust/providers";
 import { providerTestDraft } from "@/lib/rust/ai";
 import { templateFromCurl } from "@/lib/rust/provider-template";
-import {
-  addCustomSttProvider,
-  updateCustomSttProvider,
-} from "@/lib/storage/stt-providers";
+import { sttProviderSave } from "@/lib/rust/stt";
+import { buildSttProviderSaveInput } from "@/lib/stt-profile";
 import type { TYPE_PROVIDER } from "@/types";
 import {
   buildByokProvider,
@@ -238,11 +236,17 @@ const ByokFormFields = ({
         return;
       }
     } else {
-      const saved = editingId
-        ? updateCustomSttProvider(editingId, record)
-        : addCustomSttProvider(record);
-      if (!saved) {
-        setSaveError("Could not save the provider — try again.");
+      try {
+        const record = buildByokProvider(form, "stt");
+        await sttProviderSave(
+          buildSttProviderSaveInput(record, editing?.sttVariables ?? {})
+        );
+      } catch (error) {
+        setSaveError(
+          `Could not save the provider: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
         return;
       }
     }
@@ -258,6 +262,11 @@ const ByokFormFields = ({
 
   const label =
     kind === "stt" ? "STT (speech-to-text)" : "AI (chat / answers)";
+  const sttKeyMasked = Boolean(
+    kind === "stt" && editingId && editing?.hasSecret && !apiKey
+  );
+  const storedSttKeyMask =
+    editing?.secretMask || "**********";
 
   return (
     <Card className="p-3 border !bg-transparent border-input/50 space-y-3">
@@ -291,7 +300,17 @@ const ByokFormFields = ({
           <label className="text-xs text-muted-foreground">
             API key (optional for local servers)
           </label>
-          <ApiKeyInput placeholder="sk-…" value={apiKey} onChange={setApiKey} />
+          <ApiKeyInput
+            placeholder={sttKeyMasked ? storedSttKeyMask : "sk-…"}
+            value={apiKey}
+            onChange={setApiKey}
+            hideReveal={sttKeyMasked}
+            onCopy={
+              sttKeyMasked && editingId
+                ? () => providerCopySecret(editingId)
+                : undefined
+            }
+          />
         </div>
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground">

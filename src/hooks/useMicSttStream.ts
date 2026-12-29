@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { MicPcmPump } from "@/lib/mic-stream";
-import type { SttStreamSessionConfig } from "@/lib/byok";
+import { configureSttStreaming } from "@/lib/rust/stt";
 
 /**
  * Shared microphone streaming transport for the Ask room.
@@ -31,8 +31,8 @@ export interface MicSttStreamEvents {
 }
 
 export interface MicSttStreamOptions extends MicSttStreamEvents {
-  /** Resolved streaming config; null means no streaming session. */
-  config: SttStreamSessionConfig | null;
+  /** Saved STT provider id; Rust resolves the profile + keychain secret. */
+  providerId: string | null;
   /** Whether the session should be open (mic on, or finalizing a release). */
   enabled: boolean;
 }
@@ -49,7 +49,7 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 export const useMicSttStream = ({
-  config,
+  providerId,
   enabled,
   onInterim,
   onFinal,
@@ -62,17 +62,7 @@ export const useMicSttStream = ({
   const callbacksRef = useRef({ onInterim, onFinal, onStatus, onError });
   callbacksRef.current = { onInterim, onFinal, onStatus, onError };
 
-  const configKey = config
-    ? [
-        config.base_url,
-        config.protocol ?? "deepgram",
-        config.model,
-        config.language ?? "",
-        config.prompt ?? "",
-        (config.keywords ?? []).join(","),
-        JSON.stringify(config.custom ?? null),
-      ].join("|")
-    : "";
+  const configKey = providerId ?? "";
 
   // Transcript events: registered once for the hook's lifetime so a config
   // change cannot strand a listener (the leak class documented in
@@ -154,29 +144,19 @@ export const useMicSttStream = ({
   // disabled path flushes the pump tail and closes only the microphone
   // channel (the system channel is independent).
   useEffect(() => {
-    if (!enabled || !config) return;
+    if (!enabled || !providerId) return;
     let disposed = false;
 
     const start = async () => {
       try {
-        await invoke("configure_stt_streaming", {
-          config: {
-            base_url: config.base_url,
-            api_key: config.api_key,
-            model: config.model,
-            protocol: config.protocol ?? "deepgram",
-            language: config.language ?? null,
-            prompt: config.prompt ?? null,
-            keywords: config.keywords ?? [],
-            custom: config.custom ?? null,
-          },
+        await configureSttStreaming({
+          providerId,
           channel: "microphone",
         });
         if (disposed) {
-          void invoke("configure_stt_streaming", {
-            config: null,
-            channel: "microphone",
-          }).catch(() => {});
+          void configureSttStreaming({ channel: "microphone" }).catch(
+            () => {}
+          );
           return;
         }
         pumpRef.current = new MicPcmPump((audioB64) =>
@@ -204,12 +184,9 @@ export const useMicSttStream = ({
       pumpRef.current = null;
       activeRef.current = false;
       setActive(false);
-      void invoke("configure_stt_streaming", {
-        config: null,
-        channel: "microphone",
-      }).catch(() => {});
+      void configureSttStreaming({ channel: "microphone" }).catch(() => {});
     };
-    // configKey captures every field of config that affects the session.
+    // providerId fully identifies the Rust-resolved session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, configKey]);
 

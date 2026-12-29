@@ -368,11 +368,12 @@ const askStream = read("src/hooks/useMicSttStream.ts");
 
 expect(
   /import \{ useMicSttStream \} from "@\/hooks\/useMicSttStream"/.test(ask) &&
-    /useMicSttStream\(\{[\s\S]*?config: streamConfig,[\s\S]*?enabled: streamingProvider && \(enableVAD \|\| releasePending\)/.test(
-      ask
-    ),
+  /useMicSttStream\(\{[\s\S]*?providerId: provider\?\.id \?\? null,[\s\S]*?enabled: streamingProvider && \(enableVAD \|\| releasePending\)/.test(
+    ask
+  ) &&
+    !/useMicSttStream\(\{[\s\S]*?config:/.test(ask),
   "AutoSpeechVad",
-  "Ask opens the shared Tauri streaming session (useMicSttStream) on provider identity"
+  "Ask opens the shared Tauri streaming session (useMicSttStream) on provider id only"
 );
 expect(
   /micStreamEnabled: streamingProvider,[\s\S]{0,220}?micStreamRequiresAec: false,/.test(
@@ -382,7 +383,10 @@ expect(
   "Ask streams raw 16 kHz frames (no loopback reference feed) and never batch-uploads"
 );
 expect(
-  /if \(!streamingProvider \|\| streamConfig\) return;/.test(ask) &&
+  /if \(!streamingProvider \|\| streamReady\) return;/.test(ask) &&
+    /isSttStreamingReady\(provider, selectedSttProvider\?\.variables\)/.test(
+      ask
+    ) &&
     /uses streaming /.test(ask) &&
     /transcription only, but its streaming configuration is incomplete\./.test(ask) &&
     /Batch /.test(ask) &&
@@ -404,9 +408,10 @@ expect(
   "Ask commits on release, keeps the session open for the final, and submits exactly once"
 );
 expect(
-  /invoke\("configure_stt_streaming", \{[\s\S]*?channel: "microphone"/.test(
+  /configureSttStreaming\(\{[\s\S]*?providerId,[\s\S]*?channel: "microphone"/.test(
     askStream
   ) &&
+    !/config:\s*\{[\s\S]{0,400}?api_key/.test(askStream) &&
     /invoke\("feed_stt_streaming_audio", \{[\s\S]*?channel: "microphone"/.test(
       askStream
     ) &&
@@ -415,7 +420,7 @@ expect(
     ) &&
     /new MicPcmPump/.test(askStream),
   "useMicSttStream",
-  "Ask uses the same channel-keyed Rust session, PCM pump, feed and commit commands as Listen"
+  "Ask uses the same channel-keyed Rust session (provider id only), PCM pump, feed and commit commands as Listen"
 );
 expect(
   /if \(\(event\.payload\.channel \?\? "system"\) !== "microphone"\) return;/.test(

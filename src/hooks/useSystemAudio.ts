@@ -9,11 +9,9 @@ import { readAecEnabled } from "@/lib/aec";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "@/contexts";
 import { fetchSTT, fetchAIResponse } from "@/lib/functions";
-import {
-  isStreamingCapableStt,
-  resolveSttStreamConfig,
-  type SttStreamSessionConfig,
-} from "@/lib/byok";
+import { isStreamingCapableStt, isSttStreamingReady } from "@/lib/byok";
+import { configureSttStreaming } from "@/lib/rust/stt";
+import { getSttVariable } from "@/lib/stt-request";
 import { captureOwnership, type CaptureToken } from "@/lib/capture-owner";
 import { SpeechBlockQueue } from "@/lib/speech-block-queue";
 import { getTranscriptStore } from "@/lib/database/transcript-adapter";
@@ -282,7 +280,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     new MicUtteranceAssembler()
   );
   const micFlushTimerRef = useRef<number | null>(null);
-  const micStreamConfigRef = useRef<SttStreamSessionConfig | null>(null);
+  const micStreamProviderIdRef = useRef<string | null>(null);
   // Fresh handle for the registered-once streaming flush path.
   const submitUtteranceRef = useRef<
     ((text: string) => Promise<void>) | null
@@ -446,10 +444,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     if (next) {
       if (
         engineActiveRef.current &&
-        micStreamConfigRef.current &&
+        micStreamProviderIdRef.current &&
         !micStreamingActiveRef.current
       ) {
-        void startMicStream(micStreamConfigRef.current);
+        void startMicStream(micStreamProviderIdRef.current);
       }
     } else if (micStreamingActiveRef.current) {
       flushMicUtterance(true);
@@ -897,26 +895,14 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     micPumpRef.current = null;
     micStreamingActiveRef.current = false;
     micIgnoreEventsUntilRef.current = Date.now() + 500;
-    void invoke("configure_stt_streaming", {
-      config: null,
-      channel: "microphone",
-    }).catch(() => {});
+    void configureSttStreaming({ channel: "microphone" }).catch(() => {});
   };
 
-  const startMicStream = async (config: SttStreamSessionConfig): Promise<void> => {
-    micStreamConfigRef.current = config;
+  const startMicStream = async (providerId: string): Promise<void> => {
+    micStreamProviderIdRef.current = providerId;
     try {
-      await invoke("configure_stt_streaming", {
-        config: {
-          base_url: config.base_url,
-          api_key: config.api_key,
-          model: config.model,
-          protocol: config.protocol ?? "deepgram",
-          language: config.language ?? null,
-          prompt: config.prompt ?? null,
-          keywords: config.keywords ?? [],
-          custom: config.custom ?? null,
-        },
+      await configureSttStreaming({
+        providerId,
         channel: "microphone",
       });
       micPumpRef.current = new MicPcmPump((audioB64) =>
@@ -975,40 +961,34 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const configureStreamingSessions = async (): Promise<void> => {
     const { selected, providers } = sttConfigRef.current;
     const streamProvider = providers.find((p) => p.id === selected.provider);
-    const streamSessionConfig = resolveSttStreamConfig(
-      streamProvider,
-      selected.variables
-    );
     const streamingSelected = isStreamingCapableStt(
       streamProvider,
       selected.variables
     );
+    const streamReady = isSttStreamingReady(
+      streamProvider,
+      selected.variables
+    );
+    const providerId = selected.provider;
     streamingProviderRef.current = streamingSelected;
     streamingActiveRef.current = false;
-    micStreamConfigRef.current = streamSessionConfig ?? null;
+    micStreamProviderIdRef.current = streamReady ? providerId : null;
 
-    if (streamSessionConfig) {
+    if (streamReady && providerId) {
       console.info(
         "[listen] starting streaming STT session:",
-        streamSessionConfig.base_url,
+        streamProvider?.name ?? providerId,
         "model=",
-        streamSessionConfig.model
+        getSttVariable(selected.variables, "model")
       );
+      let started = true;
       try {
-        await invoke("configure_stt_streaming", {
-          config: {
-            base_url: streamSessionConfig.base_url,
-            api_key: streamSessionConfig.api_key,
-            model: streamSessionConfig.model,
-            protocol: streamSessionConfig.protocol ?? "deepgram",
-            language: streamSessionConfig.language ?? null,
-            prompt: streamSessionConfig.prompt ?? null,
-            keywords: streamSessionConfig.keywords ?? [],
-            custom: streamSessionConfig.custom ?? null,
-          },
+        await configureSttStreaming({
+          providerId,
           channel: "system",
         });
       } catch (streamError) {
+        started = false;
         const message =
           streamError instanceof Error
             ? streamError.message
@@ -1019,17 +999,14 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // LIVE MIC CHANNEL: an independent session on the same provider. It
       // opens here; feeding is gated on GTCRN being confirmed active inside
       // useVoiceInput (Option A), so no audio can reach it before then.
-      if (micWithSystemRef.current) {
-        await startMicStream(streamSessionConfig);
+      if (started && micWithSystemRef.current) {
+        await startMicStream(providerId);
       }
       return;
     }
 
     // Not a streaming session: close any previous stream on both channels.
-    void invoke("configure_stt_streaming", {
-      config: null,
-      channel: "system",
-    }).catch(() => {});
+    void configureSttStreaming({ channel: "system" }).catch(() => {});
     if (micStreamingActiveRef.current) teardownMicStream();
     if (streamingSelected) {
       setError(
@@ -2862,10 +2839,10 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // resume streaming if the mic is on and a provider supports it.
           if (
             micWithSystemRef.current &&
-            micStreamConfigRef.current &&
+            micStreamProviderIdRef.current &&
             !micStreamingActiveRef.current
           ) {
-            void startMicStream(micStreamConfigRef.current);
+            void startMicStream(micStreamProviderIdRef.current);
           }
         } else if (micStreamingActiveRef.current) {
           // OPTION A: GTCRN is gone. Suspend the mic stream; do not upload the

@@ -97,7 +97,7 @@ describe("Dashboard provider configuration", () => {
     await browser.saveScreenshot(`${artifactsDir}/08-provider-blocks.png`);
   });
 
-  it("configures built-in STT models/language modes, persists keys, and shows Test connection", async () => {
+  it("configures built-in STT models/language modes, persists masked keys, and shows Test connection", async () => {
     await openAiProviderPage();
     const provider = await $("#stt-providers");
 
@@ -110,17 +110,41 @@ describe("Dashboard provider configuration", () => {
     await apiKey.setValue("e2e-deepgram-key");
     expect(await apiKey.getValue()).toBe("e2e-deepgram-key");
 
-    // Eye + copy controls exist on the API key input.
+    // Eye + copy controls exist on a freshly typed (not yet masked) input.
     expect(await $("#stt-providers button[aria-label='Show API key']").isExisting()).toBe(true);
     expect(await $("#stt-providers button[aria-label='Copy API key']").isExisting()).toBe(true);
+    await browser.waitUntil(
+      async () => {
+        const detail = await invoke<{ hasSecret?: boolean }>(
+          "provider_get",
+          { id: "deepgram-stt" }
+        );
+        return detail?.hasSecret === true;
+      },
+      {
+        timeout: 10_000,
+        timeoutMsg: "typed Deepgram key was not stored in the Rust keychain",
+      }
+    );
 
-    // Switch away and back: the API key must be restored from per-provider storage.
+    // Switch away and back: the key comes back MASKED from the Rust provider
+    // store/keychain (never revealed into the DOM), with copy through Rust.
     await chooseFromCombobox(0, "ElevenLabs");
     await browser.pause(300);
     await chooseFromCombobox(0, "Deepgram");
     await browser.pause(300);
     const restoredKey = await $("#stt-providers input[type='password']");
-    expect(await restoredKey.getValue()).toBe("e2e-deepgram-key");
+    expect(await restoredKey.getValue()).toBe("");
+    expect(await restoredKey.getAttribute("placeholder")).toContain("*");
+    expect(await $("#stt-providers button[aria-label='Show API key']").isExisting()).toBe(false);
+    expect(await $("#stt-providers button[aria-label='Copy API key']").isExisting()).toBe(true);
+    const savedDeepgram = await invoke<{
+      hasSecret?: boolean;
+      secretMask?: string | null;
+    }>("provider_get", { id: "deepgram-stt" });
+    expect(savedDeepgram?.hasSecret).toBe(true);
+    expect(savedDeepgram?.secretMask ?? "").toContain("*");
+    expect(JSON.stringify(savedDeepgram)).not.toContain("e2e-deepgram-key");
 
     // Model dropdown has only the exact main + legacy ids; Nova-2 disables auto.
     await chooseFromCombobox(1, "Nova-2 (legacy)");
@@ -139,17 +163,15 @@ describe("Dashboard provider configuration", () => {
     expect(nova3Options.some((t) => t.includes("Auto-detect language"))).toBe(true);
     await selectOptionByText("Auto-detect language");
 
-    // Test connection exists and reports local validation error without a key.
+    // Test connection exists and reports a local validation error without a
+    // key. Pick a built-in provider that has no saved key in this run.
+    await chooseFromCombobox(0, "Sarvam AI");
+    await browser.pause(300);
     const sttBlock = await $("#stt-providers");
     const testButton = await sttBlock.$(
       './/button[normalize-space(.)="Test connection"]'
     );
     await testButton.waitForExist({ timeout: 10_000 });
-    const keyInput = await sttBlock.$("input[type='password']");
-    await keyInput.click();
-    await browser.keys(["Control", "a"]);
-    await browser.keys(["Backspace"]);
-    await browser.pause(150);
     await testButton.click();
     const error = await sttBlock.$("p.text-red-500");
     await error.waitForExist({ timeout: 10_000 });
@@ -191,9 +213,13 @@ describe("Dashboard provider configuration", () => {
     expect(testButtons.length).toBeGreaterThanOrEqual(2);
 
     // Fill and save a localhost-only custom provider (no network calls).
+    const customSecret = "e2e-custom-stt-secret";
     await $("input[placeholder='My STT provider']").setValue("E2E Custom STT");
     await $("input[placeholder*='wss://api.example.com']").setValue(
       "ws://localhost:59999/ws"
+    );
+    await $("input[placeholder*='API key (optional for localhost']").setValue(
+      customSecret
     );
     await $("input[placeholder='Model id, e.g. saaras:v4']").setValue("e2e-model");
     // Batch was enabled for field checks; turn it off so only streaming validates.
@@ -212,6 +238,18 @@ describe("Dashboard provider configuration", () => {
     const listText = await browser.execute(() => document.body.innerText);
     expect(listText).toContain("E2E Custom STT");
     expect(listText).toContain("streaming");
+    const leaked = await browser.execute((secret: string) => {
+      const hits: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (!key) continue;
+        if ((window.localStorage.getItem(key) ?? "").includes(secret)) {
+          hits.push(key);
+        }
+      }
+      return hits;
+    }, customSecret);
+    expect(leaked).toEqual([]);
 
     await browser.saveScreenshot(`${artifactsDir}/10-custom-stt-form.png`);
 
@@ -232,7 +270,14 @@ describe("Dashboard provider configuration", () => {
     const ai = await $("#ai-providers");
     const combos = await ai.$$("button[role='combobox']");
     await combos[0].click();
-    await selectOptionByText("openai");
+    await selectOptionByText("mistral");
+
+    // Provide the non-secret model so the only missing required variable is
+    // the API key (the openai row may carry state left by earlier specs).
+    const modelInput = await ai.$("input[placeholder='Enter model']");
+    if (await modelInput.isExisting()) {
+      await modelInput.setValue("mistral-small");
+    }
 
     const testButton = await ai.$(
       './/button[normalize-space(.)="Test connection"]'

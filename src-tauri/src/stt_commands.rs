@@ -374,7 +374,68 @@ fn map_stream_config(config: hyperly_core::stt::SttStreamSessionConfig) -> SttSt
     }
 }
 
-async fn resolve_saved_stream_config(
+/// Streaming (`wss://`/`ws://`) and batch (`https://`/`http://`) endpoints of
+/// one saved custom provider commonly share a host with different schemes.
+fn origins_related(a: &str, b: &str) -> bool {
+    fn normalize(origin: &str) -> String {
+        let lower = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("wss://") {
+            format!("https://{rest}")
+        } else if let Some(rest) = lower.strip_prefix("ws://") {
+            format!("http://{rest}")
+        } else {
+            lower
+        }
+    }
+    normalize(a) == normalize(b)
+}
+
+/// Convert a saved built-in streaming draft (stored by `stt_provider_save`)
+/// into the registry builder's top-level variables. Built-in endpoints are
+/// HTTPS registry URLs that the streaming engine upgrades to wss; they must
+/// never go through the ws/wss-only custom draft validator.
+fn builtin_stream_variables(
+    variables: &BTreeMap<String, String>,
+    draft: Option<&SttStreamDraft>,
+) -> BTreeMap<String, String> {
+    let mut out = variables.clone();
+    let Some(draft) = draft else {
+        return out;
+    };
+    if !draft.model.trim().is_empty() {
+        out.insert("model".to_string(), draft.model.trim().to_string());
+    }
+    let protocol = draft.protocol.as_deref();
+    match draft
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some("multi") if protocol == Some("deepgram") => {
+            out.insert("stt_language_mode".to_string(), "auto".to_string());
+        }
+        Some(language) => {
+            out.insert("stt_language_mode".to_string(), "single".to_string());
+            out.insert("stt_language".to_string(), language.to_string());
+        }
+        None if protocol == Some("deepgram") => {
+            out.insert("stt_language_mode".to_string(), "auto".to_string());
+        }
+        None => {}
+    }
+    if let Some(prompt) = draft
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        out.insert("prompt".to_string(), prompt.to_string());
+    }
+    out
+}
+
+pub(crate) async fn resolve_saved_stream_config(
     app: &AppHandle,
     provider_id: &str,
 ) -> Result<hyperly_core::stt::SttStreamSessionConfig, AppError> {
@@ -388,11 +449,37 @@ async fn resolve_saved_stream_config(
             )
         })?;
     let draft = stream_draft_from_variables(&row.variables);
+    let is_builtin = hyperly_core::Registry::load()
+        .map(|registry| registry.stt.provider_definition(provider_id).is_some())
+        .unwrap_or(false);
     let expected_origin = draft
         .as_ref()
         .and_then(|draft| hyperly_core::stt::stream::stream_endpoint_origin(&draft.base_url))
         .or_else(|| hyperly_core::stt::stream::builtin_stream_origin(provider_id));
-    let secret = stored_secret_for_origin(provider_id, expected_origin.as_deref());
+    let mut secret = stored_secret_for_origin(provider_id, expected_origin.as_deref());
+    if secret.is_none() {
+        // A provider saved with both batch + streaming has one keychain secret
+        // bound to its batch origin. Allow it for the streaming endpoint only
+        // when both origins are the same host/protocol family (https<->wss,
+        // http<->ws), never for an unrelated host.
+        if let (Some(expected), Ok(profile)) = (
+            expected_origin.as_deref(),
+            batch_profile_from_variables(&row.variables),
+        ) {
+            if let Some(profile_origin) = profile_origin(&profile) {
+                if origins_related(expected, &profile_origin) {
+                    secret = stored_secret_for_origin(provider_id, Some(&profile_origin));
+                }
+            }
+        }
+    }
+    if is_builtin {
+        // Built-in streaming rows resolve through the registry builder (HTTPS
+        // registry endpoints are upgraded to wss by the engine), never through
+        // the custom/ws-only draft validator.
+        let variables = builtin_stream_variables(&row.variables, draft.as_ref());
+        return resolve_stream_config(Some(provider_id), &variables, secret.as_deref(), None);
+    }
     if draft.is_some() || row.is_custom {
         let mut variables = row.variables.clone();
         if let Some(key) = secret.as_deref() {
@@ -516,6 +603,29 @@ pub fn build_stream_config_for_command(
     )
 }
 
+/// Resolve a streaming session for `configure_stt_streaming` from a saved
+/// provider row (STT02): the key and profile/stored draft stay in Rust. If no
+/// saved row exists yet (fresh/fallback draft), use the registry/draft builder.
+pub(crate) async fn resolve_stream_config_for_command(
+    app: &AppHandle,
+    provider_id: &str,
+    variables: &BTreeMap<String, String>,
+    draft: Option<&SttStreamDraft>,
+) -> Result<SttStreamConfig, AppError> {
+    let pool = app_pool(app).await?;
+    if let Some(row) = providers::get_provider_row(&pool, provider_id).await? {
+        if row.kind != "stt" {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!("Provider '{provider_id}' is not an STT provider"),
+            ));
+        }
+        let config = resolve_saved_stream_config(app, provider_id).await?;
+        return Ok(map_stream_config(config));
+    }
+    build_stream_config_for_command(Some(provider_id), variables, None, draft)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttProviderSaveInput {
@@ -524,6 +634,9 @@ pub struct SttProviderSaveInput {
     pub profile: SttBatchProfileInput,
     #[serde(default)]
     pub stream: Option<SttStreamDraft>,
+    /// UI-only capability metadata persisted alongside the non-secret profile.
+    #[serde(default)]
+    pub auto_detect_language: Option<bool>,
 }
 
 /// Save a custom/BYOK STT provider profile (non-secret profile snapshot in the
@@ -591,6 +704,19 @@ pub async fn stt_provider_save(
     }
     let pool = app_pool(&app).await?;
     let existing = providers::get_provider_row(&pool, &id).await?;
+    let registry = hyperly_core::Registry::load().ok();
+    let is_builtin = registry
+        .as_ref()
+        .map(|registry| registry.stt.provider_definition(&id).is_some())
+        .unwrap_or(false);
+    let builtin_stream_url = registry.as_ref().and_then(|registry| {
+        registry
+            .stt
+            .providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .and_then(|provider| provider.streaming_base_url.clone())
+    });
     let mut profile = input.profile;
     let mut stream = input.stream;
     let key = if !profile.api_key.trim().is_empty() {
@@ -607,8 +733,18 @@ pub async fn stt_provider_save(
         let _ = hyperly_core::stt::SttBatchConfig::from_profile(&profile)?;
     }
     if let Some(draft) = stream.as_ref() {
-        if !draft.base_url.trim().is_empty() {
-            hyperly_core::stt::stream::validate_stream_url(&draft.base_url)?;
+        let url = draft.base_url.trim();
+        if is_builtin {
+            // Built-in streaming endpoints are HTTPS registry URLs (the engine
+            // upgrades them); the WebView must not redirect a stored key.
+            if builtin_stream_url.as_deref() != Some(url) {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "Built-in STT streaming URL must match the registry endpoint",
+                ));
+            }
+        } else if !url.is_empty() {
+            hyperly_core::stt::stream::validate_stream_url(url)?;
         }
     }
     let origin = profile_origin(&profile).or_else(|| {
@@ -631,13 +767,19 @@ pub async fn stt_provider_save(
     if let Some(draft) = stream.as_mut() {
         draft.api_key = None;
     }
-    let variables = stt_profile_variables(&profile, stream.as_ref());
+    let mut variables = stt_profile_variables(&profile, stream.as_ref());
+    if let Some(auto_detect) = input.auto_detect_language {
+        variables.insert(
+            hyperly_core::stt::STT_AUTO_DETECT_VAR_KEY.to_string(),
+            auto_detect.to_string(),
+        );
+    }
     let now = now_ms();
     let row = ProviderRow {
         id: id.clone(),
         kind: "stt".to_string(),
         name: input.name.trim().to_string(),
-        is_custom: true,
+        is_custom: !is_builtin,
         template: None,
         variables,
         supports_images: None,
@@ -697,6 +839,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(same.api_key, "STOREDKEY");
+    }
+
+    #[test]
+    fn builtin_saved_stream_draft_maps_to_registry_https_config() {
+        let draft = SttStreamDraft {
+            protocol: Some("sarvam".to_string()),
+            base_url: "https://api.sarvam.ai".to_string(),
+            model: "saaras:v4".to_string(),
+            language: Some("ur".to_string()),
+            prompt: Some("hinglish".to_string()),
+            ..Default::default()
+        };
+        let vars = builtin_stream_variables(&BTreeMap::new(), Some(&draft));
+        assert_eq!(vars.get("model").map(String::as_str), Some("saaras:v4"));
+        assert_eq!(
+            vars.get("stt_language_mode").map(String::as_str),
+            Some("single")
+        );
+        assert_eq!(vars.get("stt_language").map(String::as_str), Some("ur"));
+        assert_eq!(vars.get("prompt").map(String::as_str), Some("hinglish"));
+        let config = resolve_stream_config(Some("sarvam-stt"), &vars, Some("KEY"), None)
+            .expect("registry HTTPS stream config resolves without ws-only validation");
+        assert_eq!(config.base_url, "https://api.sarvam.ai");
+        assert_eq!(config.api_key, "KEY");
+        assert_eq!(config.model, "saaras:v4");
+        assert_eq!(config.language.as_deref(), Some("ur"));
+
+        let deepgram_auto = SttStreamDraft {
+            protocol: Some("deepgram".to_string()),
+            base_url: "https://api.deepgram.com".to_string(),
+            model: "nova-3".to_string(),
+            language: Some("multi".to_string()),
+            ..Default::default()
+        };
+        let auto = builtin_stream_variables(&BTreeMap::new(), Some(&deepgram_auto));
+        assert_eq!(
+            auto.get("stt_language_mode").map(String::as_str),
+            Some("auto")
+        );
+        let auto_config = resolve_stream_config(Some("deepgram-stt"), &auto, Some("KEY"), None)
+            .expect("deepgram auto config");
+        assert_eq!(auto_config.language.as_deref(), Some("multi"));
     }
 
     #[test]

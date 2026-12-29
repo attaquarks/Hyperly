@@ -10,7 +10,9 @@ use sqlx::{Row, SqlitePool};
 
 use super::batch::{parse_stt_curl, SttBatchProfileInput};
 use super::stream::{SttCustomStreamConfig, SttStreamDraft};
-use super::{profile_origin, stt_profile_variables};
+use super::{
+    profile_origin, stt_profile_variables, STT_AUTO_DETECT_VAR_KEY,
+};
 use crate::db::providers::{self, ProviderRow};
 use crate::error::AppError;
 use crate::secrets::{self, SecretStore};
@@ -60,6 +62,7 @@ struct LegacySttByok {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct LegacyCustomStt {
+    auto_detect_language: Option<bool>,
     streaming: Option<LegacyStreamSettings>,
     batch: Option<LegacyBatchSettings>,
 }
@@ -214,11 +217,18 @@ fn var_for(map: &BTreeMap<String, String>, keys: &[&str]) -> Option<String> {
 
 fn clean_secret_candidate(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains("{{") {
+    if trimmed.is_empty() || trimmed.contains("{{") || trimmed.contains('*') {
         None
     } else {
         Some(trimmed.to_string())
     }
+}
+
+fn legacy_language(vars: &BTreeMap<String, String>) -> String {
+    if var_for(vars, &["stt_language_mode"]).as_deref() == Some("auto") {
+        return String::new();
+    }
+    var_for(vars, &["stt_language", "language"]).unwrap_or_default()
 }
 
 fn batch_profile_from_draft(
@@ -242,7 +252,7 @@ fn batch_profile_from_draft(
                 json_template: batch.json_template.clone(),
                 response_type: batch.response_type.clone(),
                 response_text_path: batch.response_text_path.clone(),
-                language: var_for(vars, &["stt_language", "language"]).unwrap_or_default(),
+                language: legacy_language(vars),
                 prompt: var_for(vars, &["prompt"]).unwrap_or_default(),
             };
             if profile.model.is_empty() {
@@ -261,7 +271,7 @@ fn batch_profile_from_draft(
             profile.model = var_for(vars, &["model"]).unwrap_or_default();
         }
         if profile.language.is_empty() {
-            profile.language = var_for(vars, &["stt_language", "language"]).unwrap_or_default();
+            profile.language = legacy_language(vars);
         }
         if profile.api_key.is_empty() || profile.api_key.contains("{{") {
             profile.api_key = var_for(vars, &["api_key", "apikey", "key"]).unwrap_or_default();
@@ -526,8 +536,10 @@ pub async fn import_legacy_stt(
             .clone()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("legacy-stt-{index}"));
-        if providers::get_provider_row(pool, &raw_id).await?.is_some() {
-            skipped.push(raw_id);
+        let existing = providers::get_provider_row(pool, &raw_id).await?;
+        if existing.as_ref().is_some_and(|row| !row.needs_reentry) {
+            // Already resolved on an earlier (possibly partial) run: keep it and
+            // do not block the marker/legacy cleanup for the remaining rows.
             continue;
         }
         let vars = legacy_vars.get(&raw_id).cloned().unwrap_or_default();
@@ -564,7 +576,13 @@ pub async fn import_legacy_stt(
             } else {
                 clean_secret_candidate(&stream.api_key)
             };
-            stream.into_draft(&raw_id, stream_key)
+            let mut draft = stream.into_draft(&raw_id, stream_key);
+            let language = legacy_language(&vars);
+            if !language.is_empty() {
+                draft.language = Some(language);
+            }
+            draft.prompt = var_for(&vars, &["prompt"]);
+            draft
         });
 
         let origin = profile.as_ref().and_then(profile_origin).or_else(|| {
@@ -623,7 +641,18 @@ pub async fn import_legacy_stt(
                 }
             }
         }
-        let variables = stt_profile_variables(&clean_profile, stream_draft.as_ref());
+        let mut variables = stt_profile_variables(&clean_profile, stream_draft.as_ref());
+        if let Some(auto_detect) = legacy
+            .custom_stt
+            .as_ref()
+            .and_then(|custom| custom.auto_detect_language)
+            .or_else(|| legacy.byok.as_ref().and_then(|byok| byok.auto_detect_language))
+        {
+            variables.insert(
+                STT_AUTO_DETECT_VAR_KEY.to_string(),
+                auto_detect.to_string(),
+            );
+        }
         let row_needs_reentry = key.is_none() || needs_reentry.contains(&raw_id);
         let row = ProviderRow {
             id: raw_id.clone(),
@@ -642,8 +671,99 @@ pub async fn import_legacy_stt(
             created_at: now_ms(),
             updated_at: now_ms(),
         };
-        providers::upsert_provider_row(pool, &row, false).await?;
+        let overwrite = existing.is_some();
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
         imported.push(raw_id);
+    }
+
+    // Legacy built-in providers (e.g. deepgram-stt/groq) only appeared in the
+    // old variable map, not in the custom provider list. Migrate their
+    // non-secret variables and origin-bound key so removing localStorage cannot
+    // lose them, and so the new Rust provider store can serve them.
+    let registry = crate::registry::Registry::builtin();
+    let builtin_ids: Vec<String> = legacy_vars
+        .keys()
+        .filter(|id| registry.stt.provider_definition(id).is_some())
+        .filter(|id| {
+            !raw_providers.iter().any(|value| {
+                value
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|raw_id| raw_id == id.as_str())
+            })
+        })
+        .cloned()
+        .collect();
+    for provider_id in builtin_ids {
+        let builtin = registry
+            .stt
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .cloned();
+        let Some(builtin) = builtin else {
+            skipped.push(provider_id);
+            continue;
+        };
+        let existing = providers::get_provider_row(pool, &provider_id).await?;
+        if existing.as_ref().is_some_and(|row| !row.needs_reentry) {
+            continue;
+        }
+        let vars = &legacy_vars[&provider_id];
+        let mut cleaned_vars = BTreeMap::new();
+        let mut secrets_found: Vec<String> = Vec::new();
+        for (name, value) in vars {
+            if is_secret_var_name(name) {
+                if let Some(secret) = clean_secret_candidate(value) {
+                    if !secrets_found.iter().any(|existing| existing == &secret) {
+                        secrets_found.push(secret);
+                    }
+                }
+            } else if !name.trim().is_empty() {
+                cleaned_vars.insert(name.clone(), value.clone());
+            }
+        }
+        let origin = builtin
+            .streaming_base_url
+            .as_deref()
+            .and_then(crate::secrets::origin_from_url)
+            .or_else(|| {
+                parse_stt_curl(&builtin.curl)
+                    .ok()
+                    .and_then(|profile| profile_origin(&profile))
+            });
+        let needs_entry = secrets_found.len() > 1 || (secrets_found.len() == 1 && origin.is_none());
+        if secrets_found.len() == 1 {
+            if let Some(origin) = origin.as_deref() {
+                secrets::write_provider_secret(
+                    store,
+                    &provider_id,
+                    &secrets_found[0],
+                    &secrets::origin_binding(origin),
+                )?;
+            }
+        }
+        if needs_entry {
+            needs_reentry.push(provider_id.clone());
+        }
+        let row = ProviderRow {
+            id: provider_id.clone(),
+            kind: "stt".to_string(),
+            name: builtin.name.clone(),
+            is_custom: false,
+            template: None,
+            variables: cleaned_vars,
+            supports_images: None,
+            streaming: builtin.streaming_base_url.is_some(),
+            needs_reentry: needs_entry,
+            created_at: now_ms(),
+            updated_at: now_ms(),
+        };
+        let overwrite = existing.is_some();
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
+        if !imported.contains(&provider_id) {
+            imported.push(provider_id);
+        }
     }
 
     if !legacy_vars.is_empty() {
@@ -664,14 +784,50 @@ pub async fn import_legacy_stt(
         )
         .await;
     }
-    write_import_version(pool, LEGACY_STT_IMPORT_VERSION).await?;
+    if let Some(selected) = parse_selected_provider_id(payload.selected_stt_provider.as_deref()) {
+        let _ = crate::db::settings::set_setting(
+            pool,
+            crate::db::settings::keys::SELECTED_STT_PROVIDER,
+            &Value::String(selected),
+        )
+        .await;
+    }
+    // Verify-before-delete: only mark the one-time import complete when every
+    // row was handled and no ambiguous/missing secret needs re-entry. Otherwise
+    // the legacy localStorage copy remains the only copy and must be retained.
+    let complete = skipped.is_empty() && needs_reentry.is_empty();
+    if complete {
+        write_import_version(pool, LEGACY_STT_IMPORT_VERSION).await?;
+    }
     Ok(LegacySttReport {
-        version: LEGACY_STT_IMPORT_VERSION,
+        version: if complete {
+            LEGACY_STT_IMPORT_VERSION
+        } else {
+            current
+        },
         already_imported: false,
         imported,
         skipped,
         needs_reentry,
     })
+}
+
+fn parse_selected_provider_id(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('{') {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(Value::String(id)) = map.get("provider") {
+                let id = id.trim();
+                if !id.is_empty() {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    Some(trimmed.to_string())
 }
 
 #[cfg(test)]

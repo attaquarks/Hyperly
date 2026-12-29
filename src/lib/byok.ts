@@ -279,6 +279,38 @@ export const resolveSttStreamConfig = (
 };
 
 /**
+ * Whether a streaming session can be opened for the provider, without
+ * building or exposing a WebView-side session config/secret. Rust resolves the
+ * saved profile and origin-bound keychain secret from the provider id.
+ */
+export const isSttStreamingReady = (
+  provider: TYPE_PROVIDER | undefined,
+  variables: Record<string, string> | undefined
+): boolean => {
+  if (!provider) return false;
+  const customStreaming = provider.customStt?.streaming;
+  if (customStreaming?.enabled) {
+    return Boolean(
+      customStreaming.url.trim() && customStreaming.model.trim()
+    );
+  }
+  if (provider.streaming && provider.byok) {
+    return Boolean(provider.byok.baseUrl.trim() && provider.byok.model.trim());
+  }
+  if (!provider.id || !STREAMING_STT_PROVIDER_IDS.includes(provider.id)) {
+    return false;
+  }
+  const apiKey = getSttVariable(variables, "api_key");
+  if (!apiKey.trim() && provider.hasSecret !== true) return false;
+  const resolved = resolveSttSelection(provider, variables);
+  if (!resolved.ok) return false;
+  if (!resolved.selection.model.streamingProtocol) return false;
+  if (provider.streamingBaseUrl) return true;
+  const curl = provider.curl ?? "";
+  return /https?:\/\/[^"'\s\\]+/.test(curl);
+};
+
+/**
  * Whether the provider's endpoint family has a streaming profile at all.
  *
  * - BYOK providers marked streaming always have one (hardcoded Deepgram).
