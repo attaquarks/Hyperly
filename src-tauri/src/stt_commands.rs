@@ -25,8 +25,9 @@ use hyperly_core::stt::{
 };
 use hyperly_core::{AppError, ErrorCode, Registry};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
+use crate::command_auth::require_command_window;
 use crate::db::commands::app_pool;
 use crate::stt_stream::SttStreamConfig;
 
@@ -234,10 +235,12 @@ async fn run_batch_with_cancel(
 
 #[tauri::command]
 pub async fn stt_transcribe_batch(
+    window: WebviewWindow,
     app: AppHandle,
     request: SttBatchRequest,
     state: State<'_, SttCancelState>,
 ) -> Result<SttResult, AppError> {
+    require_command_window(&window, "stt_transcribe_batch")?;
     let (config, audio, file_name) = resolve_batch_request(&app, &request).await?;
     let request_id = request
         .request_id
@@ -249,9 +252,11 @@ pub async fn stt_transcribe_batch(
 
 #[tauri::command]
 pub async fn stt_cancel_batch(
+    window: WebviewWindow,
     state: State<'_, SttCancelState>,
     request_id: String,
 ) -> Result<bool, AppError> {
+    require_command_window(&window, "stt_cancel_batch")?;
     let map = state
         .cancels
         .lock()
@@ -264,7 +269,11 @@ pub async fn stt_cancel_batch(
 }
 
 #[tauri::command]
-pub async fn stt_test_batch_draft(input: SttBatchTestDraft) -> Result<SttBatchOutcome, AppError> {
+pub async fn stt_test_batch_draft(
+    window: WebviewWindow,
+    input: SttBatchTestDraft,
+) -> Result<SttBatchOutcome, AppError> {
+    require_command_window(&window, "stt_test_batch_draft")?;
     let audio = decode_audio(&input.audio_base64)?;
     let config = hyperly_core::stt::SttBatchConfig::from_profile(&input.profile)?;
     let file_name = input
@@ -281,11 +290,13 @@ pub async fn stt_test_batch_draft(input: SttBatchTestDraft) -> Result<SttBatchOu
 
 #[tauri::command]
 pub async fn stt_test_batch_saved(
+    window: WebviewWindow,
     app: AppHandle,
     provider_id: String,
     audio_base64: String,
     file_name: Option<String>,
 ) -> Result<SttBatchOutcome, AppError> {
+    require_command_window(&window, "stt_test_batch_saved")?;
     let config = resolve_saved_batch_config(&app, &provider_id).await?;
     let audio = decode_audio(&audio_base64)?;
     let file_name = file_name
@@ -378,7 +389,11 @@ async fn resolve_saved_stream_config(
 }
 
 #[tauri::command]
-pub async fn stt_test_stream_draft(draft: SttStreamDraft) -> Result<StreamTestOutcome, AppError> {
+pub async fn stt_test_stream_draft(
+    window: WebviewWindow,
+    draft: SttStreamDraft,
+) -> Result<StreamTestOutcome, AppError> {
+    require_command_window(&window, "stt_test_stream_draft")?;
     let config = hyperly_core::stt::stream::build_custom_stream_config(&draft)?;
     let mapped = map_stream_config(config);
     let support = streaming_stt::detect_streaming_support(&mapped).await;
@@ -390,9 +405,11 @@ pub async fn stt_test_stream_draft(draft: SttStreamDraft) -> Result<StreamTestOu
 
 #[tauri::command]
 pub async fn stt_test_stream_saved(
+    window: WebviewWindow,
     app: AppHandle,
     provider_id: String,
 ) -> Result<StreamTestOutcome, AppError> {
+    require_command_window(&window, "stt_test_stream_saved")?;
     let config = resolve_saved_stream_config(&app, &provider_id).await?;
     let mapped = map_stream_config(config);
     let support = streaming_stt::detect_streaming_support(&mapped).await;
@@ -404,9 +421,11 @@ pub async fn stt_test_stream_saved(
 
 #[tauri::command]
 pub async fn stt_import_legacy(
+    window: WebviewWindow,
     app: AppHandle,
     payload: LegacySttImport,
 ) -> Result<LegacySttReport, AppError> {
+    require_command_window(&window, "stt_import_legacy")?;
     let pool = app_pool(&app).await?;
     let report = import_legacy_stt(&pool, &secret_store(), &payload).await?;
     if !report.already_imported {
@@ -526,9 +545,11 @@ pub(crate) fn apply_stt_provider_secret(
 
 #[tauri::command]
 pub async fn stt_provider_save(
+    window: WebviewWindow,
     app: AppHandle,
     input: SttProviderSaveInput,
 ) -> Result<(), AppError> {
+    require_command_window(&window, "stt_provider_save")?;
     let id = input.id.trim().to_string();
     if id.is_empty() || input.name.trim().is_empty() {
         return Err(AppError::new(
