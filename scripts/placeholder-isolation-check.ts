@@ -10,6 +10,7 @@
 // Run with:  node --experimental-strip-types scripts/placeholder-isolation-check.ts
 
 import { register } from "node:module";
+import { readFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -72,14 +73,10 @@ console.log("placeholder isolation: conversation content vs provider variables")
 console.log("=".repeat(72));
 
 let fetchAIResponse: (params: any) => AsyncIterable<string>;
-let deepVariableReplacer: (node: any, variables: Record<string, string>) => any;
 try {
   fetchAIResponse = (
     await import("../src/lib/functions/ai-response.function.ts")
   ).fetchAIResponse;
-  deepVariableReplacer = (
-    await import("../src/lib/functions/common.function.ts")
-  ).deepVariableReplacer;
 } catch (error) {
   console.log("  FAIL  could not load the modules under test");
   console.log(`        ${error instanceof Error ? error.message : String(error)}`);
@@ -200,18 +197,32 @@ const history = [
   );
 }
 
-console.log("\nB. literal, single-pass variable substitution");
+console.log("\nB. Rust template renderer owns literal, single-pass substitution");
 
 {
-  const variables = {
-    A: "$& $$ $' $` $1 $<x>",
-    B: "{{A}}",
-  };
-  const out = deepVariableReplacer("A={{A}} B={{B}}", variables);
+  const rustTemplateTests = readFileSync(
+    resolvePath(ROOT, "src-tauri/app-core/src/template/tests.rs"),
+    "utf8"
+  );
+  const rustTemplateSource = readFileSync(
+    resolvePath(ROOT, "src-tauri/app-core/src/template/mod.rs"),
+    "utf8"
+  );
   check(
-    "deepVariableReplacer inserts $ sequences literally and never recurses",
-    out === "A=$& $$ $' $` $1 $<x> B={{A}}",
-    () => `got=${JSON.stringify(out)}`
+    "Rust template tests cover content isolation, literal single-pass replacement and history isolation",
+    rustTemplateTests.includes("fn content_is_isolated_from_variable_expansion") &&
+      rustTemplateTests.includes(
+        "fn no_secret_placeholders_expand_in_user_content"
+      ) &&
+      rustTemplateTests.includes(
+        "fn replacement_values_are_not_rescanned_and_dollar_is_literal"
+      ) &&
+      rustTemplateTests.includes(
+        "fn history_slot_expands_in_order_and_is_not_rescanned"
+      ) &&
+      rustTemplateSource.includes("fn substitute(") &&
+      rustTemplateSource.includes("lookup_variable(vars, variable)"),
+    () => "Rust template isolation/single-pass coverage is missing"
   );
 }
 

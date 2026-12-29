@@ -7,11 +7,6 @@ import {
   type ChatChannelSink,
   type ChatMessage,
 } from "@/lib/rust/ai";
-// The composition lives in its own module (pure composer + storage-reading
-// wrapper) so the context-freshness guard drives the REAL function: personal
-// context first, then the base prompt, then the response style (length +
-// language), then markdown rules — all values read at REQUEST time.
-import { buildEnhancedSystemPrompt } from "../system-prompt-builder.ts";
 
 export async function* fetchAIResponse(params: {
   provider: TYPE_PROVIDER | undefined;
@@ -49,10 +44,6 @@ export async function* fetchAIResponse(params: {
   if (signal?.aborted) {
     return;
   }
-
-  const enhancedSystemPrompt = rawSystemPrompt
-    ? systemPrompt || ""
-    : buildEnhancedSystemPrompt(systemPrompt);
 
   if (!provider) {
     throw new Error(`Provider not provided`);
@@ -100,13 +91,13 @@ export async function* fetchAIResponse(params: {
       {
         providerId,
         variables,
-        // Composition already happened above (rawSystemPrompt respected);
-        // keep the gateway from composing the settings prompt a second time.
-        baseSystemPrompt: enhancedSystemPrompt,
+        // Rust chat_start composes personal context + base prompt + response
+        // style + markdown from the fresh settings snapshot on every request.
+        baseSystemPrompt: systemPrompt ?? "",
         userText: userMessage,
         history: historyMessages,
         images: imagesBase64,
-        rawSystemPrompt: true,
+        rawSystemPrompt: rawSystemPrompt === true,
         streaming: provider.streaming,
       },
       { invokeImpl, createChannel }
