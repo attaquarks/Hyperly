@@ -8,6 +8,5 @@
 // forwarder handles those values by inference from the engine's receiver, and
 // an unreferenced re-export is a cargo warning on every build.
 pub use streaming_stt::{
-    detect_streaming_support, spawn_session, SttStreamConfig, SttStreamSession,
-    StreamingSupport,
+    detect_streaming_support, spawn_session, StreamingSupport, SttStreamConfig, SttStreamSession,
 };

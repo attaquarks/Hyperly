@@ -57,7 +57,6 @@ pub fn derive_models_url(chat_url: &str) -> Option<String> {
     };
     let mut out = parsed;
     out.set_path(&new_path);
-    out.set_query(None);
     Some(out.to_string())
 }
 

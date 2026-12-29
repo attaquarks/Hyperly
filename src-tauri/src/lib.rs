@@ -119,6 +119,26 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Tear down the live Rust-owned STT streaming sessions (system + microphone)
+/// and notify the frontend. Used by `provider_delete` (R9).
+pub(crate) fn teardown_stt_streaming_sessions(app: &tauri::AppHandle) {
+    let state = app.state::<AudioState>();
+    let streaming = std::sync::Arc::clone(&state.stt_streaming);
+    let Ok(mut sessions) = streaming.lock() else {
+        return;
+    };
+    for channel in ["system", "microphone"] {
+        if let Some(session) = sessions.remove(channel) {
+            session.engine.task.abort();
+            session.forwarder.abort();
+            let _ = app.emit(
+                "stt-stream-status",
+                serde_json::json!({ "active": false, "channel": channel }),
+            );
+        }
+    }
+}
+
 /// Turn ONE channel's streaming-STT session on/off. The frontend calls this
 /// per channel at session start with the selected provider's config when
 /// streaming was detected for it, and with `None` at stop. Channels are

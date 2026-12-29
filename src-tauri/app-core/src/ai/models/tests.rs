@@ -186,3 +186,9 @@ async fn fetch_models_rejects_plaintext_public_and_userinfo_urls() {
     assert!(validate_url("https://192.168.1.20/v1/models", UrlPolicy::strict()).is_ok());
     assert!(validate_url("http://127.0.0.1:1234/v1/models", UrlPolicy::strict()).is_ok());
 }
+
+#[test]
+fn derive_models_url_preserves_query_for_query_auth_providers() {
+    let derived = derive_models_url("https://api.example.com/v1/chat/completions?key=ABCD").unwrap();
+    assert_eq!(derived, "https://api.example.com/v1/models?key=ABCD");
+}
