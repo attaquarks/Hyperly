@@ -18,7 +18,10 @@ pub use batch::{
     SttBatchProfileInput, SttResponseSpec, MAX_AUDIO_BYTES, MAX_RESPONSE_BYTES,
     REQUEST_TIMEOUT_SECS,
 };
-pub use legacy::{import_legacy_stt, LegacySttImport, LegacySttReport, LEGACY_STT_IMPORT_VERSION};
+pub use legacy::{
+    clear_legacy_import_marker, import_legacy_stt, LegacySttImport, LegacySttReport,
+    LEGACY_STT_IMPORT_VERSION,
+};
 pub use stream::{
     build_builtin_stream_config, build_custom_stream_config, validate_stream_url,
     SttCustomStreamConfig, SttStreamDraft, SttStreamSessionConfig,
@@ -70,6 +73,10 @@ pub struct SttBatchRequest {
     pub custom: Option<SttBatchProfileInput>,
     pub audio_base64: String,
     pub file_name: Option<String>,
+    /// Optional full endpoint URL (e.g. a loopback mock in E2E); overrides the
+    /// built-in provider endpoint after strict URL validation.
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
 }
 
 /// Outcome of a draft/saved batch connection test (includes latency).
@@ -141,4 +148,131 @@ pub fn stt_profile_variables(
 pub fn stream_draft_from_variables(variables: &BTreeMap<String, String>) -> Option<SttStreamDraft> {
     let raw = variables.get(STT_STREAM_VAR_KEY)?;
     serde_json::from_str::<SttStreamDraft>(raw).ok()
+}
+
+/// Validate a built-in batch endpoint override (E2E/test seam).
+///
+/// SECURITY: a built-in provider resolves its stored keychain secret before
+/// calling the endpoint, so this override MUST NOT let a WebView caller send
+/// that secret to an arbitrary host. Only plaintext-on-loopback / HTTPS-loopback
+/// mocks are allowed: scheme http|https, no userinfo, and the host must be
+/// loopback (localhost / 127.0.0.0/8 / ::1). Non-loopback https/http is rejected.
+pub fn validate_loopback_endpoint_override(raw: &str) -> Result<url::Url, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid_input("Endpoint override URL is empty"));
+    }
+    let url = url::Url::parse(trimmed)
+        .map_err(|error| invalid_input(format!("Endpoint override URL is invalid: {error}")))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid_input(
+            "Endpoint override URL must not include userinfo",
+        ));
+    }
+    match url.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(invalid_input(format!(
+                "Endpoint override URL scheme '{other}' must be http or https"
+            )));
+        }
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| invalid_input("Endpoint override URL has no host"))?;
+    if !crate::config::is_loopback_host(host) {
+        return Err(invalid_input(
+            "Endpoint override is only allowed for loopback hosts (localhost, 127.0.0.1, ::1)",
+        ));
+    }
+    Ok(url)
+}
+
+/// Built-in batch endpoint override policy (E2E/test seam).
+///
+/// SECURITY (R7): a built-in provider normally resolves its stored keychain
+/// secret. The override may only be used when the caller supplies a TRANSIENT
+/// key (request `apiKey` or variables `api_key`) — a stored credential must
+/// never be redirected to another listener, even loopback.
+pub fn validate_builtin_endpoint_override(
+    raw: Option<&str>,
+    has_transient_key: bool,
+) -> Result<Option<url::Url>, AppError> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if !has_transient_key {
+        return Err(invalid_input(
+            "Endpoint override is not allowed with a stored credential; supply a transient API key",
+        ));
+    }
+    Ok(Some(validate_loopback_endpoint_override(raw)?))
+}
+
+#[cfg(test)]
+mod endpoint_override_tests {
+    use super::validate_loopback_endpoint_override;
+
+    #[test]
+    fn endpoint_override_allows_only_loopback_http_or_https() {
+        assert!(validate_loopback_endpoint_override(
+            "http://127.0.0.1:4567/v1/audio/transcriptions"
+        )
+        .is_ok());
+        assert!(validate_loopback_endpoint_override(
+            "https://localhost:8443/v1/audio/transcriptions"
+        )
+        .is_ok());
+        assert!(
+            validate_loopback_endpoint_override("http://[::1]:4567/v1/audio/transcriptions")
+                .is_ok()
+        );
+
+        // Arbitrary https hosts must be rejected (key exfiltration guard).
+        assert!(
+            validate_loopback_endpoint_override("https://example.com/v1/audio/transcriptions")
+                .is_err()
+        );
+        assert!(validate_loopback_endpoint_override(
+            "http://api.example.com/v1/audio/transcriptions"
+        )
+        .is_err());
+        // Userinfo is rejected even on loopback.
+        assert!(validate_loopback_endpoint_override(
+            "https://user:pass@127.0.0.1/v1/audio/transcriptions"
+        )
+        .is_err());
+        assert!(validate_loopback_endpoint_override(
+            "https://user@localhost:8443/v1/audio/transcriptions"
+        )
+        .is_err());
+        // Non-http(s) schemes and malformed URLs are rejected.
+        assert!(validate_loopback_endpoint_override("ftp://127.0.0.1/audio").is_err());
+        assert!(validate_loopback_endpoint_override("not a url").is_err());
+    }
+
+    #[test]
+    fn stored_key_override_is_rejected_and_transient_key_loopback_allowed() {
+        // Stored-key path: override rejected outright.
+        assert!(super::validate_builtin_endpoint_override(
+            Some("http://127.0.0.1:4321/v1/audio/transcriptions"),
+            false
+        )
+        .is_err());
+        // Transient-key path: loopback mock allowed, non-loopback still rejected.
+        let ok = super::validate_builtin_endpoint_override(
+            Some("http://127.0.0.1:4321/v1/audio/transcriptions"),
+            true,
+        )
+        .unwrap();
+        assert!(ok.is_some());
+        assert!(super::validate_builtin_endpoint_override(
+            Some("https://example.com/v1/audio/transcriptions"),
+            true
+        )
+        .is_err());
+        assert!(super::validate_builtin_endpoint_override(None, false)
+            .unwrap()
+            .is_none());
+    }
 }

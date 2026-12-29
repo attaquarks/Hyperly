@@ -419,7 +419,11 @@ fn scrub_header_lines(raw: &str, known_key: Option<&str>, found: &mut Vec<String
     out
 }
 
-fn scrub_json_value(value: &mut serde_json::Value, known_key: Option<&str>, found: &mut Vec<String>) {
+fn scrub_json_value(
+    value: &mut serde_json::Value,
+    known_key: Option<&str>,
+    found: &mut Vec<String>,
+) {
     match value {
         serde_json::Value::String(text) => {
             *text = replace_known_key(text, known_key);
@@ -468,6 +472,17 @@ fn scrub_json_like(raw: &str, known_key: Option<&str>, found: &mut Vec<String>) 
         }
         Err(_) => replace_known_key(raw, known_key),
     }
+}
+
+/// Clear the one-shot STT legacy import marker (test/E2E cleanup only; the
+/// import itself stays idempotent and will not rewrite existing providers).
+pub async fn clear_legacy_import_marker(pool: &SqlitePool) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM app_settings WHERE key = ?")
+        .bind(IMPORT_VERSION_KEY)
+        .execute(pool)
+        .await
+        .map_err(|e| crate::db::map_storage_error("clear STT import version", e))?;
+    Ok(())
 }
 
 pub async fn import_legacy_stt(
@@ -600,8 +615,8 @@ pub async fn import_legacy_stt(
         }
         for extra in scrub_found {
             let known = known_key.unwrap_or("");
-            let same_as_known = !known.is_empty()
-                && (extra.as_str() == known || extra.ends_with(known));
+            let same_as_known =
+                !known.is_empty() && (extra.as_str() == known || extra.ends_with(known));
             if !same_as_known && !extra.contains("{{API_KEY}}") {
                 // Additional literal credentials discovered: force re-entry.
                 if !needs_reentry.contains(&raw_id) {
@@ -806,11 +821,20 @@ mod scrub_tests {
             .expect("row imported");
         assert!(!row.needs_reentry);
         let profile = crate::stt::batch_profile_from_variables(&row.variables).unwrap();
-        assert!(profile.query_params.contains("{{API_KEY}}"), "{}", profile.query_params);
+        assert!(
+            profile.query_params.contains("{{API_KEY}}"),
+            "{}",
+            profile.query_params
+        );
         assert!(!profile.query_params.contains(key));
-        assert!(profile.extra_headers.contains("Bearer {{API_KEY}}"), "{}", profile.extra_headers);
+        assert!(
+            profile.extra_headers.contains("Bearer {{API_KEY}}"),
+            "{}",
+            profile.extra_headers
+        );
         assert!(!profile.extra_headers.contains(key));
-        let json: serde_json::Value = serde_json::from_str(&profile.json_template).expect("valid json template");
+        let json: serde_json::Value =
+            serde_json::from_str(&profile.json_template).expect("valid json template");
         assert_eq!(json["token"], "{{API_KEY}}");
         assert_eq!(json["Authorization"], "Bearer {{API_KEY}}");
         assert_eq!(json["model"], "whisper");
