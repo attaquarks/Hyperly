@@ -627,10 +627,13 @@ mod tests {
             None,
             Some(&draft("wss://evil.example.com/ws")),
         );
+        let cross_config = cross.expect("cross-origin custom draft still resolves without a key");
         assert!(
-            cross.is_err(),
-            "cross-origin draft must not receive the stored key"
+            cross_config.api_key.is_empty(),
+            "cross-origin draft must not receive the stored key, got {:?}",
+            cross_config.api_key
         );
+        assert_ne!(cross_config.api_key, "STOREDKEY");
 
         let same = build_stream_config_for_command_with(
             &store,
