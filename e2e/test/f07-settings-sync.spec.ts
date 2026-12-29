@@ -26,6 +26,8 @@ import {
   uniqueId,
 } from "../helpers/app.ts";
 import {
+  conversationsCreate,
+  conversationsDelete,
   settingsGetAll,
   settingsSet,
   syncMicConsent,
@@ -422,16 +424,44 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
   it("rehydrates persisted mic consent across reload without re-prompting (R5)", async () => {
     await focusMainWindow();
     const originalConsent = (await settingsGetAll()).values.mic_consent === true;
+    const originalSelectedStt =
+      (await settingsGetAll()).values.curl_selected_stt_provider;
     const originalLocal = await browser.execute(() =>
       window.localStorage.getItem("mic_consent")
     );
+    const conversationId = uniqueId("e2e-f07-mic");
+    const conversationTitle = `E2E F07 mic consent ${conversationId}`;
+    let conversationCreated = false;
     try {
+      const created = await conversationsCreate({
+        id: conversationId,
+        title: conversationTitle,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: [],
+      });
+      conversationCreated = true;
+      expect(created.id).toBe(conversationId);
+
       await settingsSet("mic_consent", true);
-      // Ensure ChatAudio's voice-input button is configured so clicking it
-      // reaches getMicrophoneStream -> requestMicConsent().
+      // ChatAudio's voice button needs a configured STT provider so clicking
+      // it mounts AudioRecorder -> getMicrophoneStream -> requestMicConsent().
       await settingsSet("curl_selected_stt_provider", "deepgram-stt");
+
+      // Reload the dashboard /chats window so its boot hydration re-reads Rust.
+      await focusDashboardWindow();
+      await goToChats();
       await reloadApp();
-      await $(".hyperly-overlay-shell").waitForExist({ timeout: 60_000 });
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(() => document.body.innerText)).includes(
+            conversationTitle
+          ),
+        {
+          timeout: 20_000,
+          timeoutMsg: "dashboard /chats did not list the seeded conversation",
+        }
+      );
 
       // Backend gate is re-asserted from the stored Rust decision.
       expect(await syncMicConsent()).toBe(true);
@@ -449,18 +479,20 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
         }
       );
 
-      // Trigger a capture path that calls requestMicConsent(): it must pass
-      // the UI gate immediately without showing the consent dialog again.
-      const askTab = await $(".hyperly-tab:first-child");
-      if (await askTab.isExisting()) {
-        await askTab.click();
-      }
+      // Open the conversation so the dashboard footer renders ChatAudio, then
+      // click its voice button: AudioRecorder starts immediately and must pass
+      // the UI gate without showing the consent dialog again.
+      const conversationCard = await $(
+        `//p[contains(normalize-space(.), "${conversationTitle}")]`
+      );
+      await conversationCard.waitForExist({ timeout: 10_000 });
+      await conversationCard.click();
       const voiceButton = await $(
         'button[data-original-title="Voice input"], button[title="Voice input"]'
       );
       await voiceButton.waitForExist({ timeout: 20_000 });
       await voiceButton.click();
-      await browser.pause(1500);
+      await browser.pause(1200);
 
       const dialogText = await browser.execute(() => document.body.innerText);
       const prompted = dialogText.includes("Use your microphone?");
@@ -477,14 +509,35 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
       }
       expect(prompted).toBe(false);
     } finally {
-      await settingsSet("mic_consent", originalConsent);
-      await browser.execute(
-        (value: string | null) => {
-          if (value === null) window.localStorage.removeItem("mic_consent");
-          else window.localStorage.setItem("mic_consent", value);
-        },
-        originalLocal
-      );
+      try {
+        await settingsSet("mic_consent", originalConsent);
+        if (originalSelectedStt !== undefined) {
+          await settingsSet(
+            "curl_selected_stt_provider",
+            originalSelectedStt
+          );
+        }
+      } catch {
+        // Best-effort cleanup; after() also restores settings.
+      }
+      try {
+        await browser.execute(
+          (value: string | null) => {
+            if (value === null) window.localStorage.removeItem("mic_consent");
+            else window.localStorage.setItem("mic_consent", value);
+          },
+          originalLocal
+        );
+      } catch {
+        // Best-effort cleanup.
+      }
+      if (conversationCreated) {
+        try {
+          await conversationsDelete(conversationId);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
     }
   });
 });
