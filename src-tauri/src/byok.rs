@@ -16,6 +16,7 @@
 //!   for AI and STT probes.
 //! - The API key is redacted from every error/message path.
 
+use crate::command_auth::require_command_window;
 use std::time::Duration;
 
 use hyperly_core::net::redact::Redactor;
@@ -285,6 +286,18 @@ async fn probe_model(
 /// failure is a structured `ok: false` with an explanation in user language.
 #[tauri::command]
 pub async fn byok_test_connection(
+    window: tauri::WebviewWindow,
+    base_url: String,
+    api_key: String,
+    kind: Option<String>,
+    model: Option<String>,
+) -> Result<ByokTestResult, String> {
+    require_command_window(&window, "byok_test_connection").map_err(|e| e.message)?;
+    byok_test_connection_inner(base_url, api_key, kind, model).await
+}
+
+/// Policy-free body of `byok_test_connection` (unit tests call this directly).
+pub(crate) async fn byok_test_connection_inner(
     base_url: String,
     api_key: String,
     kind: Option<String>,

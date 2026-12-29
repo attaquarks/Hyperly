@@ -1,13 +1,22 @@
-//! Sender-window authorization policy for Tauri commands (SEC01).
+//! Sender-window authorization policy for Tauri commands (SEC01 / R6).
 //!
-//! Tauri commands that touch the database, settings, providers or the OS
-//! opener are only available to the two full app windows (`main` overlay and
-//! `dashboard`). The Listen history wing renders the read-only conversation
-//! list, so it may only call `conversations_list`. The library wing and capture
-//! overlays have no database/settings/provider/opener UI and are denied.
+//! Policy classes:
+//!   * `APP_WINDOW_LABELS` (`main` overlay + `dashboard`): every protected
+//!     command group — DB, settings, providers, AI/STT, streaming session,
+//!     network/consent, window/UI, shortcuts, audio capture and the OS opener.
+//!   * `history-wing`: read-only conversation list (`conversations_list`) and
+//!     its own lifecycle command (`close_history_wing`).
+//!   * `library-wing`: its own lifecycle command (`close_library_wing`).
+//!   * `capture-overlay-*`: capture selection/closing lifecycle
+//!     (`capture_selected_area`, `close_overlay_window`) only, via the
+//!     `CAPTURE_OVERLAY_PREFIX` label prefix.
+//!   * `PUBLIC_COMMANDS`: explicit allowlist of pure/utility/logging commands
+//!     that touch no secrets, DB, files or network; any window may call them.
 //!
-//! Matching is exact and case-sensitive: unknown windows and unknown command
-//! names are denied.
+//! Everything else is denied. Matching is exact and case-sensitive: unknown
+//! windows and unknown command names are denied. `scripts/command-authz-drift-
+//! check.ts` fails CI when a registered `generate_handler![]` command has no
+//! policy entry + `require_command_window` call and is not on the public list.
 
 /// Full app windows (overlay + dashboard) allowed to invoke every protected
 /// command group.
@@ -16,8 +25,7 @@ pub const APP_WINDOW_LABELS: [&str; 2] = ["main", "dashboard"];
 /// The Listen history wing: conversation list only.
 pub const HISTORY_WING_LABEL: &str = "history-wing";
 
-const CONVERSATIONS_LIST_WINDOWS: [&str; 3] =
-    ["main", "dashboard", HISTORY_WING_LABEL];
+const CONVERSATIONS_LIST_WINDOWS: [&str; 3] = ["main", "dashboard", HISTORY_WING_LABEL];
 
 /// System-prompt CRUD commands (`db/commands.rs`).
 pub const SYSTEM_PROMPT_COMMANDS: [&str; 5] = [
@@ -85,7 +93,7 @@ pub const AI_COMMANDS: [&str; 8] = [
 ];
 
 /// STT batch/streaming/import/save commands (`stt_commands.rs`).
-pub const STT_COMMANDS: [&str; 8] = [
+pub const STT_COMMANDS: [&str; 9] = [
     "stt_transcribe_batch",
     "stt_cancel_batch",
     "stt_test_batch_draft",
@@ -94,10 +102,80 @@ pub const STT_COMMANDS: [&str; 8] = [
     "stt_test_stream_saved",
     "stt_import_legacy",
     "stt_provider_save",
+    "stt_clear_legacy_import_marker",
 ];
 
 /// Shared streaming session command (`lib.rs::configure_stt_streaming`).
-pub const STREAM_SESSION_COMMANDS: [&str; 1] = ["configure_stt_streaming"];
+pub const STREAM_SESSION_COMMANDS: [&str; 3] = [
+    "configure_stt_streaming",
+    "feed_stt_streaming_audio",
+    "commit_stt_streaming",
+];
+
+/// Remaining network/consent commands: main and dashboard only.
+pub const NET_COMMANDS: [&str; 6] = [
+    "byok_test_connection",
+    "byok_test_streaming",
+    "custom_stt_batch",
+    "custom_stt_batch_test",
+    "custom_stt_stream_test",
+    "set_mic_consent",
+];
+
+/// Window, shortcut and audio control commands: main and dashboard only.
+pub const UI_COMMANDS: [&str; 24] = [
+    "set_window_size",
+    "open_dashboard",
+    "open_history_wing",
+    "open_library_wing",
+    "move_window",
+    "capture_to_base64",
+    "start_screen_capture",
+    "check_shortcuts_registered",
+    "get_registered_shortcuts",
+    "update_shortcuts",
+    "validate_shortcut_key",
+    "set_app_icon_visibility",
+    "set_always_on_top",
+    "exit_app",
+    "toggle_main_window",
+    "start_system_audio_capture",
+    "stop_system_audio_capture",
+    "start_aec_reference",
+    "stop_aec_reference",
+    "check_system_audio_access",
+    "request_system_audio_access",
+    "update_vad_config",
+    "get_capture_status",
+    "get_output_devices",
+];
+
+/// The library wing label.
+pub const LIBRARY_WING_LABEL: &str = "library-wing";
+const HISTORY_WING_COMMANDS: [&str; 1] = ["close_history_wing"];
+const LIBRARY_WING_COMMANDS: [&str; 1] = ["close_library_wing"];
+const HISTORY_WING_WINDOWS: [&str; 3] = ["main", "dashboard", "history-wing"];
+const LIBRARY_WING_WINDOWS: [&str; 3] = ["main", "dashboard", "library-wing"];
+
+/// Capture overlay window label prefix.
+pub const CAPTURE_OVERLAY_PREFIX: &str = "capture-overlay-";
+/// Capture lifecycle commands: main/dashboard and any capture-overlay window.
+pub const CAPTURE_OVERLAY_COMMANDS: [&str; 2] = ["capture_selected_area", "close_overlay_window"];
+
+/// Commands explicitly exempt from sender-window policy (pure/utility/logging
+/// only — they touch no secrets, DB, files or network).
+pub const PUBLIC_COMMANDS: [&str; 5] = [
+    "get_app_version",
+    "log_frontend",
+    "stt_test_sample_base64",
+    "transliterate_hinglish",
+    "overlay_surface_state",
+];
+
+/// Whether a command is on the explicit public allowlist.
+pub fn is_public_command(command: &str) -> bool {
+    PUBLIC_COMMANDS.contains(&command)
+}
 
 /// Rust-owned external-link opener command.
 pub const OPEN_EXTERNAL_URL_COMMAND: &str = "open_external_url";
@@ -111,6 +189,12 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
     if command == "conversations_list" {
         return Some(&CONVERSATIONS_LIST_WINDOWS);
     }
+    if HISTORY_WING_COMMANDS.contains(&command) {
+        return Some(&HISTORY_WING_WINDOWS);
+    }
+    if LIBRARY_WING_COMMANDS.contains(&command) {
+        return Some(&LIBRARY_WING_WINDOWS);
+    }
     if SYSTEM_PROMPT_COMMANDS.contains(&command)
         || CONVERSATION_COMMANDS.contains(&command)
         || TRANSCRIPT_COMMANDS.contains(&command)
@@ -120,6 +204,9 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
         || AI_COMMANDS.contains(&command)
         || STT_COMMANDS.contains(&command)
         || STREAM_SESSION_COMMANDS.contains(&command)
+        || NET_COMMANDS.contains(&command)
+        || UI_COMMANDS.contains(&command)
+        || CAPTURE_OVERLAY_COMMANDS.contains(&command)
         || command == OPEN_EXTERNAL_URL_COMMAND
     {
         return Some(&APP_WINDOW_LABELS);
@@ -129,6 +216,14 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
 
 /// Whether `window_label` may invoke `command`.
 pub fn is_command_allowed_for_window(window_label: &str, command: &str) -> bool {
+    if is_public_command(command) {
+        return true;
+    }
+    if CAPTURE_OVERLAY_COMMANDS.contains(&command)
+        && window_label.starts_with(CAPTURE_OVERLAY_PREFIX)
+    {
+        return true;
+    }
     match allowed_windows_for_command(command) {
         Some(windows) => windows.contains(&window_label),
         None => false,
@@ -150,6 +245,9 @@ mod tests {
             .chain(AI_COMMANDS.iter())
             .chain(STT_COMMANDS.iter())
             .chain(STREAM_SESSION_COMMANDS.iter())
+            .chain(NET_COMMANDS.iter())
+            .chain(UI_COMMANDS.iter())
+            .chain(CAPTURE_OVERLAY_COMMANDS.iter())
             .copied()
             .chain(std::iter::once(OPEN_EXTERNAL_URL_COMMAND))
             .collect()
@@ -195,6 +293,15 @@ mod tests {
             "settings",
         ] {
             for command in all_protected_commands() {
+                let own_overlay = label.starts_with(CAPTURE_OVERLAY_PREFIX)
+                    && CAPTURE_OVERLAY_COMMANDS.contains(&command);
+                if own_overlay {
+                    assert!(
+                        is_command_allowed_for_window(label, command),
+                        "expected {label} -> {command} allowed"
+                    );
+                    continue;
+                }
                 assert!(
                     !is_command_allowed_for_window(label, command),
                     "expected {label} -> {command} denied"
@@ -251,8 +358,101 @@ mod tests {
             }
         }
         assert_eq!(AI_COMMANDS.len(), 8);
-        assert_eq!(STT_COMMANDS.len(), 8);
-        assert_eq!(STREAM_SESSION_COMMANDS, ["configure_stt_streaming"]);
+        assert_eq!(STT_COMMANDS.len(), 9);
+        assert_eq!(
+            STREAM_SESSION_COMMANDS,
+            [
+                "configure_stt_streaming",
+                "feed_stt_streaming_audio",
+                "commit_stt_streaming"
+            ]
+        );
+    }
+
+    #[test]
+    fn ui_and_network_commands_are_main_and_dashboard_only() {
+        for command in UI_COMMANDS.iter().chain(NET_COMMANDS.iter()) {
+            assert_eq!(
+                allowed_windows_for_command(command),
+                Some(&APP_WINDOW_LABELS[..]),
+                "{command}"
+            );
+            for label in ["history-wing", "library-wing", "capture-overlay-0", ""] {
+                assert!(
+                    !is_command_allowed_for_window(label, command),
+                    "expected {label} -> {command} denied"
+                );
+            }
+            assert!(is_command_allowed_for_window("main", command));
+            assert!(is_command_allowed_for_window("dashboard", command));
+        }
+    }
+
+    #[test]
+    fn wing_lifecycle_commands_are_allowed_only_for_their_own_wing() {
+        assert!(is_command_allowed_for_window(
+            "history-wing",
+            "close_history_wing"
+        ));
+        assert!(!is_command_allowed_for_window(
+            "library-wing",
+            "close_history_wing"
+        ));
+        assert!(!is_command_allowed_for_window(
+            "capture-overlay-0",
+            "close_history_wing"
+        ));
+        assert!(is_command_allowed_for_window("main", "close_history_wing"));
+
+        assert!(is_command_allowed_for_window(
+            "library-wing",
+            "close_library_wing"
+        ));
+        assert!(!is_command_allowed_for_window(
+            "history-wing",
+            "close_library_wing"
+        ));
+        assert!(!is_command_allowed_for_window(
+            "capture-overlay-0",
+            "close_library_wing"
+        ));
+        assert!(is_command_allowed_for_window(
+            "dashboard",
+            "close_library_wing"
+        ));
+    }
+
+    #[test]
+    fn capture_overlay_commands_allow_overlay_windows_and_app_windows() {
+        for command in CAPTURE_OVERLAY_COMMANDS {
+            assert!(is_command_allowed_for_window("capture-overlay-0", command));
+            assert!(is_command_allowed_for_window("capture-overlay-3", command));
+            assert!(is_command_allowed_for_window("main", command));
+            assert!(is_command_allowed_for_window("dashboard", command));
+            assert!(!is_command_allowed_for_window("history-wing", command));
+            assert!(!is_command_allowed_for_window("library-wing", command));
+            assert!(!is_command_allowed_for_window("evil-overlay", command));
+        }
+    }
+
+    #[test]
+    fn public_commands_are_allowed_for_any_window() {
+        for command in PUBLIC_COMMANDS {
+            for label in [
+                "main",
+                "dashboard",
+                "history-wing",
+                "library-wing",
+                "capture-overlay-7",
+            ] {
+                assert!(
+                    is_command_allowed_for_window(label, command),
+                    "expected {label} -> {command} allowed"
+                );
+            }
+            assert!(is_public_command(command));
+            assert!(allowed_windows_for_command(command).is_none());
+        }
     }
 
     #[test]
@@ -260,8 +460,14 @@ mod tests {
         let allowed = allowed_windows_for_command(OPEN_EXTERNAL_URL_COMMAND).unwrap();
         assert_eq!(allowed, &["main", "dashboard"][..]);
         assert_eq!(allowed, &APP_WINDOW_LABELS[..]);
-        assert!(is_command_allowed_for_window("main", OPEN_EXTERNAL_URL_COMMAND));
-        assert!(is_command_allowed_for_window("dashboard", OPEN_EXTERNAL_URL_COMMAND));
+        assert!(is_command_allowed_for_window(
+            "main",
+            OPEN_EXTERNAL_URL_COMMAND
+        ));
+        assert!(is_command_allowed_for_window(
+            "dashboard",
+            OPEN_EXTERNAL_URL_COMMAND
+        ));
         for label in [HISTORY_WING_LABEL, "library-wing", "capture-overlay-0"] {
             assert!(
                 !is_command_allowed_for_window(label, OPEN_EXTERNAL_URL_COMMAND),

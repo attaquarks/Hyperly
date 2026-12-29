@@ -1,3 +1,4 @@
+use crate::command_auth::require_command_window;
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
@@ -327,10 +328,12 @@ async fn run_batch(
 
 #[tauri::command]
 pub async fn custom_stt_batch(
+    window: tauri::WebviewWindow,
     config: CustomBatchConfig,
     language: Option<String>,
     audio_b64: String,
 ) -> Result<BatchOutcome, String> {
+    require_command_window(&window, "custom_stt_batch").map_err(|e| e.message)?;
     let audio = base64::engine::general_purpose::STANDARD
         .decode(audio_b64.trim())
         .map_err(|e| format!("Invalid audio encoding: {}", e))?;
@@ -339,9 +342,11 @@ pub async fn custom_stt_batch(
 
 #[tauri::command]
 pub async fn custom_stt_batch_test(
+    window: tauri::WebviewWindow,
     config: CustomBatchConfig,
     language: Option<String>,
 ) -> Result<BatchOutcome, String> {
+    require_command_window(&window, "custom_stt_batch_test").map_err(|e| e.message)?;
     run_batch(
         &config,
         language.as_deref().unwrap_or(""),
@@ -367,7 +372,11 @@ fn sample_pcm16() -> Result<Vec<f32>, String> {
 }
 
 #[tauri::command]
-pub async fn custom_stt_stream_test(config: SttStreamConfig) -> Result<StreamTestOutcome, String> {
+pub async fn custom_stt_stream_test(
+    window: tauri::WebviewWindow,
+    config: SttStreamConfig,
+) -> Result<StreamTestOutcome, String> {
+    require_command_window(&window, "custom_stt_stream_test").map_err(|e| e.message)?;
     let started = Instant::now();
     let samples = sample_pcm16()?;
     let (session, mut events) = spawn_session(config)?;

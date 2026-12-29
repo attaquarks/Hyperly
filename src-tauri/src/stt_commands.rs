@@ -442,7 +442,11 @@ pub async fn stt_test_stream_saved(
 
 /// Clear the one-shot STT legacy import marker (E2E cleanup support).
 #[tauri::command]
-pub async fn stt_clear_legacy_import_marker(app: AppHandle) -> Result<(), AppError> {
+pub async fn stt_clear_legacy_import_marker(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<(), AppError> {
+    require_command_window(&window, "stt_clear_legacy_import_marker")?;
     let pool = app_pool(&app).await?;
     hyperly_core::stt::clear_legacy_import_marker(&pool).await
 }

@@ -1,3 +1,4 @@
+use crate::command_auth::require_command_window;
 use base64::Engine;
 use image::codecs::png::PngEncoder;
 use image::{ColorType, GenericImageView, ImageEncoder};
@@ -39,7 +40,11 @@ impl Default for CaptureState {
 }
 
 #[tauri::command]
-pub async fn start_screen_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn start_screen_capture(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "start_screen_capture").map_err(|e| e.message)?;
     // Get all monitors
     let capture_monitors = Monitor::all().map_err(|e| format!("Failed to get monitors: {}", e))?;
 
@@ -63,7 +68,7 @@ pub async fn start_screen_capture(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<CaptureState>();
     if state.overlay_active.load(Ordering::SeqCst) {
         // Attempt to clean up any stale overlays before proceeding
-        let _ = close_overlay_window(app.clone());
+        let _ = close_overlay_windows(app.clone());
     }
     state.overlay_active.store(true, Ordering::SeqCst);
     let mut captured_monitors = HashMap::new();
@@ -177,7 +182,16 @@ pub async fn start_screen_capture(app: tauri::AppHandle) -> Result<(), String> {
 
 // close overlay window
 #[tauri::command]
-pub fn close_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
+pub fn close_overlay_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "close_overlay_window").map_err(|e| e.message)?;
+    close_overlay_windows(app)
+}
+
+/// Policy-free body of `close_overlay_window`.
+fn close_overlay_windows(app: tauri::AppHandle) -> Result<(), String> {
     // Get all webview windows and close those that are capture overlays
     let webview_windows = app.webview_windows();
 
@@ -206,10 +220,12 @@ pub fn close_overlay_window(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn capture_selected_area(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     coords: SelectionCoords,
     monitor_index: usize,
 ) -> Result<String, String> {
+    require_command_window(&window, "capture_selected_area").map_err(|e| e.message)?;
     // Get the stored captured monitors
     let state = app.state::<CaptureState>();
     let mut captured_monitors = state
@@ -274,6 +290,7 @@ pub async fn capture_selected_area(
 
 #[tauri::command]
 pub async fn capture_to_base64(window: tauri::WebviewWindow) -> Result<String, String> {
+    require_command_window(&window, "capture_to_base64").map_err(|e| e.message)?;
     let monitor_fallback = window
         .current_monitor()
         .ok()

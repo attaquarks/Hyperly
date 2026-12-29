@@ -260,10 +260,12 @@ async fn configure_stt_streaming(
 /// inside the Rust capture loop and never comes through here.
 #[tauri::command]
 fn feed_stt_streaming_audio(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     channel: String,
     audio_b64: String,
 ) -> Result<(), String> {
+    require_command_window(&window, "feed_stt_streaming_audio").map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let samples = decode_stream_pcm(&audio_b64)?;
     let state = app.state::<AudioState>();
@@ -285,7 +287,12 @@ fn feed_stt_streaming_audio(
 /// drive their own boundaries and ignore it. Fire-and-forget from the
 /// frontend VAD boundaries.
 #[tauri::command]
-fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), String> {
+fn commit_stt_streaming(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    channel: String,
+) -> Result<(), String> {
+    require_command_window(&window, "commit_stt_streaming").map_err(|e| e.message)?;
     validate_stt_channel(&channel)?;
     let state = app.state::<AudioState>();
     let sessions = state.stt_streaming.lock().map_err(|e| e.to_string())?;
@@ -299,6 +306,7 @@ fn commit_stt_streaming(app: tauri::AppHandle, channel: String) -> Result<(), St
 /// provider, surfaced as the dashboard's green/red light.
 #[tauri::command]
 async fn byok_test_streaming(
+    window: tauri::WebviewWindow,
     base_url: String,
     api_key: String,
     model: String,
@@ -309,6 +317,7 @@ async fn byok_test_streaming(
     prompt: Option<String>,
     keywords: Option<Vec<String>>,
 ) -> Result<stt_stream::StreamingSupport, String> {
+    require_command_window(&window, "byok_test_streaming").map_err(|e| e.message)?;
     let config = stt_stream::SttStreamConfig {
         base_url,
         api_key,

@@ -1,4 +1,5 @@
 #[cfg(target_os = "macos")]
+use crate::command_auth::require_command_window;
 use tauri::LogicalPosition;
 use tauri::{App, AppHandle, Emitter, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
@@ -177,6 +178,7 @@ pub fn set_window_size(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
+    require_command_window(&window, "set_window_size").map_err(|e| e.message)?;
     use tauri::{LogicalSize, Size};
 
     // The overlay's only resize path: the footer's size presets. The window is
@@ -200,12 +202,22 @@ pub fn set_window_size(
 // until restart, in dev AND production builds. Async commands run on the
 // runtime's thread pool instead, so creation dispatches to a live main loop.
 #[tauri::command]
-pub async fn open_dashboard(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_dashboard(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    require_command_window(&window, "open_dashboard").map_err(|e| e.message)?;
     show_dashboard_window(&app)
 }
 
 #[tauri::command]
-pub fn move_window(app: tauri::AppHandle, direction: String, step: i32) -> Result<(), String> {
+pub fn move_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    direction: String,
+    step: i32,
+) -> Result<(), String> {
+    require_command_window(&window, "move_window").map_err(|e| e.message)?;
     if let Some(window) = app.get_webview_window("main") {
         let current_pos = window
             .outer_position()
@@ -412,7 +424,8 @@ fn create_history_wing_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewW
 
 /// Opens (or reveals and re-docks) the history wing next to the main overlay.
 #[tauri::command]
-pub async fn open_history_wing(app: AppHandle) -> Result<(), String> {
+pub async fn open_history_wing(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    require_command_window(&window, "open_history_wing").map_err(|e| e.message)?;
     let (x, y, _, _, _) = history_wing_geometry(&app)?;
     if let Some(wing) = app.get_webview_window(HISTORY_WING_LABEL) {
         wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
@@ -431,7 +444,8 @@ pub async fn open_history_wing(app: AppHandle) -> Result<(), String> {
 
 /// Hides the wing and tells the Listen room so its toolbar button un-lights.
 #[tauri::command]
-pub fn close_history_wing(app: AppHandle) -> Result<(), String> {
+pub fn close_history_wing(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    require_command_window(&window, "close_history_wing").map_err(|e| e.message)?;
     HISTORY_WING_OPEN.store(false, std::sync::atomic::Ordering::Release);
     #[cfg(target_os = "windows")]
     crate::win_activation::release_input_before_hide();
@@ -593,7 +607,8 @@ fn create_library_wing_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewW
 /// Opens (or reveals and re-docks) the library wing next to the main overlay's
 /// left edge.
 #[tauri::command]
-pub async fn open_library_wing(app: AppHandle) -> Result<(), String> {
+pub async fn open_library_wing(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    require_command_window(&window, "open_library_wing").map_err(|e| e.message)?;
     let (x, y, _, _, _) = library_wing_geometry(&app)?;
     if let Some(wing) = app.get_webview_window(LIBRARY_WING_LABEL) {
         wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
@@ -612,7 +627,8 @@ pub async fn open_library_wing(app: AppHandle) -> Result<(), String> {
 
 /// Hides the wing and tells the Listen room so its toolbar button un-lights.
 #[tauri::command]
-pub fn close_library_wing(app: AppHandle) -> Result<(), String> {
+pub fn close_library_wing(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    require_command_window(&window, "close_library_wing").map_err(|e| e.message)?;
     LIBRARY_WING_OPEN.store(false, std::sync::atomic::Ordering::Release);
     #[cfg(target_os = "windows")]
     crate::win_activation::release_input_before_hide();
