@@ -125,16 +125,20 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
       streaming: false,
       scrubSecrets: true,
     });
+    expect(extracted.apiKey).toBe(KEY);
     const createdId = uniqueId("e2e-ai-scrub");
     await providerSave({
       id: createdId,
       kind: "ai",
       name: "E2E Scrub AI",
-      template: extracted.template,
+      template: {
+        ...extracted.template,
+        method: extracted.template.method ?? "POST",
+      },
       variables: {},
       supportsImages: false,
       streaming: false,
-      ...(extracted.apiKey ? { apiKey: «FREEPI_SECRET:SECRET_964» } : {}),
+      ...(extracted.apiKey ? { apiKey: extracted.apiKey } : {}),
     });
 
     try {
