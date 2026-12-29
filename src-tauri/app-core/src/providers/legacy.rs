@@ -13,6 +13,7 @@ use crate::db::providers::{self, ProviderRow};
 use crate::db::settings;
 use crate::error::AppError;
 use crate::providers::curl::parse_curl;
+use crate::registry::Registry;
 use crate::secrets::SecretStore;
 use crate::template::ProviderTemplate;
 
@@ -83,10 +84,19 @@ fn push_unique(list: &mut Vec<String>, value: &str) {
 }
 
 fn is_secret_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        lower.as_str(),
         "authorization" | "x-api-key" | "api-key" | "x-goog-api-key" | "proxy-authorization"
-    )
+    ) || lower.ends_with("-key")
+        || lower.ends_with("_key")
+        || lower.ends_with("-token")
+        || lower.ends_with("_token")
+        || lower.ends_with("-secret")
+        || lower.ends_with("_secret")
+        || lower.contains("auth")
+        || lower.contains("credential")
+        || lower.contains("apikey")
 }
 
 fn is_secret_field(key: &str) -> bool {
@@ -99,12 +109,19 @@ fn is_secret_field(key: &str) -> bool {
             | "key"
             | "token"
             | "access_token"
+            | "refresh_token"
+            | "id_token"
             | "authorization"
             | "secret"
             | "password"
+            | "credential"
     ) || lower.ends_with("_key")
         || lower.ends_with("_token")
         || lower.ends_with("_secret")
+        || lower.ends_with("_password")
+        || lower.ends_with("-key")
+        || lower.ends_with("-token")
+        || lower.ends_with("-secret")
 }
 
 fn is_secret_variable(name: &str) -> bool {
@@ -162,8 +179,62 @@ fn scrub_body_secrets(value: &mut Value, found: &mut Vec<String>) {
     }
 }
 
+fn scrub_url_secrets(url: &str, found: &mut Vec<String>) -> String {
+    let mut result = url.to_string();
+    // Remove userinfo (`user:pass@`) and retain the credential as the key.
+    if let Some(scheme_end) = result.find("://") {
+        let prefix_end = scheme_end + 3;
+        let after = result[prefix_end..].to_string();
+        let authority_end = after
+            .find(|ch| ch == '/' || ch == '?' || ch == '#')
+            .unwrap_or(after.len());
+        let authority = &after[..authority_end];
+        if let Some(at) = authority.rfind('@') {
+            let userinfo = &authority[..at];
+            let host = &authority[at + 1..];
+            let (_, password) = userinfo.split_once(':').unwrap_or(("", userinfo));
+            let secret = if password.is_empty() { userinfo } else { password };
+            if !secret.trim().is_empty() && !secret.contains("{{") {
+                push_unique(found, secret);
+            }
+            let scheme = result[..scheme_end].to_string();
+            result = format!("{scheme}://{host}{}", &after[authority_end..]);
+        }
+    }
+    // Scrub sensitive query parameters while keeping `{{API_KEY}}` literal.
+    let fragment = result
+        .find('#')
+        .map(|index| result[index..].to_string())
+        .unwrap_or_default();
+    let before_fragment = result
+        .split('#') .next() .unwrap_or("") .to_string();
+    if let Some(query_index) = before_fragment.find('?') {
+        let base = &before_fragment[..query_index];
+        let query = &before_fragment[query_index + 1..];
+        let mut changed = false;
+        let pairs: Vec<String> = query
+            .split('&')
+            .map(|pair| {
+                if let Some((key, value)) = pair.split_once('=') {
+                    if is_secret_field(key) && !value.trim().is_empty() && !value.contains("{{") {
+                        push_unique(found, value);
+                        changed = true;
+                        return format!("{key}={{{{API_KEY}}}}");
+                    }
+                }
+                pair.to_string()
+            })
+            .collect();
+        if changed {
+            result = format!("{base}?{}{fragment}", pairs.join("&"));
+        }
+    }
+    result
+}
+
 fn scrub_template_secrets(template: &mut ProviderTemplate) -> Vec<String> {
     let mut found = Vec::new();
+    template.url = scrub_url_secrets(&template.url, &mut found);
     let mut new_headers = BTreeMap::new();
     for (name, value) in std::mem::take(&mut template.headers) {
         let scrubbed = scrub_header_secret(&name, &value, &mut found);
@@ -227,6 +298,15 @@ async fn write_import_version(pool: &SqlitePool, version: i64) -> Result<(), App
     .await
     .map_err(|e| crate::db::map_storage_error("write AI import version", e))?;
     Ok(())
+}
+
+fn builtin_template(provider_id: &str) -> Option<ProviderTemplate> {
+    let registry = Registry::builtin();
+    let builtin = registry.ai_provider(provider_id)?;
+    let mut template = parse_curl(&builtin.curl).ok()?;
+    template.response_content_path = Some(builtin.response_content_path.clone());
+    template.streaming = builtin.streaming;
+    Some(template)
 }
 
 fn provider_display_name(provider: &LegacyProvider, index: usize) -> String {
@@ -388,6 +468,65 @@ pub async fn import_legacy_ai(
         }
     }
 
+    // Built-in provider ids present only in `ai_provider_variables` (not in
+    // the custom provider list) still carry a user's key/model. Migrate them
+    // into provider rows + the keychain bound to the built-in template origin
+    // so the legacy key is never lost when localStorage is cleaned up.
+    let builtin_ids: Vec<String> = legacy_variables
+        .keys()
+        .filter(|id| !used_ids.contains(*id) && Registry::builtin().ai_provider(id).is_some())
+        .cloned()
+        .collect();
+    for provider_id in builtin_ids {
+        let Some(mut template) = builtin_template(&provider_id) else {
+            skipped.push(provider_id);
+            continue;
+        };
+        let vars = &legacy_variables[&provider_id];
+        let mut found: Vec<String> = Vec::new();
+        let mut cleaned_vars: BTreeMap<String, String> = BTreeMap::new();
+        for (name, value) in vars {
+            if is_secret_variable(name) {
+                if !value.contains("{{") && !value.trim().is_empty() {
+                    push_unique(&mut found, value);
+                }
+            } else if !name.trim().is_empty() {
+                cleaned_vars.insert(name.clone(), value.clone());
+            }
+        }
+        found.extend(scrub_template_secrets(&mut template));
+        let mut distinct: Vec<String> = Vec::new();
+        for secret in found {
+            push_unique(&mut distinct, &secret);
+        }
+        let needs_reentry = distinct.len() > 1;
+        let binding = providers::template_origin_binding(Some(&template));
+        if distinct.len() == 1 {
+            crate::secrets::write_provider_secret(store, &provider_id, &distinct[0], &binding)?;
+        }
+        let now = now_ms();
+        let streaming = template.streaming;
+        let row = ProviderRow {
+            id: provider_id.clone(),
+            kind: "ai".to_string(),
+            name: provider_id.clone(),
+            is_custom: false,
+            template: Some(template),
+            variables: cleaned_vars,
+            supports_images: None,
+            streaming,
+            needs_reentry,
+            created_at: now,
+            updated_at: now,
+        };
+        providers::upsert_provider_row(pool, &row, false).await?;
+        used_ids.insert(provider_id.clone());
+        imported.push(provider_id.clone());
+        if needs_reentry {
+            needs_reentry_ids.push(provider_id);
+        }
+    }
+
     // Rewrite the legacy AI variables setting without secret values so no
     // secret remains in Rust-exported/imported state.
     if !legacy_variables.is_empty() {
@@ -423,9 +562,19 @@ pub async fn import_legacy_ai(
         .await;
     }
 
-    write_import_version(pool, LEGACY_AI_IMPORT_VERSION).await?;
+    // Only mark the one-time import complete when nothing was skipped and no
+    // ambiguous secret needs re-entry. Otherwise the legacy localStorage copy
+    // remains the only copy of that data and must be retained/retried.
+    let complete = skipped.is_empty() && needs_reentry_ids.is_empty();
+    if complete {
+        write_import_version(pool, LEGACY_AI_IMPORT_VERSION).await?;
+    }
     Ok(LegacyAiReport {
-        version: LEGACY_AI_IMPORT_VERSION,
+        version: if complete {
+            LEGACY_AI_IMPORT_VERSION
+        } else {
+            current
+        },
         already_imported: false,
         imported,
         skipped,

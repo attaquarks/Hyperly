@@ -38,9 +38,16 @@ export const importLegacyAiState = async (
   );
   if (!hasAnything) return null;
   const report = await providerImportLegacy(payload, invokeImpl);
-  // Verify-before-delete: only reached after the Rust import resolved.
-  storage.removeItem(LEGACY_AI_KEYS.providers);
-  storage.removeItem(LEGACY_AI_KEYS.variables);
-  storage.removeItem(LEGACY_AI_KEYS.selected);
+  // Verify-before-delete: retain the legacy keys whenever any entry was
+  // skipped or needs re-entry (its secret may be the only copy), and only
+  // remove them after a verified complete import.
+  const complete =
+    report.alreadyImported ||
+    (report.skipped.length === 0 && report.needsReentry.length === 0);
+  if (complete) {
+    storage.removeItem(LEGACY_AI_KEYS.providers);
+    storage.removeItem(LEGACY_AI_KEYS.variables);
+    storage.removeItem(LEGACY_AI_KEYS.selected);
+  }
   return report;
 };

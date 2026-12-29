@@ -126,11 +126,31 @@ async fn resolve_saved(app: &AppHandle, provider_id: &str) -> Result<ResolvedPro
             api_key: read_stored_secret(provider_id)?,
         });
     }
+    let mut variables = BTreeMap::new();
+    if let Some(serde_json::Value::Object(map)) =
+        settings::get_setting(&pool, settings::keys::AI_PROVIDER_VARIABLES).await?
+    {
+        if let Some(serde_json::Value::Object(vars)) = map.get(provider_id) {
+            for (name, value) in vars {
+                if let Some(text) = value.as_str() {
+                    variables.insert(name.clone(), text.to_string());
+                }
+            }
+        }
+    }
+    let mut api_key = read_stored_secret(provider_id)?;
+    if api_key.trim().is_empty() {
+        if let Some(key) = variables.remove("API_KEY") {
+            api_key = key;
+        }
+    } else {
+        variables.remove("API_KEY");
+    }
     Ok(ResolvedProvider {
         registry_id: provider_id.to_string(),
         template: builtin_template(provider_id)?,
-        variables: BTreeMap::new(),
-        api_key: read_stored_secret(provider_id)?,
+        variables,
+        api_key,
     })
 }
 

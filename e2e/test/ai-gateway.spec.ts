@@ -15,6 +15,7 @@ import {
 import {
   providerDelete,
   providerGet,
+  providerList,
   providerSave,
   settingsGetAll,
 } from "../helpers/rust.ts";
@@ -107,6 +108,78 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
       await server.stop();
     } catch {
       // Best-effort cleanup.
+    }
+  });
+
+  it("scrubs literal secrets from a pasted curl before saving and authenticates via the keychain", async () => {
+    await focusMainWindow();
+    const dashboard = await $("//button[contains(normalize-space(.), 'AI Provider')]");
+    await dashboard.waitForExist({ timeout: 30_000 });
+    await dashboard.click();
+    await $("#ai-providers").waitForExist({ timeout: 20_000 });
+    await $("//button[contains(normalize-space(.), 'Add Custom Provider')]").click();
+    await $("//button[contains(normalize-space(.), 'Advanced (raw curl)')]").click();
+
+    const querySecret = "e2e-query-secret-1";
+    const headerSecret = "e2e-header-secret-2";
+    const bodySecret = "e2e-body-secret-3";
+    const curl = `curl "${server.url}/v1/chat/completions?key=${querySecret}&keep=1" \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${KEY}" \\\n  -H "X-Credential: ${headerSecret}" \\\n  -d '{"api_key":"${bodySecret}","model":"mock-model-a","messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{TEXT}}"}]}'`;
+
+    const textarea = await $("textarea");
+    await textarea.waitForExist({ timeout: 10_000 });
+    await textarea.setValue(curl);
+    await $("input[placeholder='choices[0].message.content']").setValue(
+      "choices[0].message.content"
+    );
+    const before = new Set((await providerList()).map((row) => row.id));
+    await $("//button[contains(normalize-space(.), 'Save Provider')]").click();
+
+    let createdId = "";
+    await browser.waitUntil(
+      async () => {
+        const rows = await providerList();
+        const created = rows.find(
+          (row) => row.kind === "ai" && row.isCustom && !before.has(row.id)
+        );
+        if (created) createdId = created.id;
+        return !!created;
+      },
+      { timeout: 15_000, timeoutMsg: "custom provider was not saved to Rust" }
+    );
+    try {
+      const detail = await providerGet(createdId);
+      const wire = JSON.stringify(detail);
+      for (const secret of [querySecret, headerSecret, bodySecret]) {
+        expect(wire).not.toContain(secret);
+      }
+      expect(detail?.hasSecret).toBe(true);
+      expect(detail?.template?.url).toContain("key={{API_KEY}}");
+      expect(JSON.stringify(detail?.template?.headers)).toContain("{{API_KEY}}");
+
+      server.setChat({ kind: "json", content: "scrubbed ok" });
+      const chat = await chatViaChannel({
+        request: {
+          providerId: createdId,
+          userText: "hi",
+          streaming: false,
+        },
+      });
+      expect(chat.events.some((event) => event.type === "done")).toBe(true);
+      const request = server.lastRequest();
+      expect(request?.headers.authorization).toBe(`Bearer ${KEY}`);
+      expect(request?.query.key).toBe(KEY);
+      expect(request?.headers["x-credential"]).toBe(KEY);
+    } finally {
+      await providerDelete(createdId).catch(() => undefined);
+      try {
+        const chatsNav = await $("//button[contains(normalize-space(.), 'Chats')]");
+        if (await chatsNav.isExisting()) {
+          await chatsNav.click();
+          await browser.pause(400);
+        }
+      } catch {
+        // Best-effort cleanup.
+      }
     }
   });
 
