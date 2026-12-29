@@ -182,18 +182,19 @@ describe("Rust AI gateway through mock provider (AI02/H01)", () => {
       // Best-effort cleanup.
     }
     // Leave the dashboard on /chats so later specs can identify the overlay.
-    try {
-      await focusDashboardWindow();
-      const chatsNav = await $(
-        '//button[contains(normalize-space(.), "Chats")]'
-      );
-      if (await chatsNav.isExisting()) {
-        await chatsNav.click();
-        await browser.pause(400);
+    await focusDashboardWindow();
+    const chatsNav = await $(
+      '//button[contains(normalize-space(.), "Chats")]'
+    );
+    await chatsNav.waitForExist({ timeout: 30_000 });
+    await chatsNav.click();
+    await browser.waitUntil(
+      async () => String(await browser.getUrl()).includes("/chats"),
+      {
+        timeout: 15_000,
+        timeoutMsg: "dashboard did not return to /chats after ai-gateway",
       }
-    } catch {
-      // Best-effort cleanup.
-    }
+    );
   });
 
   it("discovers models through draft and saved providers and runs both connection tests", async () => {
