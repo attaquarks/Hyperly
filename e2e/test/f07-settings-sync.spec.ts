@@ -26,6 +26,7 @@ import {
   uniqueId,
 } from "../helpers/app.ts";
 import {
+  providerGet,
   settingsGetAll,
   settingsSet,
   syncMicConsent,
@@ -282,12 +283,10 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     await modelInput.waitForExist({ timeout: 15_000 });
     await modelInput.setValue(uniqueModel);
     await browser.waitUntil(
-      async () =>
-        (await variablesMap("ai_provider_variables"))[targetAi]?.model ===
-        uniqueModel,
+      async () => (await providerGet(targetAi))?.variables?.model === uniqueModel,
       {
         timeout: 15_000,
-        timeoutMsg: "AI provider variables did not persist to Rust settings",
+        timeoutMsg: "AI provider variables did not persist to the Rust provider row",
       }
     );
 
@@ -357,8 +356,9 @@ describe("Rust settings cross-window sync and UI hydration (F07/H01)", () => {
     expect(Object.keys(persistedSttVars[targetStt] ?? {})).not.toContain(
       "api_key"
     );
-    const persistedAiVars = await variablesMap("ai_provider_variables");
-    expect(Object.keys(persistedAiVars[targetAi] ?? {})).not.toContain(
+    const persistedAiRow = await providerGet(targetAi);
+    expect(persistedAiRow?.variables?.model).toBe(uniqueModel);
+    expect(Object.keys(persistedAiRow?.variables ?? {})).not.toContain(
       "api_key"
     );
 

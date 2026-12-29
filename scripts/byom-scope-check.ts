@@ -67,8 +67,17 @@ assert(
 );
 const ai = read("src/lib/functions/ai-response.function.ts");
 assert(
-  /fetchImpl \?\? \(url\?\.includes\("http"\) \? tauriFetch : fetch\)/.test(ai),
-  "ai-response.function.ts: AI requests must select the Tauri client for http(s) URLs"
+  /chatStart\(/.test(ai) && /chatCancel\(/.test(ai),
+  "ai-response.function.ts: AI requests must go through the Rust gateway adapter"
+);
+assert(
+  !/plugin-http|tauriFetch/.test(ai),
+  "ai-response.function.ts: AI requests must not use plugin-http in the WebView"
+);
+const modelsFn = read("src/lib/functions/fetch-models.function.ts");
+assert(
+  /modelsList\(/.test(modelsFn) && !/plugin-http|tauriFetch/.test(modelsFn),
+  "fetch-models.function.ts: model discovery must go through the Rust gateway"
 );
 
 if (failures.length > 0) {
