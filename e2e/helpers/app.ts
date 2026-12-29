@@ -70,13 +70,18 @@ export const getAppVersion = (): Promise<string> =>
   invoke<string>("get_app_version");
 
 /**
- * Switch the WebDriver session to the main overlay window. The dashboard is
- * pre-created at startup and loads `/chats`, so the overlay is the window
- * whose URL is not the dashboard route.
+ * Switch the WebDriver session to the main overlay window. WDIO window
+ * handles are Tauri webview labels (`main`, `dashboard`, `history-wing`,
+ * `library-wing`, `capture-overlay-N`), so prefer the exact `main` label and
+ * only fall back to URL matching if a driver exposes opaque handles.
  */
 export const focusMainWindow = async (): Promise<void> => {
   const browser = getBrowser();
   const handles = (await browser.getWindowHandles()) as string[];
+  if (handles.includes("main")) {
+    await browser.switchToWindow("main");
+    return;
+  }
   for (const handle of handles) {
     await browser.switchToWindow(handle);
     const url = String(await browser.getUrl());
@@ -88,12 +93,31 @@ export const focusMainWindow = async (): Promise<void> => {
 };
 
 /**
- * Open (or focus) the dashboard window and switch the session to it. Mirrors
- * the logic proved in providers.spec.ts.
+ * Open (or focus) the dashboard window and switch the session to it. WDIO
+ * window handles are Tauri webview labels, so prefer the exact `dashboard`
+ * label regardless of the route it is on. Keep the title/URL heuristic only as
+ * a fallback for drivers that expose opaque handles.
  */
 export const focusDashboardWindow = async (): Promise<void> => {
   const browser = getBrowser();
   await invoke("open_dashboard");
+  try {
+    await browser.waitUntil(
+      async () => {
+        const handles = (await browser.getWindowHandles()) as string[];
+        if (!handles.includes("dashboard")) return false;
+        await browser.switchToWindow("dashboard");
+        return true;
+      },
+      {
+        timeout: 20_000,
+        timeoutMsg: "dashboard webview handle was not available",
+      }
+    );
+    return;
+  } catch {
+    // Fall back to the title/URL heuristic only when no `dashboard` label appears.
+  }
   await browser.waitUntil(
     async () => {
       for (const handle of await browser.getWindowHandles()) {

@@ -10,6 +10,8 @@
  * No external STT/AI network calls are made: missing credentials exercise the
  * local validation paths so CI stays deterministic.
  */
+import { focusDashboardWindow } from "../helpers/app.ts";
+
 const artifactsDir = process.env.E2E_ARTIFACTS_DIR
   ? process.env.E2E_ARTIFACTS_DIR
   : "e2e/artifacts";
@@ -27,32 +29,6 @@ const invoke = <T = unknown>(command: string, args?: Record<string, unknown>) =>
     command,
     args
   ) as Promise<T>;
-
-const focusDashboardWindow = async (): Promise<void> => {
-  await invoke("open_dashboard");
-  await browser.waitUntil(
-    async () => {
-      for (const handle of await browser.getWindowHandles()) {
-        await browser.switchToWindow(handle);
-        const title = await browser.getTitle();
-        const url = await browser.getUrl();
-        if (
-          title.includes("Dashboard") ||
-          url.includes("/chats") ||
-          url.includes("/dev-space") ||
-          url.includes("/dashboard")
-        ) {
-          return true;
-        }
-      }
-      return false;
-    },
-    {
-      timeout: 20_000,
-      timeoutMsg: "dashboard window (title 'Hyperly - Dashboard') was not available",
-    }
-  );
-};
 
 after(async () => {
   // Leave the dashboard on its default /chats route so later specs (smoke)

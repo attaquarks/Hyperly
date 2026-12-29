@@ -324,7 +324,7 @@ fn scrub_template_secrets(template: &mut ProviderTemplate) -> Vec<String> {
             let trimmed = value.trim();
             let prefixed = trimmed
                 .split_once(' ')
-                .map(|(prefix, rest)| {
+                .map(|(_prefix, rest)| {
                     let rest = rest.trim();
                     !rest.is_empty()
                         && !rest.contains(' ')

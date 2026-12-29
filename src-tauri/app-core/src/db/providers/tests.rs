@@ -371,6 +371,75 @@ async fn bound_secret_for_rejects_mismatched_origin() {
 }
 
 #[tokio::test]
+async fn copy_secret_uses_injected_clipboard_without_reveal_and_delete_removes_secret() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let clipboard = MemoryClipboard::new();
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://api.example.com/v1", Some(KEY)),
+    )
+    .await
+    .unwrap();
+    let secret_key = secrets::provider_secret_key("p1");
+    assert!(store.contains(&secret_key));
+
+    // Copy returns only a boolean; the raw key goes straight to the injected
+    // clipboard (never through the returned value).
+    let copied = copy_provider_secret(&store, &clipboard, "p1")
+        .await
+        .unwrap();
+    assert!(copied);
+    assert_eq!(clipboard.last_text().as_deref(), Some(KEY));
+    assert!(!copy_provider_secret(&store, &clipboard, "missing")
+        .await
+        .unwrap());
+
+    // Origin change deletes the secret; copying must return false and must not
+    // overwrite the clipboard.
+    let empty_clipboard = MemoryClipboard::new();
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://other.example.com/v1", None),
+    )
+    .await
+    .unwrap();
+    assert!(!store.contains(&secret_key));
+    assert!(!copy_provider_secret(&store, &empty_clipboard, "p1")
+        .await
+        .unwrap());
+    assert_eq!(empty_clipboard.last_text(), None);
+
+    // Replacing the key rebinds it, then delete removes both row and secret.
+    let replacement = "replacement-key-5678";
+    save_provider(
+        &pool,
+        &store,
+        input("p1", "https://other.example.com/v1", Some(replacement)),
+    )
+    .await
+    .unwrap();
+    assert!(store.contains(&secret_key));
+    delete_provider(&pool, &store, "p1").await.unwrap();
+    assert!(get_provider(&pool, &store, "p1").await.unwrap().is_none());
+    assert!(!store.contains(&secret_key));
+    assert!(!copy_provider_secret(&store, &clipboard, "p1")
+        .await
+        .unwrap());
+
+    // Deleting an id with no row still clears a stray credential entry.
+    secrets::write_provider_secret(&store, "stray", "stray-secret-1234", "origin").unwrap();
+    let stray_key = secrets::provider_secret_key("stray");
+    assert!(store.contains(&stray_key));
+    delete_provider(&pool, &store, "stray").await.unwrap();
+    assert!(!store.contains(&stray_key));
+
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
 async fn corrupt_stored_secret_is_deleted_and_requires_reentry() {
     let (pool, path) = test_pool().await;
     let store = MemorySecretStore::new();
@@ -388,5 +457,48 @@ async fn corrupt_stored_secret_is_deleted_and_requires_reentry() {
     assert!(summary.needs_reentry, "corrupt secret must force re-entry");
     assert!(!summary.has_secret);
     assert!(!store.contains(&crate::secrets::provider_secret_key("p1")));
+    cleanup(pool, path).await;
+}
+
+#[tokio::test]
+async fn provider_save_errors_never_echo_fake_secrets_from_url_or_body() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let fake_secret = "fake-provider-secret-1234";
+
+    // Credentials embedded in the URL are rejected without echoing the URL.
+    let embedded = format!("http://user:{fake_secret}@api.example.com/v1");
+    let mut bad = input("p1", &embedded, Some(fake_secret));
+    bad.variables
+        .insert("BODY_SECRET".to_string(), fake_secret.to_string());
+    let err = save_provider(&pool, &store, bad).await.unwrap_err();
+    assert!(!err.message.contains(fake_secret), "{}", err.message);
+
+    // Unsupported schemes with a secret in the query are rejected without
+    // echoing the URL/query.
+    let ftp_with_secret = format!("ftp://api.example.com/v1?key={fake_secret}");
+    let mut bad_scheme = input("p2", &ftp_with_secret, Some(fake_secret));
+    bad_scheme
+        .variables
+        .insert("model".to_string(), format!("model-{fake_secret}"));
+    let err = save_provider(&pool, &store, bad_scheme).await.unwrap_err();
+    assert!(!err.message.contains(fake_secret), "{}", err.message);
+
+    // A DB-layer failure with the fake secret present in the input/template
+    // body must not surface the secret in the storage error.
+    let (closed_pool, closed_path) = test_pool().await;
+    closed_pool.close().await;
+    let mut failing = input("p3", "https://api.example.com/v1", Some(fake_secret));
+    failing.template.as_mut().unwrap().body =
+        Some(json!({"model": "{{MODEL}}", "secret": fake_secret}));
+    failing
+        .variables
+        .insert("MODEL".to_string(), format!("m-{fake_secret}"));
+    let err = save_provider(&closed_pool, &store, failing)
+        .await
+        .unwrap_err();
+    assert!(!err.message.contains(fake_secret), "{}", err.message);
+
+    cleanup(closed_pool, closed_path).await;
     cleanup(pool, path).await;
 }

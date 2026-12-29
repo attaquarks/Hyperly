@@ -75,6 +75,9 @@ pub const PROVIDER_COMMANDS: [&str; 6] = [
 /// Rust-owned external-link opener command.
 pub const OPEN_EXTERNAL_URL_COMMAND: &str = "open_external_url";
 
+/// Screen-OCR command (OCR01) — only the full app windows may invoke it.
+pub const OCR_COMMANDS: [&str; 1] = ["ocr_scan_screen"];
+
 /// Window labels allowed to invoke `command`, or `None` when `command` is not
 /// covered by this policy (callers must treat `None` as denied).
 pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static str]> {
@@ -86,6 +89,7 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
         || TRANSCRIPT_COMMANDS.contains(&command)
         || SETTINGS_COMMANDS.contains(&command)
         || PROVIDER_COMMANDS.contains(&command)
+        || OCR_COMMANDS.contains(&command)
         || command == OPEN_EXTERNAL_URL_COMMAND
     {
         return Some(&APP_WINDOW_LABELS);
@@ -112,6 +116,7 @@ mod tests {
             .chain(TRANSCRIPT_COMMANDS.iter())
             .chain(SETTINGS_COMMANDS.iter())
             .chain(PROVIDER_COMMANDS.iter())
+            .chain(OCR_COMMANDS.iter())
             .copied()
             .chain(std::iter::once(OPEN_EXTERNAL_URL_COMMAND))
             .collect()

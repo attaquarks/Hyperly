@@ -345,8 +345,7 @@ const HISTORY_WING_WIDTH_RATIO: f64 = 0.6;
 const HISTORY_WING_HEIGHT_RATIO: f64 = 0.62;
 /// Whether the user considers the wing open, so it can follow the main
 /// overlay's hide/show toggles without the Listen room re-issuing a command.
-static HISTORY_WING_OPEN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static HISTORY_WING_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Wing geometry in physical pixels, clamped inside the main overlay's
 /// monitor so a right-docked overlay still gets its wing fully on screen.
@@ -382,9 +381,7 @@ fn history_wing_geometry<R: Runtime>(
     Ok((x, y, width, height, scale))
 }
 
-fn create_history_wing_window<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<WebviewWindow<R>, String> {
+fn create_history_wing_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, String> {
     let (x, y, width, height, scale) = history_wing_geometry(app)?;
     // Builder geometry is logical; the measurement was physical.
     let window = WebviewWindowBuilder::new(
@@ -465,9 +462,8 @@ pub fn setup_history_wing_sync<R: Runtime>(app: &AppHandle<R>) {
                 return;
             }
             if let Ok((x, y, _, _, _)) = history_wing_geometry(&handle) {
-                let _ = wing.set_position(tauri::Position::Physical(
-                    tauri::PhysicalPosition { x, y },
-                ));
+                let _ =
+                    wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
             }
         }
     });
@@ -496,9 +492,7 @@ pub fn restore_history_wing_with_main<R: Runtime>(app: &AppHandle<R>) {
     }
     if let Some(wing) = app.get_webview_window(HISTORY_WING_LABEL) {
         if let Ok((x, y, _, _, _)) = history_wing_geometry(app) {
-            let _ = wing.set_position(tauri::Position::Physical(
-                tauri::PhysicalPosition { x, y },
-            ));
+            let _ = wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
         }
         #[cfg(target_os = "windows")]
         if let Err(e) = crate::win_activation::show_window_no_activate(&wing) {
@@ -533,8 +527,7 @@ const LIBRARY_WING_WIDTH_RATIO: f64 = 0.6;
 const LIBRARY_WING_HEIGHT_RATIO: f64 = 0.62;
 /// Whether the user considers the wing open, so it can follow the main
 /// overlay's hide/show toggles without the Listen room re-issuing a command.
-static LIBRARY_WING_OPEN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static LIBRARY_WING_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Wing geometry in physical pixels, clamped inside the main overlay's
 /// monitor so a left-docked overlay still gets its wing fully on screen.
@@ -569,9 +562,7 @@ fn library_wing_geometry<R: Runtime>(
     Ok((x, y, width, height, scale))
 }
 
-fn create_library_wing_window<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<WebviewWindow<R>, String> {
+fn create_library_wing_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, String> {
     let (x, y, width, height, scale) = library_wing_geometry(app)?;
     // Builder geometry is logical; the measurement was physical.
     let window = WebviewWindowBuilder::new(
@@ -652,9 +643,8 @@ pub fn setup_library_wing_sync<R: Runtime>(app: &AppHandle<R>) {
                 return;
             }
             if let Ok((x, y, _, _, _)) = library_wing_geometry(&handle) {
-                let _ = wing.set_position(tauri::Position::Physical(
-                    tauri::PhysicalPosition { x, y },
-                ));
+                let _ =
+                    wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
             }
         }
     });
@@ -682,9 +672,7 @@ pub fn restore_library_wing_with_main<R: Runtime>(app: &AppHandle<R>) {
     }
     if let Some(wing) = app.get_webview_window(LIBRARY_WING_LABEL) {
         if let Ok((x, y, _, _, _)) = library_wing_geometry(app) {
-            let _ = wing.set_position(tauri::Position::Physical(
-                tauri::PhysicalPosition { x, y },
-            ));
+            let _ = wing.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
         }
         #[cfg(target_os = "windows")]
         if let Err(e) = crate::win_activation::show_window_no_activate(&wing) {

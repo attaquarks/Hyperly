@@ -1,5 +1,6 @@
 import path from "node:path";
 import fs from "node:fs";
+import { focusDashboardWindow } from "../helpers/app.ts";
 
 /**
  * Overlay ambient-glass material E2E:
@@ -18,26 +19,6 @@ const shot = async (name: string): Promise<void> => {
   fs.mkdirSync(artifactsDir, { recursive: true });
   await browser.saveScreenshot(path.join(artifactsDir, `${name}.png`));
 };
-
-const invoke = <T = unknown>(
-  command: string,
-  args?: Record<string, unknown>
-): Promise<T> =>
-  browser.execute(
-    (cmd, payload) =>
-      (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (
-              c: string,
-              a?: Record<string, unknown>
-            ) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__.invoke(cmd, payload),
-    command,
-    args
-  ) as Promise<T>;
 
 type GlassPrefs = {
   theme?: "dark" | "light";
@@ -67,38 +48,6 @@ const focusOverlayWindow = async (): Promise<string> => {
     if (isOverlay) return handle;
   }
   throw new Error("main overlay window (.hyperly-overlay-shell) not found");
-};
-
-const focusDashboardWindow = async (): Promise<string> => {
-  await invoke("open_dashboard");
-  let found: string | null = null;
-  await browser.waitUntil(
-    async () => {
-      for (const handle of await browser.getWindowHandles()) {
-        await browser.switchToWindow(handle);
-        const url = await browser.getUrl();
-        const title = await browser.getTitle();
-        if (
-          url.includes("/chats") ||
-          url.includes("/settings") ||
-          url.includes("/dashboard") ||
-          url.includes("/dev-space") ||
-          title.includes("Dashboard")
-        ) {
-          found = handle;
-          return true;
-        }
-      }
-      return false;
-    },
-    {
-      timeout: 20_000,
-      timeoutMsg: "dashboard window was not available",
-    }
-  );
-  if (!found) throw new Error("dashboard handle missing");
-  await browser.switchToWindow(found);
-  return found;
 };
 
 const openDashboardSettings = async (): Promise<void> => {

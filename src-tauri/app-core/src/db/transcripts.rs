@@ -2,13 +2,14 @@
 //! (migration 3 tables).
 //!
 //! Mirrors `src/lib/transcript-store.ts`: events are written before the
-//! caller can reach the AI, orphan-only retention is 90 days, and dead-letter
-//! audio is capped to the newest `MAX_DEAD_LETTERS` rows. Writes run inside
-//! transactions where more than one statement is involved.
+//! caller can reach the AI, orphan-only retention is 90 days, and unsaved
+//! orphan dead-letter audio is capped to the newest `MAX_DEAD_LETTERS` rows.
+//! Conversation-owned audio is kept until its conversation is deleted. Writes
+//! run inside transactions where more than one statement is involved.
 
 use super::{
     invalid_input, map_storage_error, AddDeadLetterInput, AddTranscriptEventInput, DeadLetterAudio,
-    PruneOrphansResult, TranscriptEvent,
+    PruneOrphansResult, StartupRetentionResult, TranscriptEvent,
 };
 use crate::AppError;
 use base64::Engine;
@@ -17,8 +18,14 @@ use sqlx::{Row, SqlitePool};
 
 pub const ORPHAN_RETENTION_DAYS: i64 = 90;
 pub const ORPHAN_RETENTION_MS: i64 = ORPHAN_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-/// Dead-letter audio is capped so a long provider outage cannot grow unbounded.
+/// Unsaved dead-letter audio is capped so a long provider outage cannot grow
+/// unbounded. Conversation-owned rows are exempt and live until their
+/// conversation is deleted.
 pub const MAX_DEAD_LETTERS: i64 = 20;
+const ORPHAN_CAP_DELETE_SQL: &str = "DELETE FROM transcript_dead_letter_audio \
+    WHERE conversation_id IS NULL AND id NOT IN \
+    (SELECT id FROM transcript_dead_letter_audio WHERE conversation_id IS NULL \
+     ORDER BY id DESC LIMIT ?)";
 
 const VALID_SOURCES: [&str; 2] = ["system", "microphone"];
 const VALID_KINDS: [&str; 3] = ["partial", "final", "ai_response"];
@@ -221,15 +228,13 @@ pub async fn add_dead_letter(
     .await
     .map_err(|e| map_storage_error("insert dead letter audio", e))?;
 
-    // Cap the table: keep the newest rows, drop the rest.
-    sqlx::query(
-        "DELETE FROM transcript_dead_letter_audio WHERE id NOT IN \
-         (SELECT id FROM transcript_dead_letter_audio ORDER BY id DESC LIMIT ?)",
-    )
-    .bind(cap)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| map_storage_error("prune dead letter cap", e))?;
+    // Cap only the unsaved orphan rows: conversation-owned audio is kept
+    // forever until its conversation is deleted.
+    sqlx::query(ORPHAN_CAP_DELETE_SQL)
+        .bind(cap)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| map_storage_error("prune dead letter cap", e))?;
 
     tx.commit()
         .await
@@ -311,6 +316,48 @@ pub async fn count_transcript_events(pool: &SqlitePool) -> Result<i64, AppError>
         .fetch_one(pool)
         .await
         .map_err(|e| map_storage_error("count transcript events", e))
+}
+
+/// Enforce the newest-`max_dead_letters` cap on unsaved orphan dead-letter
+/// audio. Conversation-owned rows are never touched.
+///
+/// A non-positive cap falls back to [`MAX_DEAD_LETTERS`] (never deletes all
+/// rows), matching the cap applied on insert.
+pub async fn prune_dead_letter_overflow(
+    pool: &SqlitePool,
+    max_dead_letters: i64,
+) -> Result<u64, AppError> {
+    let cap = if max_dead_letters <= 0 {
+        MAX_DEAD_LETTERS
+    } else {
+        max_dead_letters
+    };
+    let result = sqlx::query(ORPHAN_CAP_DELETE_SQL)
+        .bind(cap)
+        .execute(pool)
+        .await
+        .map_err(|e| map_storage_error("prune dead letter overflow", e))?;
+    Ok(result.rows_affected())
+}
+
+/// App-startup retention pass (SEC02):
+/// 1. prune expired orphan transcript events + dead-letter audio using the
+///    90-day orphan retention window (`prune_orphans`), keeping conversation-
+///    owned rows;
+/// 2. enforce the [`MAX_DEAD_LETTERS`] overflow cap on orphan rows so a
+///    provider outage can never grow the audio table without bound; rows owned
+///    by a conversation are kept until that conversation is deleted.
+pub async fn run_startup_retention(
+    pool: &SqlitePool,
+    now_ms: i64,
+) -> Result<StartupRetentionResult, AppError> {
+    let pruned = prune_orphans(pool, now_ms, ORPHAN_RETENTION_MS).await?;
+    let overflow = prune_dead_letter_overflow(pool, MAX_DEAD_LETTERS).await?;
+    Ok(StartupRetentionResult {
+        events_pruned: pruned.events,
+        orphan_dead_letters_pruned: pruned.dead_letters,
+        overflow_dead_letters_pruned: overflow,
+    })
 }
 
 #[cfg(test)]
@@ -525,6 +572,272 @@ mod tests {
         assert_eq!(remaining[0].text, "recent orphan");
         assert_eq!(count_transcript_events(&pool).await.unwrap(), 2);
 
+        cleanup(pool, path).await;
+    }
+
+    #[tokio::test]
+    async fn add_dead_letter_cap_only_prunes_orphans() {
+        let (pool, path) = test_pool().await;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"cap-bytes");
+        seed_conversation(&pool, "conv-owned").await;
+
+        add_dead_letter(
+            &pool,
+            AddDeadLetterInput {
+                source: "system".into(),
+                audio_base64: b64.clone(),
+                attempts: 1,
+                error: None,
+                conversation_id: Some("conv-owned".into()),
+            },
+            1,
+            2,
+        )
+        .await
+        .unwrap();
+        for ts in 2..=4i64 {
+            add_dead_letter(
+                &pool,
+                AddDeadLetterInput {
+                    source: "system".into(),
+                    audio_base64: b64.clone(),
+                    attempts: 1,
+                    error: None,
+                    conversation_id: None,
+                },
+                ts,
+                2,
+            )
+            .await
+            .unwrap();
+        }
+
+        let remaining = list_dead_letters(&pool, 50).await.unwrap();
+        assert_eq!(remaining.len(), 3, "owned row plus newest two orphans");
+        assert!(remaining
+            .iter()
+            .any(|row| row.conversation_id.as_deref() == Some("conv-owned")));
+        let mut orphan_times: Vec<i64> = remaining
+            .iter()
+            .filter(|row| row.conversation_id.is_none())
+            .map(|row| row.created_at)
+            .collect();
+        orphan_times.sort_unstable();
+        assert_eq!(orphan_times, vec![3, 4]);
+        cleanup(pool, path).await;
+    }
+
+    #[tokio::test]
+    async fn dead_letter_overflow_cap_keeps_newest_orphans_and_preserves_owned_rows() {
+        let (pool, path) = test_pool().await;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"cap-bytes");
+        seed_conversation(&pool, "conv-owned").await;
+
+        // One conversation-owned row plus five orphans, inserted with a large
+        // per-insert cap so startup overflow pruning can be observed separately.
+        add_dead_letter(
+            &pool,
+            AddDeadLetterInput {
+                source: "system".into(),
+                audio_base64: b64.clone(),
+                attempts: 1,
+                error: None,
+                conversation_id: Some("conv-owned".into()),
+            },
+            0,
+            100,
+        )
+        .await
+        .unwrap();
+        for ts in 1..=5i64 {
+            add_dead_letter(
+                &pool,
+                AddDeadLetterInput {
+                    source: "system".into(),
+                    audio_base64: b64.clone(),
+                    attempts: 1,
+                    error: None,
+                    conversation_id: None,
+                },
+                ts,
+                100,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(list_dead_letters(&pool, 50).await.unwrap().len(), 6);
+
+        // Non-positive cap falls back to MAX_DEAD_LETTERS (20), never deletes all.
+        assert_eq!(prune_dead_letter_overflow(&pool, 0).await.unwrap(), 0);
+        assert_eq!(prune_dead_letter_overflow(&pool, -1).await.unwrap(), 0);
+        assert_eq!(list_dead_letters(&pool, 50).await.unwrap().len(), 6);
+
+        // Cap = 2 applies to orphans only: three oldest orphans go, the bound
+        // conversation-owned row and newest two orphans stay.
+        assert_eq!(prune_dead_letter_overflow(&pool, 2).await.unwrap(), 3);
+        let remaining = list_dead_letters(&pool, 50).await.unwrap();
+        assert_eq!(remaining.len(), 3);
+        assert!(
+            remaining
+                .iter()
+                .any(|row| row.conversation_id.as_deref() == Some("conv-owned")
+                    && row.created_at == 0)
+        );
+        let mut orphan_times: Vec<i64> = remaining
+            .iter()
+            .filter(|row| row.conversation_id.is_none())
+            .map(|row| row.created_at)
+            .collect();
+        orphan_times.sort_unstable();
+        assert_eq!(orphan_times, vec![4, 5]);
+        cleanup(pool, path).await;
+    }
+
+    #[tokio::test]
+    async fn deleting_conversation_removes_its_dead_letter_audio_but_keeps_orphans() {
+        let (pool, path) = test_pool().await;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"owner-bytes");
+        seed_conversation(&pool, "conv-delete").await;
+        seed_conversation(&pool, "conv-keep").await;
+
+        for (conversation_id, ts) in [
+            (Some("conv-delete"), 1i64),
+            (Some("conv-keep"), 2),
+            (None, 3),
+        ] {
+            add_dead_letter(
+                &pool,
+                AddDeadLetterInput {
+                    source: "microphone".into(),
+                    audio_base64: b64.clone(),
+                    attempts: 3,
+                    error: Some("timeout".into()),
+                    conversation_id: conversation_id.map(str::to_string),
+                },
+                ts,
+                100,
+            )
+            .await
+            .unwrap();
+        }
+
+        assert!(
+            crate::db::conversations::delete_conversation(&pool, "conv-delete")
+                .await
+                .unwrap()
+        );
+        let remaining = list_dead_letters(&pool, 50).await.unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining
+            .iter()
+            .any(|row| row.conversation_id.as_deref() == Some("conv-keep")));
+        assert!(remaining.iter().any(|row| row.conversation_id.is_none()));
+        assert!(!remaining
+            .iter()
+            .any(|row| row.conversation_id.as_deref() == Some("conv-delete")));
+
+        crate::db::conversations::delete_all_conversations(&pool)
+            .await
+            .unwrap();
+        let after_delete_all = list_dead_letters(&pool, 50).await.unwrap();
+        assert_eq!(after_delete_all.len(), 1, "only the orphan row remains");
+        assert_eq!(after_delete_all[0].conversation_id, None);
+        cleanup(pool, path).await;
+    }
+
+    #[tokio::test]
+    async fn startup_retention_prunes_expired_orphans_then_overflow() {
+        let (pool, path) = test_pool().await;
+        let now = 1_000_000_000_000i64;
+        let old = now - ORPHAN_RETENTION_MS - 1_000;
+        let recent = now - 1_000;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"retention-bytes");
+
+        add_transcript_event(&pool, event(None, "system", "final", "old orphan"), old)
+            .await
+            .unwrap();
+        add_transcript_event(&pool, event(None, "system", "final", "recent orphan"), recent)
+            .await
+            .unwrap();
+        seed_conversation(&pool, "conv-old").await;
+        add_transcript_event(
+            &pool,
+            event(Some("conv-old"), "system", "final", "bound old"),
+            old,
+        )
+        .await
+        .unwrap();
+
+        let b64_clone = b64.clone();
+        add_dead_letter(
+            &pool,
+            AddDeadLetterInput {
+                source: "system".into(),
+                audio_base64: b64_clone.clone(),
+                attempts: 1,
+                error: None,
+                conversation_id: None,
+            },
+            old,
+            100,
+        )
+        .await
+        .unwrap();
+        add_dead_letter(
+            &pool,
+            AddDeadLetterInput {
+                source: "system".into(),
+                audio_base64: b64_clone.clone(),
+                attempts: 1,
+                error: None,
+                conversation_id: Some("conv-old".into()),
+            },
+            old,
+            100,
+        )
+        .await
+        .unwrap();
+        add_dead_letter(
+            &pool,
+            AddDeadLetterInput {
+                source: "microphone".into(),
+                audio_base64: b64_clone,
+                attempts: 1,
+                error: None,
+                conversation_id: None,
+            },
+            recent,
+            100,
+        )
+        .await
+        .unwrap();
+
+        let result = run_startup_retention(&pool, now).await.unwrap();
+        assert_eq!(result.events_pruned, 1, "old orphan event only");
+        assert_eq!(result.orphan_dead_letters_pruned, 1, "old orphan audio only");
+        assert_eq!(result.overflow_dead_letters_pruned, 0);
+
+        // Conversation-owned old rows survive the age policy; recent rows stay.
+        let orphans = list_recent_orphan_events(&pool, 10).await.unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0].text, "recent orphan");
+        assert_eq!(count_transcript_events(&pool).await.unwrap(), 2);
+        let bound = list_transcript_events(&pool, "conv-old", 50).await.unwrap();
+        assert_eq!(bound.len(), 1);
+        assert_eq!(bound[0].text, "bound old");
+
+        let dead_letters = list_dead_letters(&pool, 50).await.unwrap();
+        assert_eq!(dead_letters.len(), 2);
+        assert!(dead_letters
+            .iter()
+            .any(|row| row.conversation_id.as_deref() == Some("conv-old")));
+        assert!(dead_letters.iter().any(|row| row.created_at == recent));
+
+        // Empty database is a clean no-op.
+        let (empty_pool, empty_path) = test_pool().await;
+        let empty = run_startup_retention(&empty_pool, now).await.unwrap();
+        assert_eq!(empty, StartupRetentionResult::default());
+        cleanup(empty_pool, empty_path).await;
         cleanup(pool, path).await;
     }
 }

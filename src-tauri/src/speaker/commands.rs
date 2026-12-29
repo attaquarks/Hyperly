@@ -49,8 +49,8 @@ impl Default for VadConfig {
             sensitivity_rms: 0.012, // Much less sensitive - only real speech
             voice_sensitivity: default_voice_sensitivity(),
             silence_chunks: 141, // mirror of TURN_HANGOVER_MS @48k; not read (see run_vad_capture)
-            min_speech_chunks: 7,   // ~0.16s - captures short answers
-            pre_speech_chunks: 12,  // ~0.27s - enough to catch word start
+            min_speech_chunks: 7, // ~0.16s - captures short answers
+            pre_speech_chunks: 12, // ~0.27s - enough to catch word start
             noise_gate_threshold: 0.003, // Stronger noise filtering
             max_recording_duration_secs: 180, // 3 minutes default
         }
@@ -199,7 +199,9 @@ pub async fn start_aec_reference(
         .lock()
         .map_err(|e| format!("Failed to read capture state: {}", e))?;
     if !is_capturing {
-        return Err("System audio capture must be running before starting the AEC reference".into());
+        return Err(
+            "System audio capture must be running before starting the AEC reference".into(),
+        );
     }
     let sample_rate = state
         .capture_sample_rate
@@ -466,13 +468,7 @@ fn emit_utterance(
     if buffer.is_empty() {
         return false;
     }
-    match prepare_utterance(
-        buffer,
-        trim_samples,
-        speech_chunks,
-        min_speech_chunks,
-        sr,
-    ) {
+    match prepare_utterance(buffer, trim_samples, speech_chunks, min_speech_chunks, sr) {
         Some(normalized) => {
             // The final goes to the provider at the same 16 kHz the partials
             // use — the upload is 3× smaller and the provider resamples
@@ -661,8 +657,7 @@ async fn run_vad_capture(
                 // per-chunk before the VAD check), so only normalize before
                 // encoding.
                 if speech_buffer.len()
-                    >= last_partial_mark
-                        + (sr as usize) * (PARTIAL_INTERVAL_MS as usize) / 1000
+                    >= last_partial_mark + (sr as usize) * (PARTIAL_INTERVAL_MS as usize) / 1000
                 {
                     let delta = &speech_buffer[last_partial_mark..];
                     last_partial_mark = speech_buffer.len();

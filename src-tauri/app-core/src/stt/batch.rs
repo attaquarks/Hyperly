@@ -1154,4 +1154,48 @@ mod tests {
             SttResult::Empty
         );
     }
+
+    #[tokio::test]
+    async fn config_validation_errors_and_echoed_request_errors_redact_stt_secrets() {
+        let secret = "stt-fake-secret-1234";
+
+        // Invalid URL/userinfo and unsupported scheme errors must not echo the
+        // secret embedded in the URL/query.
+        let mut bad = SttBatchProfileInput {
+            url: format!("https://user:{secret}@api.example.com/audio"),
+            api_key: secret.into(),
+            ..Default::default()
+        };
+        let err = SttBatchConfig::from_profile(&bad).unwrap_err();
+        assert!(!err.message.contains(secret), "{}", err.message);
+        bad.url = format!("ftp://api.example.com/audio?key={secret}");
+        let err = SttBatchConfig::from_profile(&bad).unwrap_err();
+        assert!(!err.message.contains(secret), "{}", err.message);
+
+        // A query-auth key in the URL and a 401 body echoing the key are both
+        // redacted in the typed error.
+        let (base, _) = spawn_mock(
+            401,
+            "echo key stt-query-secret-1234 in body",
+            "text/plain",
+            0,
+        )
+        .await;
+        let cfg = SttBatchConfig::from_profile(&SttBatchProfileInput {
+            url: format!("{base}?key=stt-query-secret-1234"),
+            api_key: "stt-query-secret-1234".into(),
+            auth_type: "query".into(),
+            auth_header: "key".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let result = execute_batch(&cfg, b"a", "a.wav", None).await.unwrap();
+        match result {
+            SttResult::Error { message } => {
+                assert!(!message.contains("stt-query-secret-1234"), "{message}");
+                assert!(message.contains("[redacted]"), "{message}");
+            }
+            other => panic!("expected typed error got {other:?}"),
+        }
+    }
 }
