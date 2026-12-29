@@ -543,7 +543,7 @@ Rules:
 - Exit: Rust tests, guards, E2E green.
 
 ### STT02 â€” Switch STT UI/audio hooks to Rust + remove HTTP plugin/capability
-- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head** on FE2 `m/20-switch-stt` @ `48d1621` (commits `27ccf33`, `48d1621`); slice 2a (batch runtime → Rust wrappers) on `m/33-stt-runtime-batch` @ `31a1608` **NOT CLEARED** (round-1 findings M33-1 prompt-drop regression, M33-2 custom language mode, M33-3 abort race; see PROGRESS); slice 2b (provider UI/plugin-http removal/guards/E2E) remains.
+- Status: `[~]` slice 1 (typed `src/lib/rust/stt.ts` adapter only) **FINAL CLEARED** on FE2 `m/20-switch-stt` @ `48d1621` (CI run `52213796644` green; merged `3edc566`); slice 2a (batch runtime → Rust wrappers) **CLEARED (2026-12-29)** on `m/33-stt-runtime-batch` @ `03d6343` (M33-1/2/3 fixed; Desktop E2E run `52426478480` both jobs green; `merge-tree` clean vs `3eaf1d4`; pushed to origin); slice 2b (provider UI/plugin-http removal/guards/E2E) remains, with deferred notes from slice 2a.
 - Owner: FE2 Â· Branch: `m/20-switch-stt` Â· Depends: STT01, AI03
 - Scope:
   - `src/lib/rust/stt.ts`; `fetchSTT` adapter invokes Rust batch command and
@@ -640,7 +640,7 @@ Rules:
 ## Post-migration backlog (Windows-only v1)
 
 ### OCR01 — Overlay screen OCR (backlog, after core Rust migration)
-- Status: `[~]` OCR01 slice 1 on FE2 `m/32-ocr-screen-scan` @ `899ec01` from `0c41c21` (Rust screen-OCR core, `ocr_scan_screen` command, TS wrapper) — **code review passed — NOT final CLEARED until Reviewer runs CI/E2E green on pushed head**; M32-1 (WinRT MTA init) and M32-2 (i32 dimension bounds) fixed in `899ec01`. No UI/shortcut wiring yet. Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
+- Status: `[~]` OCR01 slice 1 on FE2 `m/32-ocr-screen-scan` @ `899ec01` from `0c41c21` — **FINAL CLEARED (CI run `52211849323` green; merged `22a2434`)**; M32-1 (WinRT MTA init) and M32-2 (i32 dimension bounds) fixed in `899ec01`. No UI/shortcut wiring yet. Remaining slices (shortcut/overlay button, Ask/Listen prompt/attachment parity, E2E/guards, docs) are backlog after core migration; Windows-only v1.
 - Owner: FE2 (slice 1) · Branch: `m/32-ocr-screen-scan` · Depends: core migration complete (F/AI/STT/SEC/V01); existing screenshot lifecycle/attachment path, shortcut registration, and overlay UI.
 - Scope:
   - Add the overlay-screen-OCR action in two places: global overlay shortcut `Ctrl+Shift+O` (via existing shortcut registration; no conflict with configured shortcuts; default binding documented in shortcuts UI/config) and a small overlay button that triggers the same action. Both paths use one shared Rust/TS handler.
