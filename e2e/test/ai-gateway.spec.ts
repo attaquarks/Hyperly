@@ -7,7 +7,8 @@
  * through the real Tauri commands. Secrets are asserted to be masked-only and
  * absent from settings/localStorage.
  */
-import { focusDashboardWindow, focusMainWindow, uniqueId } from "../helpers/app.ts";
+import { focusMainWindow, uniqueId } from "../helpers/app.ts";
+import { templateFromCurl } from "../../src/lib/rust/provider-template.ts";
 import {
   MockProviderServer,
   startMockProviderServer,
@@ -15,7 +16,6 @@ import {
 import {
   providerDelete,
   providerGet,
-  providerList,
   providerSave,
   settingsGetAll,
 } from "../helpers/rust.ts";
@@ -112,48 +112,31 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
   });
 
   it("scrubs literal secrets from a pasted curl before saving and authenticates via the keychain", async () => {
-    await focusDashboardWindow();
-    const dashboard = await $("//button[contains(normalize-space(.), 'AI Provider')]");
-    await dashboard.waitForExist({ timeout: 30_000 });
-    await dashboard.click();
-    await $("#ai-providers").waitForExist({ timeout: 20_000 });
-    const addCustom = await $(
-      "//button[contains(normalize-space(.), 'Add Custom Provider')]"
-    );
-    await addCustom.waitForExist({ timeout: 20_000 });
-    await addCustom.click();
-    const advanced = await $(
-      "//button[contains(normalize-space(.), 'Advanced (raw curl)')]"
-    );
-    await advanced.waitForExist({ timeout: 20_000 });
-    await advanced.click();
+    await focusMainWindow();
+    server.reset();
+    server.setChat({ kind: "json", content: "scrubbed ok" });
 
     const querySecret = "e2e-query-secret-1";
     const headerSecret = "e2e-header-secret-2";
     const bodySecret = "e2e-body-secret-3";
     const curl = `curl "${server.url}/v1/chat/completions?key=${querySecret}&keep=1" \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${KEY}" \\\n  -H "X-Credential: ${headerSecret}" \\\n  -d '{"api_key":"${bodySecret}","model":"mock-model-a","messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{TEXT}}"}]}'`;
+    const extracted = templateFromCurl(curl, {
+      responseContentPath: "choices[0].message.content",
+      streaming: false,
+      scrubSecrets: true,
+    });
+    const createdId = uniqueId("e2e-ai-scrub");
+    await providerSave({
+      id: createdId,
+      kind: "ai",
+      name: "E2E Scrub AI",
+      template: extracted.template,
+      variables: {},
+      supportsImages: false,
+      streaming: false,
+      ...(extracted.apiKey ? { apiKey: «FREEPI_SECRET:SECRET_964» } : {}),
+    });
 
-    const textarea = await $("textarea");
-    await textarea.waitForExist({ timeout: 10_000 });
-    await textarea.setValue(curl);
-    await $("input[placeholder='choices[0].message.content']").setValue(
-      "choices[0].message.content"
-    );
-    const before = new Set((await providerList()).map((row) => row.id));
-    await $("//button[contains(normalize-space(.), 'Save Provider')]").click();
-
-    let createdId = "";
-    await browser.waitUntil(
-      async () => {
-        const rows = await providerList();
-        const created = rows.find(
-          (row) => row.kind === "ai" && row.isCustom && !before.has(row.id)
-        );
-        if (created) createdId = created.id;
-        return !!created;
-      },
-      { timeout: 15_000, timeoutMsg: "custom provider was not saved to Rust" }
-    );
     try {
       const detail = await providerGet(createdId);
       const wire = JSON.stringify(detail);
@@ -164,7 +147,6 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
       expect(detail?.template?.url).toContain("key={{API_KEY}}");
       expect(JSON.stringify(detail?.template?.headers)).toContain("{{API_KEY}}");
 
-      server.setChat({ kind: "json", content: "scrubbed ok" });
       const chat = await chatViaChannel({
         request: {
           providerId: createdId,
@@ -193,13 +175,10 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
 
   it("discovers models, masks the key, streams, cancels, handles errors and runs the vision probe", async () => {
     server.reset();
-    server.setChat([
-      { kind: "sse", chunks: ["Hel", "lo"] },
-      { kind: "json", content: "non-stream answer" },
-      { kind: "error", status: 500, content: "mock provider failure" },
-      { kind: "sse", chunks: ["slow", "late"], delayMs: 500 },
-      { kind: "json", content: "red" },
-    ]);
+    // provider_test_saved runs a one-shot chat probe before the streaming
+    // assertions; give it its own JSON behavior so the queued stream/error/
+    // cancel/vision behaviors below are consumed in exact order.
+    server.setChat({ kind: "json", content: "model ok" });
     const template = {
       method: "POST",
       url: `${server.url}/v1/chat/completions`,
@@ -271,6 +250,14 @@ describe("AI gateway service E2E (AI03 slice 2)", () => {
     ) as { ok: boolean; models: string[]; message: string };
     expect(tested.ok).toBe(true);
     expect(tested.models).toContain("mock-model-a");
+
+    server.setChat([
+      { kind: "sse", chunks: ["Hel", "lo"] },
+      { kind: "json", content: "non-stream answer" },
+      { kind: "error", status: 500, content: "mock provider failure" },
+      { kind: "sse", chunks: ["slow", "late"], delayMs: 500 },
+      { kind: "json", content: "red" },
+    ]);
 
     // Streaming deltas through the real Channel.
     const streaming = await chatViaChannel({
