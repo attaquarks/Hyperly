@@ -1,7 +1,7 @@
 # 0005 — OCR01 screen-OCR privacy contract
 
-- **Status:** Accepted contract; slice 1 core/command implemented, UI wiring and
-  parity slices pending
+- **Status:** Accepted contract; slice 1 core/command + slice 2 UI wiring,
+  parity and verification landed (historical pending wording below)
 - **Date:** 2026-12-29
 - **Scope:** `src-tauri/app-core/src/ocr/mod.rs`,
   `src-tauri/src/ocr_commands.rs`, `src/lib/rust/ocr.ts`,
@@ -110,3 +110,9 @@ This addendum records the landed state; the decision text above is unchanged.
   (`3e28d3d`).
 - **Still open:** the OCR contract has no further pending slice; later OCR
   changes must keep this contract and the guard/E2E coverage green.
+
+## Addendum — 2026-12-29 (V01 docs final B)
+
+OCR01 slice 2 landed (`m/34-ocr-ui-wiring`, final `3e28d3d`, merged `296839d`)
+and the privacy guard/E2E verification is in place; the earlier "pending for
+later OCR01 slices" section is historical. No open OCR01 slice remains.

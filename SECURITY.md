@@ -24,9 +24,10 @@ For urgent matters, you can also contact us at
 Hyperly is local-first: conversations, messages, prompts and transcripts live
 in a local SQLite database, and the Rust backend owns persistence, secrets,
 network policy, command authorization and retention. This document describes
-the controls present on the integration branch and marks the single remaining
-**pending before V01 final** STT cutover. Architecture decision records
-for the boundaries below are in [`docs/decisions/`](./docs/decisions/).
+the controls present on the integration branch; all V01 migration slices,
+including the final STT02 slice 2b and STT03 cutovers, are landed. Architecture
+decision records for the boundaries below are in
+[`docs/decisions/`](./docs/decisions/).
 
 ### Provider secrets and origin binding
 
@@ -64,11 +65,13 @@ filters secret provider maps; AI03 slice 2 and AI04 moved the AI UI/runtime to
 the Rust gateway/keychain store and removed legacy TS AI networking and prompt
 composition.
 
-> **Pending before V01 final (STT02 slice 2b + STT03 only):** the STT streaming
-> UI/runtime cutover (STT02 slice 2b) and removal of the legacy STT TS
-> runtime/guard finalization (STT03) remain. Until they land, the STT streaming
-> path is not part of the final secret boundary; see
-> [ADR-0002](./docs/decisions/0002-keychain-origin-binding-and-legacy-import.md).
+**STT cutover landed:** STT02 slice 2b (`m/43-stt-ui-wiring`) moved the STT
+provider forms/context/runtime and saved-profile streaming onto the Rust STT
+provider store and batch/streaming commands; STT03 (`m/49-stt-legacy-removal`)
+removed the legacy TS STT runtime and finalized the STT guards/E2E. No legacy
+WebView STT path or plugin-HTTP STT request remains; legacy STT import is
+verify-before-delete on the same keychain contract as AI. See
+[ADR-0002](./docs/decisions/0002-keychain-origin-binding-and-legacy-import.md).
 
 ### Window-scoped command authorization (SEC01)
 
@@ -169,14 +172,13 @@ composition.
 
 ### CSP and Tauri capabilities (locked-down state)
 
-| Surface | Current on integration | Pending before V01 final |
+| Surface | Current on integration | Remaining before V01 |
 |---|---|---|
-| Capabilities | `core:default`, macOS permissions (default capability), global-shortcut register/unregister/is-registered, basic window drag/minimize/unminimize/hide/show/set-focus; **no** `sql:*`, **no** `http:default` or wildcard http(s) URL grants, **no** `opener:*`/`shell:*` capability grants | None — STT02 slice 2b/STT03 are runtime/UI cutover only |
-| CSP (`tauri.conf.json`) | production `connect-src 'self' ipc: http://ipc.localhost`; dev `connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:*`; images allow `https:` for remote Markdown images; workers `'self' blob:`; `script-src 'self' 'wasm-unsafe-eval'` (dev adds `'unsafe-inline'`) | None — CSP is locked down |
-| TS HTTP / Rust egress | `@tauri-apps/plugin-http` removed from package/lockfiles/Cargo/registration; runtime TS imports no HTTP plugin; provider/STT/OCR network requests run in Rust; Rust opener/shell registrations stay with no JS plugin deps | STT02 slice 2b/STT03 remove the last legacy STT TS path without widening CSP |
+| Capabilities | `core:default`, macOS permissions (default capability), global-shortcut register/unregister/is-registered, basic window drag/minimize/unminimize/hide/show/set-focus; **no** `sql:*`, **no** `http:default` or wildcard http(s) URL grants, **no** `opener:*`/`shell:*` capability grants | None — locked down |
+| CSP (`tauri.conf.json`) | production `connect-src 'self' ipc: http://ipc.localhost`; dev `connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:*`; images allow `https:` for remote Markdown images; workers `'self' blob:`; `script-src 'self' 'wasm-unsafe-eval'` (dev adds `'unsafe-inline'`) | None — locked down |
+| TS HTTP / Rust egress | `@tauri-apps/plugin-http` removed from package/lockfiles/Cargo/registration; runtime TS imports no HTTP plugin; provider/STT/OCR network requests run in Rust (STT02 slice 2b/STT03 removed the last legacy STT TS path); Rust opener/shell registrations stay with no JS plugin deps | None — locked down |
 
 CI additionally runs `npm audit --audit-level=high --omit=dev` for shipped
 dependencies, the regression guard suite (`npm run guards`), and the desktop
 E2E suite in both embedded and dev-server modes. These checks are the evidence
-for the current claims in this file; claims tagged **Pending** are not yet
-release-complete.
+for the current claims in this file; all V01 cutover items are landed.

@@ -69,3 +69,10 @@ command could silently bypass sender-window policy.
 - Non-blocking note from review: the drift guard scans source files for policy
   names; strengthening to per-handler attachment can be done later without
   changing the policy.
+
+## Addendum — 2026-12-29 (V01 docs final B)
+
+STT02 slice 2b (`m/43-stt-ui-wiring`, merged `6936970`) and STT03
+(`m/49-stt-legacy-removal`, merged `349ee43`) landed with the STT UI/runtime
+cutover and guard finalization; command policy and the drift guard remain in
+sync with no open authorization item.
