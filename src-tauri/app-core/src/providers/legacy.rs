@@ -112,6 +112,7 @@ fn is_secret_field(key: &str) -> bool {
             | "refresh_token"
             | "id_token"
             | "authorization"
+            | "auth"
             | "secret"
             | "password"
             | "credential"
@@ -441,6 +442,16 @@ pub async fn import_legacy_ai(
         }
         used_ids.insert(id.clone());
 
+        let existing = providers::get_provider_row(pool, &id).await?;
+        if existing
+            .as_ref()
+            .is_some_and(|row| !row.needs_reentry)
+        {
+            // Already resolved (possibly re-keyed by the user since the first
+            // import pass): never overwrite its secret or template.
+            continue;
+        }
+
         let needs_reentry = distinct.len() != 1;
         let binding = providers::template_origin_binding(Some(&template));
         if distinct.len() == 1 {
@@ -461,7 +472,10 @@ pub async fn import_legacy_ai(
             created_at: now,
             updated_at: now,
         };
-        providers::upsert_provider_row(pool, &row, false).await?;
+        let overwrite = existing
+            .as_ref()
+            .is_some_and(|row| row.needs_reentry);
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
         imported.push(id.clone());
         if needs_reentry {
             needs_reentry_ids.push(id);
@@ -482,6 +496,14 @@ pub async fn import_legacy_ai(
             skipped.push(provider_id);
             continue;
         };
+        if providers::get_provider_row(pool, &provider_id)
+            .await?
+            .is_some_and(|row| !row.needs_reentry)
+        {
+            used_ids.insert(provider_id);
+            continue;
+        }
+        let existing = providers::get_provider_row(pool, &provider_id).await?;
         let vars = &legacy_variables[&provider_id];
         let mut found: Vec<String> = Vec::new();
         let mut cleaned_vars: BTreeMap<String, String> = BTreeMap::new();
@@ -519,7 +541,10 @@ pub async fn import_legacy_ai(
             created_at: now,
             updated_at: now,
         };
-        providers::upsert_provider_row(pool, &row, false).await?;
+        let overwrite = existing
+            .as_ref()
+            .is_some_and(|row| row.needs_reentry);
+        providers::upsert_provider_row(pool, &row, overwrite).await?;
         used_ids.insert(provider_id.clone());
         imported.push(provider_id.clone());
         if needs_reentry {

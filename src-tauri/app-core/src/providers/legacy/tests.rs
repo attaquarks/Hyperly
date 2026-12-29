@@ -421,4 +421,89 @@ fn scrub_template_secrets_covers_url_userinfo_query_headers_and_body() {
     );
 }
 
+#[tokio::test]
+async fn legacy_retry_preserves_user_replaced_keys_and_converges() {
+    let (pool, path) = test_pool().await;
+    let store = MemorySecretStore::new();
+    let legacy_key = "legacy-old-key";
+    let user_fixed_key = "user-new-key";
+    let needs_fixed_key = "needs-fixed-key";
+    let final_key = "final-new-provider-key";
 
+    let providers = serde_json::json!([
+        {"id": "p-fixed", "curl": format!("curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {legacy_key}\" -d '{{\"model\":\"m\"}}'")},
+        {"id": "p-needs", "curl": "curl https://api.needs.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"},
+        {"id": "p-bad", "curl": "curl -d '{broken json'"}
+    ])
+    .to_string();
+    let variables = serde_json::json!({
+        "p-bad": {"API_KEY": final_key}
+    })
+    .to_string();
+
+    let first = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert!(first.skipped.contains(&"p-bad".to_string()));
+    assert!(first.needs_reentry.contains(&"p-needs".to_string()));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+
+    // Simulate the user fixing both imported providers through provider_save.
+    for (id, key) in [
+        ("p-fixed", user_fixed_key),
+        ("p-needs", needs_fixed_key),
+    ] {
+        let template = parse_curl(&format!(
+            "curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {{{{API_KEY}}}}\" -d '{{\"model\":\"m\"}}'"
+        ))
+        .unwrap();
+        let input = providers::ProviderSaveInput {
+            id: id.to_string(),
+            kind: "ai".to_string(),
+            name: id.to_string(),
+            template: Some(template),
+            variables: BTreeMap::new(),
+            supports_images: None,
+            streaming: false,
+            api_key: Some(key.to_string()),
+        };
+        providers::save_provider(&pool, &store, input)
+            .await
+            .unwrap();
+    }
+
+    // Retry while p-bad is still corrupt: fixed rows are skipped (keys kept),
+    // no needs-reentry is reported for them, and the marker stays incomplete.
+    let retry = import_legacy_ai(&pool, &store, &import(&providers, &variables, ""))
+        .await
+        .unwrap();
+    assert_eq!(retry.skipped, vec!["p-bad".to_string()]);
+    assert!(retry.needs_reentry.is_empty(), "{:?}", retry.needs_reentry);
+    let fixed_raw = store.get(&crate::secrets::provider_secret_key("p-fixed")).unwrap().unwrap();
+    assert!(fixed_raw.contains(user_fixed_key) && !fixed_raw.contains(legacy_key));
+    let needs_raw = store.get(&crate::secrets::provider_secret_key("p-needs")).unwrap().unwrap();
+    assert!(needs_raw.contains(needs_fixed_key));
+    assert_eq!(read_import_version(&pool).await.unwrap(), 0);
+
+    // Repair the corrupt entry: the retry now converges and marks complete
+    // without overwriting either user-replaced key.
+    let repaired = serde_json::json!([
+        {"id": "p-fixed", "curl": format!("curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {legacy_key}\" -d '{{\"model\":\"m\"}}'")},
+        {"id": "p-needs", "curl": "curl https://api.needs.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"},
+        {"id": "p-bad", "curl": "curl https://api.fixed.example/v1/chat/completions -H \"Authorization: Bearer {{API_KEY}}\" -d '{\"model\":\"m\"}'"}
+    ])
+    .to_string();
+    let done = import_legacy_ai(&pool, &store, &import(&repaired, &variables, ""))
+        .await
+        .unwrap();
+    assert!(done.skipped.is_empty());
+    assert!(done.needs_reentry.is_empty());
+    assert_eq!(read_import_version(&pool).await.unwrap(), 1);
+    let fixed_raw2 = store.get(&crate::secrets::provider_secret_key("p-fixed")).unwrap().unwrap();
+    assert!(fixed_raw2.contains(user_fixed_key) && !fixed_raw2.contains(legacy_key));
+    let needs_raw2 = store.get(&crate::secrets::provider_secret_key("p-needs")).unwrap().unwrap();
+    assert!(needs_raw2.contains(needs_fixed_key));
+    let bad_raw = store.get(&crate::secrets::provider_secret_key("p-bad")).unwrap().unwrap();
+    assert!(bad_raw.contains(final_key));
+    cleanup(pool, path).await;
+}

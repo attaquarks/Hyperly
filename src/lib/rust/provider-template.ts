@@ -32,7 +32,13 @@ const SECRET_FIELD_NAMES = new Set([
   "secret",
   "password",
   "credential",
+  "auth",
 ]);
+
+const looksLikeCredentialValue = (value: string): boolean =>
+  /^(sk-|gsk_|AIza|xai-|xox[baprs]-|gh[pousr]_|AKIA|Bearer\s)/i.test(
+    value.trim()
+  ) || /^(?:[A-Za-z0-9._~-]{24,})$/.test(value.trim());
 
 export interface ExtractedTemplate {
   template: ProviderTemplate;
@@ -122,7 +128,11 @@ const scrubUrlSecrets = (
       if (eq === -1) return pair;
       const key = pair.slice(0, eq);
       const value = pair.slice(eq + 1);
-      if (isSecretField(key) && value.trim() && !value.includes("{{")) {
+      if (
+        (isSecretField(key) || looksLikeCredentialValue(value)) &&
+        value.trim() &&
+        !value.includes("{{")
+      ) {
         let decoded = value;
         try {
           decoded = decodeURIComponent(value);
@@ -138,6 +148,47 @@ const scrubUrlSecrets = (
     if (changed) result = `${base}?${pairs.join("&")}${fragment}`;
   }
   return result;
+};
+
+const scrubRawBodySecrets = (
+  raw: string,
+  tokens: string[]
+): string => {
+  if (/^[^=&\s]+=[^&]*/.test(raw.trim())) {
+    let changed = false;
+    const scrubbed = raw.split("&").map((pair) => {
+      const eq = pair.indexOf("=");
+      if (eq === -1) return pair;
+      const key = pair.slice(0, eq);
+      const value = pair.slice(eq + 1);
+      if (
+        (isSecretField(key) || looksLikeCredentialValue(value)) &&
+        value.trim() &&
+        !value.includes("{{")
+      ) {
+        let decoded = value;
+        try {
+          decoded = decodeURIComponent(value);
+        } catch {
+          // Keep raw when not valid percent-encoding.
+        }
+        tokens.push(decoded);
+        changed = true;
+        return `${key}={{API_KEY}}`;
+      }
+      return pair;
+    });
+    if (changed) return scrubbed.join("&");
+  }
+  // Key/value or header-like string fallback (`api_key=...` / `token: ...`).
+  return raw.replace(
+    /(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*)([^\s,;&"'}]+)/gi,
+    (_match, key: string, separator: string, value: string) => {
+      if (value.includes("{{")) return `${key}${separator}${value}`;
+      tokens.push(value);
+      return `${key}${separator}{{API_KEY}}`;
+    }
+  );
 };
 
 const scrubBodySecrets = (node: JsonValue | null | undefined, tokens: string[]): JsonValue | null | undefined => {
@@ -230,8 +281,12 @@ export const templateFromCurl = (
       body = parsed.data as JsonValue;
     }
   }
-  if (options.scrubSecrets && body && typeof body === "object") {
-    body = scrubBodySecrets(body, tokens);
+  if (options.scrubSecrets && body) {
+    if (typeof body === "string") {
+      body = scrubRawBodySecrets(body, tokens);
+    } else if (typeof body === "object") {
+      body = scrubBodySecrets(body, tokens);
+    }
   }
   const apiKey = tokens.find((token) => token.trim().length > 0);
   return {
