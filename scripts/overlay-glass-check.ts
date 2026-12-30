@@ -14,7 +14,8 @@
 //   3. the ambient aurora layer exists in CSS and renders only when enabled,
 //      behind z-indexed header/content, with scoped backdrop-filter sampling;
 //   4. no stale OS-acrylic / glass.rs / overlay-glass-status claims remain;
-//   5. the Settings GlassToggle pref drives the overlay class live.
+//   5. Settings renders the LiquidGlassSettings panel in place of the old
+//      GlassToggle; the legacy overlay pref wiring stays intact until OC2.
 //
 // Run with:  node --experimental-strip-types scripts/overlay-glass-check.ts
 
@@ -230,22 +231,24 @@ expect(
   "App must pass ambientGlass to OverlayChrome"
 );
 
-const glassToggle = read("src/pages/settings/components/GlassToggle.tsx");
-expect(
-  glassToggle.includes("customizable.glass.overlay") &&
-    glassToggle.includes("toggleOverlayGlass(checked)"),
-  "GlassToggle.tsx",
-  "Settings switch must drive the stored glass pref via toggleOverlayGlass"
+const liquidGlassSettings = read(
+  "src/pages/settings/components/LiquidGlassSettings.tsx"
 );
 expect(
-  !/no GPU needed|OS blur|acrylic/i.test(glassToggle),
-  "GlassToggle.tsx",
-  "copy must describe the visible CSS ambient glass, with no GPU/OS-blur claim"
+  liquidGlassSettings.includes('id="liquid-glass-settings"') &&
+    liquidGlassSettings.includes("lg-enabled"),
+  "LiquidGlassSettings.tsx",
+  "Settings panel must expose #liquid-glass-settings and the master switch"
 );
 expect(
-  read("src/pages/settings/index.tsx").includes("<GlassToggle />"),
+  !/no GPU needed|OS blur|acrylic/i.test(liquidGlassSettings),
+  "LiquidGlassSettings.tsx",
+  "copy must describe the visible glass material, with no GPU/OS-blur claim"
+);
+expect(
+  read("src/pages/settings/index.tsx").includes("<LiquidGlassSettings />"),
   "pages/settings/index.tsx",
-  "Settings page must render GlassToggle"
+  "Settings page must render LiquidGlassSettings"
 );
 
 const appContext = read("src/contexts/app.context.tsx");

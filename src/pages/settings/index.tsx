@@ -2,7 +2,7 @@ import {
   Theme,
   AlwaysOnTopToggle,
   AppIconToggle,
-  GlassToggle,
+  LiquidGlassSettings,
   PersonalContext,
 } from "./components";
 import { PageLayout } from "@/layouts";
@@ -19,15 +19,14 @@ const Settings = () => {
       {/* Theme */}
       <Theme />
 
+      {/* Liquid Glass material and optics */}
+      <LiquidGlassSettings />
 
       {/* App Icon Toggle */}
       <AppIconToggle />
 
       {/* Always On Top Toggle */}
       <AlwaysOnTopToggle />
-
-      {/* Ambient glass material toggle */}
-      <GlassToggle />
     </PageLayout>
   );
 };
