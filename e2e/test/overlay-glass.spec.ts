@@ -57,8 +57,8 @@ const openDashboardSettings = async (): Promise<void> => {
   );
   await nav.waitForExist({ timeout: 30_000 });
   await nav.click();
-  await $("#overlay-glass").waitForExist({ timeout: 20_000 });
-  await $('#overlay-glass [role="switch"]').waitForExist({ timeout: 10_000 });
+  await $("#liquid-glass-settings").waitForExist({ timeout: 20_000 });
+  await $('#liquid-glass-settings [role="switch"]').waitForExist({ timeout: 10_000 });
 };
 
 const applyPrefs = async (prefs: GlassPrefs): Promise<void> => {
@@ -295,7 +295,7 @@ describe("Overlay ambient glass material", () => {
     const timeOrigin = await browser.execute(() => performance.timeOrigin);
 
     await openDashboardSettings();
-    const toggle = await $('#overlay-glass [role="switch"]');
+    const toggle = await $('#liquid-glass-settings [role="switch"]');
     await browser.waitUntil(
       async () => (await toggle.getAttribute("aria-checked")) === "true",
       {
@@ -330,7 +330,7 @@ describe("Overlay ambient glass material", () => {
     expect(timeOriginAfterToggle).toBe(timeOrigin);
 
     await openDashboardSettings();
-    const toggleAgain = await $('#overlay-glass [role="switch"]');
+    const toggleAgain = await $('#liquid-glass-settings [role="switch"]');
     await toggleAgain.waitForExist({ timeout: 10_000 });
     await toggleAgain.click();
     await browser.waitUntil(
