@@ -390,6 +390,58 @@ export const subscribeLiquidGlassSettings = (listener: Listener): (() => void) =
 /** Alias kept for callers that just need the public subscription hook. */
 export const subscribe = subscribeLiquidGlassSettings;
 
+const PRESET_OWNED_KEYS = [
+  "blur",
+  "saturation",
+  "tintOpacity",
+  "refractionStrength",
+  "bezelWidth",
+  "thickness",
+] as const;
+
+const applyMaterialPreset = (
+  material: LiquidGlassMaterial,
+  patch: Partial<LiquidGlassSettings>
+): Partial<LiquidGlassSettings> => {
+  const preset = MATERIAL_PRESETS[material];
+  if (!preset) return patch;
+  const next = { ...patch };
+  for (const key of PRESET_OWNED_KEYS) {
+    const value = preset[key];
+    if (!(key in next) && typeof value === "number") next[key] = value;
+  }
+  if (!("adaptiveTint" in next)) {
+    next.adaptiveTint = preset.adaptiveTint === true;
+  }
+  return next;
+};
+
+/** Resolve `appearance: "auto"` against the app theme, not only the OS. */
+const resolveTier2Appearance = (
+  appearance: LiquidGlassAppearance
+): LiquidGlassConfig["appearance"] => {
+  if (appearance !== "auto") return appearance;
+  try {
+    const stored = getStorage()?.getItem("theme");
+    if (stored === "light" || stored === "dark") return stored;
+    const root =
+      typeof document !== "undefined" ? document.documentElement : null;
+    if (root?.classList.contains("dark")) return "dark";
+    if (root?.classList.contains("light")) return "light";
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function"
+    ) {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    }
+  } catch {
+    // Fall through to quickLiquid's own prefers-color-scheme handling.
+  }
+  return "auto";
+};
+
 /**
  * Apply a partial (or full) settings patch. Values are validated/clamped,
  * persisted to `hyperly.liquid-glass`, and broadcast to subscribers.
@@ -398,7 +450,11 @@ export const setLiquidGlassSettings = (
   patch: Partial<LiquidGlassSettings>
 ): LiquidGlassSettings => {
   const current = getLiquidGlassSettings();
-  const next = normalizeLiquidGlassSettings({ ...current, ...patch });
+  const presetPatch =
+    patch.material && MATERIALS.includes(patch.material)
+      ? applyMaterialPreset(patch.material, patch)
+      : patch;
+  const next = normalizeLiquidGlassSettings({ ...current, ...presetPatch });
   const store = getStorage();
   if (store) {
     try {
@@ -471,8 +527,8 @@ export const resolveGlassConfig = (
       : surface === "control"
         ? settings.radiusControl
         : settings.radiusShell;
-  return {
-    appearance: settings.appearance,
+  const config: Partial<LiquidGlassConfig> = {
+    appearance: resolveTier2Appearance(settings.appearance),
     material: settings.material,
     quality: settings.quality,
     respectPreferences: settings.respectPreferences,
@@ -480,13 +536,7 @@ export const resolveGlassConfig = (
     hoverLighting: settings.hoverLighting,
     parallax: settings.parallax,
     inertia: settings.inertia,
-    blur: settings.blur,
-    saturation: settings.saturation,
     tint: settings.tint,
-    tintOpacity: settings.tintOpacity,
-    refractionStrength: settings.refractionStrength,
-    bezelWidth: settings.bezelWidth,
-    thickness: settings.thickness,
     ior: settings.ior,
     chromaticAberration: settings.chromaticAberration,
     dispersionMode: settings.dispersionMode,
@@ -500,11 +550,23 @@ export const resolveGlassConfig = (
     borderRadius: radius,
     magnification: settings.magnification,
     refractionMode: settings.refractionMode,
-    adaptiveTint: settings.adaptiveTint,
     ...(settings.backdropLuminance !== null
       ? { backdropLuminance: settings.backdropLuminance }
       : {}),
   };
+
+  // Preset-owned values are only overrides when they differ from the chosen
+  // material preset; otherwise let quickLiquid apply the preset itself.
+  const preset = MATERIAL_PRESETS[settings.material] ?? {};
+  for (const key of PRESET_OWNED_KEYS) {
+    if (preset[key] !== settings[key]) {
+      (config as Record<string, unknown>)[key] = settings[key];
+    }
+  }
+  if ((preset.adaptiveTint === true) !== settings.adaptiveTint) {
+    config.adaptiveTint = settings.adaptiveTint;
+  }
+  return config;
 };
 
 /** Write the Tier-1 CSS custom-property contract on `<html>`. */

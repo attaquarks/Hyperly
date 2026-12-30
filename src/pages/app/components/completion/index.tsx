@@ -40,6 +40,7 @@ export const Completion = ({
         as="div"
         surface="control"
         className="hyperly-composer lg-surface lg-surface--input lg-hero"
+        tier2ClassName="focus-within:[outline:2px_solid_rgb(110_231_183)] focus-within:[outline-offset:2px]"
       >
         <Input {...completion} isHidden={isHidden} />
         <SendButton {...completion} />
