@@ -668,12 +668,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
     // Selecting a provider with no variables in hand: fetch the secret-free
     // row variables from Rust and merge them in WITHOUT overwriting the stored
-    // variables with an empty map.
+    // variables with an empty map, and without clobbering anything the user has
+    // already typed while the fetch was in flight (same guard as the STT path).
     void providerGet(provider)
       .then((detail) => {
         if (!detail) return;
         setSelectedAIProvider((prev) =>
-          prev.provider === provider
+          prev.provider === provider && Object.keys(prev.variables).length === 0
             ? { provider, variables: detailVariables(detail) }
             : prev
         );
