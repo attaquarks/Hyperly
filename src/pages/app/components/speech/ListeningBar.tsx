@@ -68,7 +68,7 @@ export const ListeningBar = ({
   const active = BEHAVIORS.find((b) => b.value === behavior) ?? BEHAVIORS[1];
 
   return (
-    <div className="hyperly-listening-bar">
+    <div className="hyperly-listening-bar lg-surface lg-surface--bar">
       <span
         className={cn(
           "hyperly-listening-eq",
@@ -169,7 +169,11 @@ export const ListeningBar = ({
           {active.label}
           <ChevronDownIcon className="h-3 w-3" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" side="bottom">
+        <DropdownMenuContent
+          align="end"
+          side="bottom"
+          className="lg-overlay-popover lg-surface lg-surface--popover"
+        >
           {BEHAVIORS.map((b) => (
             <DropdownMenuItem
               key={b.value}

@@ -25,7 +25,6 @@ import {
   type LiquidGlassSettings as LiquidGlassSettingsValue,
   type LiquidGlassShape,
 } from "@/lib/liquid-glass";
-import { useApp } from "@/contexts";
 
 const MATERIAL_ORDER: readonly LiquidGlassMaterial[] = [
   "clear",
@@ -205,7 +204,6 @@ export const LiquidGlassSettings = ({
   className?: string;
 }) => {
   const { settings, updateSettings, resetSettings } = useLiquidGlassSettings();
-  const { toggleOverlayGlass } = useApp();
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const tintChannels = settings.tint
@@ -258,11 +256,7 @@ export const LiquidGlassSettings = ({
         description="Tier-1 CSS glass is always used; turn off for the solid fallback."
         checked={settings.enabled}
         testId="lg-enabled"
-        onCheckedChange={(checked) => {
-          updateSettings({ enabled: checked });
-          // U02 removes this legacy ambient-glass bridge when the old system is deleted.
-          void toggleOverlayGlass(checked);
-        }}
+        onCheckedChange={(checked) => updateSettings({ enabled: checked })}
       />
 
       <div className="flex items-center justify-between gap-3">

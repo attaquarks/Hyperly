@@ -88,37 +88,25 @@ export const PermissionFlow = ({
       icon: <LoaderIcon className="w-5 h-5 animate-spin" />,
       title: "Checking Permissions",
       description: "Verifying system audio access...",
-      bgColor: "bg-blue-50",
-      borderColor: "border-blue-200",
-      textColor: "text-blue-800",
-      titleColor: "text-blue-900",
+      tone: "info",
     },
     granted: {
       icon: <CheckCircle2Icon className="w-5 h-5" />,
       title: "Permission Granted",
       description: "Starting capture...",
-      bgColor: "bg-green-50",
-      borderColor: "border-green-200",
-      textColor: "text-green-800",
-      titleColor: "text-green-900",
+      tone: "ok",
     },
     requesting: {
       icon: <LoaderIcon className="w-5 h-5 animate-spin" />,
       title: "Waiting for Permission",
       description: `Enable Hyperly in System Settings (${checkAttempts}/20)`,
-      bgColor: "bg-orange-50",
-      borderColor: "border-orange-200",
-      textColor: "text-orange-800",
-      titleColor: "text-orange-900",
+      tone: "warn",
     },
     denied: {
       icon: <ShieldAlertIcon className="w-5 h-5" />,
       title: "Permission Required",
       description: "Grant access to capture system audio",
-      bgColor: "bg-muted/50",
-      borderColor: "border-border",
-      textColor: "text-muted-foreground",
-      titleColor: "text-foreground",
+      tone: "muted",
     },
   };
 
@@ -127,20 +115,19 @@ export const PermissionFlow = ({
   return (
     <div
       className={cn(
-        "rounded-xl border p-4",
-        config.bgColor,
-        config.borderColor
+        "hyperly-permission-card lg-surface lg-surface--notice",
+        `hyperly-permission-card--${config.tone}`
       )}
     >
       <div className="flex items-start gap-3">
-        <div className={cn("flex-shrink-0", config.textColor)}>
-          {config.icon}
-        </div>
+        <div className="hyperly-permission-icon flex-shrink-0">{config.icon}</div>
         <div className="flex-1 min-w-0">
-          <h3 className={cn("font-semibold text-sm mb-0.5", config.titleColor)}>
+          <h3 className="hyperly-permission-title font-semibold text-sm mb-0.5">
             {config.title}
           </h3>
-          <p className={cn("text-xs", config.textColor)}>{config.description}</p>
+          <p className="hyperly-permission-description text-xs">
+            {config.description}
+          </p>
 
           {permissionState === "denied" && (
             <div className="mt-3 space-y-2">
@@ -150,7 +137,7 @@ export const PermissionFlow = ({
               <button
                 type="button"
                 onClick={() => setShowManual(!showManual)}
-                className="w-full flex items-center justify-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                className="hyperly-permission-link w-full flex items-center justify-center gap-1 text-xs"
               >
                 Manual setup
                 <ChevronDownIcon
@@ -161,7 +148,7 @@ export const PermissionFlow = ({
                 />
               </button>
               {showManual && (
-                <ol className="text-xs text-muted-foreground space-y-1 list-decimal list-inside pt-2 border-t border-border/50">
+                <ol className="hyperly-permission-steps text-xs space-y-1 list-decimal list-inside pt-2 border-t border-border/50">
                   <li>Open System Settings</li>
                   <li>Go to Privacy & Security</li>
                   <li>Select Screen & System Audio Recording</li>

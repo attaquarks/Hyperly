@@ -12,19 +12,12 @@ export interface CustomizableState {
   cursor: {
     type: CursorType;
   };
-  /** Ambient glass material rendered by the CSS overlay shell. Default ON:
-   * the visible aurora ambient layer + translucent glass base, with no OS
-   * blur involved. Turning it off restores the clean solid fallback surface. */
-  glass: {
-    overlay: boolean;
-  };
 }
 
 export const DEFAULT_CUSTOMIZABLE_STATE: CustomizableState = {
   appIcon: { isVisible: true },
   alwaysOnTop: { isEnabled: false },
   cursor: { type: "default" },
-  glass: { overlay: true },
 };
 
 /**
@@ -57,7 +50,6 @@ export const getCustomizableState = (): CustomizableState => {
       alwaysOnTop:
         parsedState.alwaysOnTop || DEFAULT_CUSTOMIZABLE_STATE.alwaysOnTop,
       cursor: parsedState.cursor || DEFAULT_CUSTOMIZABLE_STATE.cursor,
-      glass: parsedState.glass || DEFAULT_CUSTOMIZABLE_STATE.glass,
     };
 
     // One-time migration of the old "invisible" default (see the marker doc
@@ -122,14 +114,3 @@ export const updateCursorType = (type: CursorType): CustomizableState => {
   return newState;
 };
 
-/**
- * Update the overlay ambient-glass preference (a pure CSS material)
- */
-export const updateOverlayGlass = (
-  overlay: boolean
-): CustomizableState => {
-  const currentState = getCustomizableState();
-  const newState = { ...currentState, glass: { overlay } };
-  setCustomizableState(newState);
-  return newState;
-};

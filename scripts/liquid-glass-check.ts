@@ -727,9 +727,9 @@ expect(
   "panel must apply material presets, read live settings, and reset"
 );
 expect(
-  ui.includes("toggleOverlayGlass") && ui.includes("useApp"),
+  !ui.includes("toggleOverlayGlass") && !ui.includes("useApp"),
   uiPath,
-  "master switch must keep the legacy ambient-glass bridge until U02 removes it"
+  "master switch must drive Liquid Glass settings only; legacy ambient-glass bridge removed by U02"
 );
 
 const settingsIndex = read("src/pages/settings/index.tsx");
