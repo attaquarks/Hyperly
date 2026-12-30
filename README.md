@@ -219,6 +219,18 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   registered commands are policed or explicitly public, and
   `scripts/command-authz-drift-check.ts` fails CI on drift. See
   [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
+- **Liquid Glass UI (U01 foundation merged; overlay re-skin in progress)** —
+  overlay glass settings live at `hyperly.liquid-glass` in
+  `src/lib/liquid-glass` and the dashboard Settings panel
+  `#liquid-glass-settings` (master toggle, material, Card/Pill shape, optics,
+  advanced controls). The dashboard stays minimal shadcn UI with no
+  liquid-glass reskin. Tier-1 CSS liquid glass is the base; real quickLiquid
+  SVG refraction (`quick-liquid@0.2.0`) is opt-in only (`trueRefraction`
+  defaults to `false`, quality `medium`, `respectPreferences` true,
+  cursor/parallax off) and reserved for at most four hero overlay surfaces.
+  Overlay re-skin (U02) and shape/E2E cutover (U03) are in flight; the old
+  ambient-glass overlay remains until U02 lands. See
+  [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 - **Verification** — `npm run guards` auto-discovers every
   `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.
   settings/transcripts/provider state, retention, URL policy, redaction). The

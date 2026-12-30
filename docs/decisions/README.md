@@ -26,3 +26,4 @@ Short, durable records of Hyperly's architecture and privacy boundaries.
 | [0005](./0005-ocr01-screen-ocr-privacy-contract.md) | OCR01 screen-OCR privacy contract (memory-only capture, local OCR, Ask/Listen parity) |
 | [0006](./0006-rust-only-egress-and-csp-lockdown.md) | Rust-only network egress, HTTP plugin/capability removal and locked-down CSP |
 | [0007](./0007-window-command-authorization.md) | Window command authorization policy classes, public allowlist and drift guard |
+| [0008](./0008-liquid-glass-overlay-architecture.md) | Liquid Glass overlay architecture: Tier-1 CSS / opt-in Tier-2 quickLiquid, two shapes, minimal dashboard, `hyperly.liquid-glass` contract |
