@@ -1,7 +1,8 @@
 # 0008 - Liquid Glass overlay architecture
 
-- **Status:** Accepted (U01 foundation merged at `73a816f`; overlay re-skin
-  U02 and shape/E2E cutover U03 in progress)
+- **Status:** Accepted — landed end-to-end on `migration/rust-native`
+  (U01 `73a816f`; U02 `b454243`; U02b `2c2ff80`; U03 `7fdcfcb`; U04 phases
+  `627142d` / `b29b223` / `039e322`; U06 `2154d87`)
 - **Date:** 2026-12-30
 - **Scope:** `package.json`, `package-lock.json`,
   `src/lib/liquid-glass/index.ts`,
@@ -25,6 +26,10 @@ keeping the dashboard minimal and keeping the app fast on low-end PCs without
 a discrete GPU.
 
 ## Decision
+
+> Decision wording below is the original accepted record; the landed state and
+> verification are captured in **Consequences / status** and
+> **Verification / open items**.
 
 1. **One system, quickLiquid dependency.** `quick-liquid@0.2.0` is the only
    added dependency. Shared settings, presets, shapes, persistence and config
@@ -90,25 +95,34 @@ a discrete GPU.
 
 ## Consequences / status
 
-- **Landed (U01, `73a816f`):** dependency pin; `src/lib/liquid-glass` schema,
+Final landed state (`migration/rust-native` @ `2154d87`):
+
+- **U01 (`73a816f`):** dependency pin; `src/lib/liquid-glass` schema,
   defaults, `MATERIAL_PRESETS`, `SHAPES`, migration, validation, hook,
   subscription, `resolveGlassConfig`, `applyLiquidGlassVars`; dashboard
   `LiquidGlassSettings` panel (simple + advanced + reset); `GlassToggle`
-  removed; boot variable sync; `scripts/liquid-glass-check.ts`; minimal
-  `scripts/overlay-glass-check.ts` / `e2e/test/overlay-glass.spec.ts` updates
-  for the new panel and temporary bridge.
-- **In progress / pending (U02):** delete the old ambient-glass overlay system
-  and CSS, add the painted liquid scene and full overlay re-skin, apply
-  `--lg-*` tokens and shape radius, add Tier-2 hero wrappers only when
-  `trueRefraction` is on, remove the temporary bridge, and rewrite/extend the
-  overlay guard/spec. Until U02 lands the old ambient CSS still exists.
-- **In progress / pending (U03):** remove the ListenFooter size dropdown, apply
-  `SHAPES` window resizing and shape DOM/CSS live from settings, rewrite
-  overlay-glass guard/E2E for the single system and perf caps, and remove
-  legacy ambient strings.
-- **Pending (U04 Phase 2, after U02):** minimal dashboard restyle and removal
-  of orphaned legacy `--glass-*`/`glass-card`/aurora/GlassBackdrop code once no
-  overlay consumer remains.
+  removed; boot variable sync; `scripts/liquid-glass-check.ts`.
+- **U02 (`b454243`) + U02b (`2c2ff80`):** old ambient-glass overlay removal and
+  full overlay re-skin (`.hyperly-liquid-scene`, `liquid-glass-shell`,
+  `.lg-surface*`, Tier-2 `LiquidSurface` on the composer/answer/nav pill only
+  when `trueRefraction` is on, ListenFooter shape picker removed, settings
+  bridge removed); U05 audit fixes make `MATERIAL_PRESETS` authoritative
+  (forward only differing overrides + material sync), resolve
+  `appearance: "auto"` from the app theme, and keep the Tier-2 composer focus
+  ring (`scripts/liquid-glass-tier2-check.ts`).
+- **U03 (`7fdcfcb`):** Card `760x560` / Pill `520x760` window + shell-radius
+  switch, unitless `--lg-radius-*` `calc(... * 1px)` usage, reduced-transparency
+  and master-off solid fallbacks, rewritten overlay E2E (card/pill dark+light
+  and optics-on screenshots, engine/blob/console assertions) and
+  `scripts/overlay-glass-check.ts`.
+- **U04 (`627142d`, `b29b223`, `039e322`):** ADR-0008; minimal dashboard
+  sidebar and aurora canvas removal; legacy dashboard glass classes/tokens and
+  `GlassBackdrop` removed with flattened card/dialog/dropdown/popover
+  primitives; dashboard remains minimal shadcn UI.
+- **U06 (`2154d87`):** master-off fallback active tab is opaque/solid in dark
+  and light (no translucent gradient), descendant action/error blur removed,
+  light fallback E2E and active-tab background alpha/contrast asserts + guard
+  lock.
 
 ## Verification / open items
 
@@ -116,7 +130,18 @@ a discrete GPU.
   shapes, Tier-2 defaults and opt-in behavior, storage key + legacy migration,
   cross-window storage sync, the 25 CSS variable names, settings UI ids/copy
   and removal of the old `GlassToggle`/ambient-only settings remnants.
-- `npx tsc --noEmit` and `npm run guards` are green on the merged U01 branch
-  (CI run `52803488444`); desktop E2E passes on the U01 branch.
-- Open: U02 overlay re-skin, U03 shape/E2E/guard rewrite, and U04 Phase 2
-  dashboard cleanup/restyle must keep this contract and the guard suite green.
+- `scripts/liquid-glass-tier2-check.ts` pins preset-authoritative forwarding,
+  material sync and app-theme appearance resolution;
+  `scripts/overlay-glass-check.ts` pins the overlay scene/surfaces, shapes,
+  reduced-transparency and master-off fallbacks, opt-in Tier-2 caps, legacy
+  glass removal and the required E2E screenshots/controls.
+- On merged `2154d87`: `npx tsc --noEmit`, `npm run build` and `npm run guards`
+  (57 guards) are green; integration Desktop E2E CI run `52846446637` passed all
+  three jobs (Windows app build + UI smoke, Windows dev-server mode, Live
+  AI/STT providers).
+- Residual evidence note (U07): the CI artifacts for `52846446637` include
+  `liquid-card-dark`, `liquid-card-light`, `liquid-pill-dark`,
+  `liquid-pill-light`, `liquid-optics-on-card-dark` and the Listen room; the
+  master-off dark/light fallback is covered by computed E2E assertions
+  (opaque shell/surface/active-tab alpha + contrast) but is not captured as a
+  screenshot in that run. No functional Liquid Glass gaps remain.
