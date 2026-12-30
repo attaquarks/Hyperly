@@ -2556,6 +2556,27 @@ html .hyperly-overlay-shell[data-lg-enabled="false"] .lg-overlay-popover {
   backdrop-filter: none !important;
 }
 
+html .hyperly-overlay-shell[data-lg-enabled="false"] .hyperly-action,
+html .hyperly-overlay-shell[data-lg-enabled="false"] .hyperly-error {
+  backdrop-filter: none !important;
+}
+
+/* Disabled active tab: solid, theme-appropriate, legible (no translucent white
+   gradient that leaves white text on a bright fill in dark mode). */
+html .hyperly-overlay-shell[data-lg-enabled="false"] .hyperly-tab-active {
+  background-color: rgb(40 44 56) !important;
+  background-image: none !important;
+  color: var(--hyperly-text) !important;
+  border-color: rgb(255 255 255 / 0.16) !important;
+  box-shadow: none !important;
+}
+
+html:not(.dark) .hyperly-overlay-shell[data-lg-enabled="false"] .hyperly-tab-active {
+  background-color: rgb(226 232 240) !important;
+  border-color: rgb(15 23 42 / 0.14) !important;
+  box-shadow: none !important;
+}
+
 /* Hide the WebView2/Edge-native password reveal ("eye") and clear buttons so
    only our own ApiKeyInput eye/copy controls render inside password inputs. */
 input[type="password"]::-ms-reveal,

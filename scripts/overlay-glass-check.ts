@@ -154,6 +154,19 @@ expect(
   "master switch off must fall back to an opaque solid shell and solid, blur-free surfaces"
 );
 expect(
+  /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.hyperly-tab-active\s*\{[^}]*background-color:\s*[^;]+!important[^}]*background-image:\s*none\s*!important/.test(
+    css
+  ) &&
+    /html:not\(\.dark\) \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.hyperly-tab-active\s*\{[^}]*background-color:\s*[^;]+!important/.test(
+      css
+    ) &&
+    /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.hyperly-action[\s\S]*?backdrop-filter:\s*none\s*!important/.test(
+      css
+    ),
+  "global.css master-off active tab",
+  "master switch off must render a solid opaque active tab in dark and light and drop descendant blur"
+);
+expect(
   /<div className="hyperly-liquid-scene" aria-hidden="true"/.test(chrome),
   "OverlayChrome.tsx",
   "OverlayChrome must render the aria-hidden painted scene inside the shell"
@@ -450,6 +463,13 @@ for (const perfId of [
     `E2E must assert perf/default control ${perfId}`
   );
 }
+expect(
+  /activeTabBgColor/.test(overlaySpec) &&
+    /activeTabBgImage/.test(overlaySpec) &&
+    /const offLight = await waitForOverlayState/.test(overlaySpec),
+  "e2e/test/overlay-glass.spec.ts",
+  "master-off E2E must assert opaque active-tab background and contrast in dark and light"
+);
 
 if (failures.length > 0) {
   console.error(`overlay-glass-check: ${failures.length} failure(s):`);
