@@ -22,10 +22,6 @@ export const STORAGE_KEYS = {
   CUSTOMIZABLE: "customizable",
   SHORTCUTS: "shortcuts",
 
-  // Overlay window size preset (see ListenFooter). Persisted so the chosen
-  // geometry survives restarts; applied once on mount.
-  OVERLAY_SIZE: "overlay_size",
-
   SELECTED_AUDIO_DEVICES: "selected_audio_devices",
   AEC_ENABLED: "hyperly.aec.enabled",
   RESPONSE_SETTINGS: "response_settings",

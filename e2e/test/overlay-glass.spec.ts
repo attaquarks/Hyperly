@@ -1,53 +1,196 @@
-import path from "node:path";
 import fs from "node:fs";
-import { focusDashboardWindow } from "../helpers/app.ts";
+import path from "node:path";
+import {
+  focusDashboardWindow,
+  focusMainWindow,
+} from "../helpers/app.ts";
 
 /**
- * Overlay ambient-glass material E2E:
- * - glass-on renders the ambient aurora layer and a genuinely translucent
- *   shell in both dark and light themes (never the old opaque white override);
- * - glass-off removes the ambient layer and restores the near-opaque surface;
- * - toggling Ambient Glass in dashboard Settings flips the overlay live across
- *   windows (no reload), and the Transparency slider moves the shell alpha;
- * - saves glass-on/off dark/light screenshots as artifacts for visual review.
+ * H01 / U03 — Liquid Glass overlay real-app E2E.
+ *
+ * Covers the Tier-1 CSS liquid-glass material, the live dashboard settings
+ * bridge (material / tintOpacity / transparency / appearance), Card vs Pill
+ * window + radius shapes, master-off solid fallback, opt-in Tier-2 quickLiquid
+ * engine limits (heroes <= 4, no blob/console errors), and the reduced
+ * transparency fallback. Finds are exact-label (`main`/`dashboard`) and the
+ * after-hook leaves the dashboard on /chats.
  */
+const LG_STORAGE_KEY = "hyperly.liquid-glass";
 const artifactsDir = process.env.E2E_ARTIFACTS_DIR
   ? path.resolve(process.env.E2E_ARTIFACTS_DIR)
   : path.resolve(import.meta.dirname ?? ".", "..", "artifacts");
 
 const shot = async (name: string): Promise<void> => {
   fs.mkdirSync(artifactsDir, { recursive: true });
+  await browser.pause(250);
   await browser.saveScreenshot(path.join(artifactsDir, `${name}.png`));
 };
 
-type GlassPrefs = {
-  theme?: "dark" | "light";
-  transparency?: number;
-  glass?: boolean;
-};
-
-type GlassState = {
+type LgOverlayState = {
   htmlClass: string;
-  hasGlassClass: boolean;
-  ambientCount: number;
-  ambientWidth: number;
-  ambientHeight: number;
-  ambientPointerEvents: string;
-  ambientBackgroundImage: string;
-  shellBackgroundColor: string;
-  shellAlpha: number;
-  contentBackdropFilter: string;
+  hasShell: boolean;
+  shellClass: string;
+  shellRadius: string;
+  shellBgColor: string;
+  shellBgImage: string;
+  shellBackdropFilter: string;
+  dataShape: string;
+  dataEnabled: string;
+  dataAppearance: string;
+  dataMaterial: string;
+  sceneCount: number;
+  sceneWidth: number;
+  sceneHeight: number;
+  scenePointerEvents: string;
+  sceneOpacity: string;
+  sceneBgColor: string;
+  sceneBgImage: string;
+  surfaceCount: number;
+  surfaceBackdropFilter: string;
+  surfaceBgColor: string;
+  footerText: string;
+  overlayHasSettingsPanel: boolean;
+  tier2Hosts: number;
+  tier2HostsWithoutHero: number;
+  heroHosts: number;
+  qlLenses: number;
+  qlLayers: number;
+  qlLensBackdropFilter: string;
+  qlTintBgColor: string;
+  svgFilters: number;
+  displacements: number;
+  feImageHrefs: string[];
+  vars: Record<string, string>;
+  innerWidth: number;
+  innerHeight: number;
+  timeOrigin: number;
 };
 
-const focusOverlayWindow = async (): Promise<string> => {
-  for (const handle of await browser.getWindowHandles()) {
-    await browser.switchToWindow(handle);
-    const isOverlay = await browser.execute(
-      () => !!document.querySelector(".hyperly-overlay-shell")
+const readOverlayState = (): Promise<LgOverlayState | null> =>
+  browser.execute(() => {
+    const shell = document.querySelector<HTMLElement>(".hyperly-overlay-shell");
+    if (!shell) return null;
+    const scene = document.querySelector<HTMLElement>(".hyperly-liquid-scene");
+    const rootStyle = getComputedStyle(document.documentElement);
+    const readVar = (name: string): string =>
+      rootStyle.getPropertyValue(name).trim();
+    const rect = scene ? scene.getBoundingClientRect() : null;
+    const sceneStyle = scene ? getComputedStyle(scene) : null;
+    const shellStyle = getComputedStyle(shell);
+    const firstSurface = document.querySelector<HTMLElement>(
+      ".lg-surface:not(.lg-shell)"
     );
-    if (isOverlay) return handle;
-  }
-  throw new Error("main overlay window (.hyperly-overlay-shell) not found");
+    const firstSurfaceStyle = firstSurface ? getComputedStyle(firstSurface) : null;
+    const firstLens = document.querySelector<HTMLElement>(".ql-lens");
+    const firstTint = document.querySelector<HTMLElement>(".ql-tint");
+    const tier2 = Array.from(document.querySelectorAll<HTMLElement>(".lg-tier2-host"));
+    const feImages = Array.from(document.querySelectorAll("svg filter feImage"));
+    return {
+      htmlClass: document.documentElement.className,
+      hasShell: true,
+      shellClass: shell.className,
+      shellRadius: shellStyle.borderTopLeftRadius,
+      shellBgColor: shellStyle.backgroundColor,
+      shellBgImage: shellStyle.backgroundImage,
+      shellBackdropFilter: shellStyle.backdropFilter,
+      dataShape: shell.getAttribute("data-liquid-glass") ?? "",
+      dataEnabled: shell.getAttribute("data-lg-enabled") ?? "",
+      dataAppearance: shell.getAttribute("data-lg-appearance") ?? "",
+      dataMaterial: shell.getAttribute("data-lg-material") ?? "",
+      sceneCount: document.querySelectorAll(".hyperly-liquid-scene").length,
+      sceneWidth: rect ? rect.width : 0,
+      sceneHeight: rect ? rect.height : 0,
+      scenePointerEvents: sceneStyle ? sceneStyle.pointerEvents : "",
+      sceneOpacity: sceneStyle ? sceneStyle.opacity : "",
+      sceneBgColor: sceneStyle ? sceneStyle.backgroundColor : "",
+      sceneBgImage: sceneStyle ? sceneStyle.backgroundImage : "",
+      surfaceCount: document.querySelectorAll(".lg-surface").length,
+      surfaceBackdropFilter: firstSurfaceStyle
+        ? firstSurfaceStyle.backdropFilter
+        : "",
+      surfaceBgColor: firstSurfaceStyle ? firstSurfaceStyle.backgroundColor : "",
+      footerText:
+        document.querySelector(".hyperly-overlay-footer")?.textContent ?? "",
+      overlayHasSettingsPanel: !!document.querySelector("#liquid-glass-settings"),
+      tier2Hosts: tier2.length,
+      tier2HostsWithoutHero: tier2.filter(
+        (el) => !el.classList.contains("lg-hero")
+      ).length,
+      heroHosts: document.querySelectorAll(".lg-hero").length,
+      qlLenses: document.querySelectorAll(".ql-lens").length,
+      qlLayers: document.querySelectorAll(
+        ".ql-lens, .ql-tint, .ql-sheen, .ql-rim"
+      ).length,
+      qlLensBackdropFilter: firstLens
+        ? getComputedStyle(firstLens).backdropFilter
+        : "",
+      qlTintBgColor: firstTint ? getComputedStyle(firstTint).backgroundColor : "",
+      svgFilters: document.querySelectorAll("svg filter").length,
+      displacements: document.querySelectorAll("feDisplacementMap").length,
+      feImageHrefs: feImages
+        .map((node) => node.getAttribute("href") ?? "")
+        .filter(Boolean)
+        .slice(0, 6),
+      vars: {
+        enabled: readVar("--lg-enabled"),
+        appearance: readVar("--lg-appearance"),
+        material: readVar("--lg-material"),
+        shape: readVar("--lg-shape"),
+        blur: readVar("--lg-blur"),
+        tint: readVar("--lg-tint"),
+        tintOpacity: readVar("--lg-tint-opacity"),
+        refraction: readVar("--lg-refraction"),
+        radiusShell: readVar("--lg-radius-shell"),
+        radiusCard: readVar("--lg-radius-card"),
+        radiusControl: readVar("--lg-radius-control"),
+        trueRefraction: readVar("--lg-true-refraction"),
+        opacity: readVar("--opacity"),
+      },
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      timeOrigin: performance.timeOrigin,
+    };
+  }) as Promise<LgOverlayState | null>;
+
+const waitForOverlayState = async (
+  predicate: (state: LgOverlayState) => boolean,
+  timeoutMsg: string,
+  timeout = 15_000
+): Promise<LgOverlayState> => {
+  let latest: LgOverlayState | null = null;
+  await browser.waitUntil(
+    async () => {
+      latest = await readOverlayState();
+      return !!latest && predicate(latest);
+    },
+    { timeout, timeoutMsg }
+  );
+  if (!latest) throw new Error(timeoutMsg);
+  return latest;
+};
+
+const dispatchStorage = async (
+  entries: Record<string, string | null>
+): Promise<void> => {
+  await browser.execute((items: Record<string, string | null>) => {
+    for (const [key, value] of Object.entries(items)) {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+      window.dispatchEvent(
+        new StorageEvent("storage", { key, newValue: value })
+      );
+    }
+  }, entries);
+};
+
+const setStorageBoth = async (
+  entries: Record<string, string | null>
+): Promise<void> => {
+  await focusMainWindow();
+  await dispatchStorage(entries);
+  await focusDashboardWindow();
+  await dispatchStorage(entries);
+  await focusMainWindow();
 };
 
 const openDashboardSettings = async (): Promise<void> => {
@@ -57,341 +200,515 @@ const openDashboardSettings = async (): Promise<void> => {
   );
   await nav.waitForExist({ timeout: 30_000 });
   await nav.click();
-  await $("#overlay-glass").waitForExist({ timeout: 20_000 });
-  await $('#overlay-glass [role="switch"]').waitForExist({ timeout: 10_000 });
+  await $("#liquid-glass-settings").waitForExist({ timeout: 20_000 });
+  await $("#theme").waitForExist({ timeout: 20_000 });
 };
 
-const applyPrefs = async (prefs: GlassPrefs): Promise<void> => {
-  await browser.execute((p) => {
-    if (p.theme) {
-      localStorage.setItem("theme", p.theme);
-      window.dispatchEvent(
-        new StorageEvent("storage", { key: "theme", newValue: p.theme })
-      );
+const readLgSettings = async (): Promise<Record<string, unknown> | null> =>
+  browser.execute((key: string) => {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
     }
-    if (typeof p.transparency === "number") {
-      const value = String(p.transparency);
-      localStorage.setItem("transparency", value);
-      window.dispatchEvent(
-        new StorageEvent("storage", { key: "transparency", newValue: value })
-      );
-    }
-    if (typeof p.glass === "boolean") {
-      let parsed: Record<string, unknown> = {};
-      try {
-        const raw = localStorage.getItem("customizable");
-        parsed = raw ? JSON.parse(raw) : {};
-      } catch {
-        parsed = {};
-      }
-      const next = JSON.stringify({
-        ...parsed,
-        glass: { ...(parsed.glass as object | undefined), overlay: p.glass },
-      });
-      localStorage.setItem("customizable", next);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: "customizable",
-          newValue: next,
-        })
-      );
-    }
-  }, prefs);
-};
+  }, LG_STORAGE_KEY);
 
-const readGlassState = (): Promise<GlassState | null> =>
-  browser.execute(() => {
-    const shell = document.querySelector(".hyperly-overlay-shell");
-    const content = document.querySelector(".hyperly-overlay-content");
-    if (!shell || !content) return null;
-    const ambient = document.querySelector(".hyperly-ambient-layer");
-    const shellStyle = getComputedStyle(shell);
-    const alphaOf = (value: string): number => {
-      const rgb = value.match(/rgba?\(([^)]+)\)/);
-      if (rgb) {
-        const parts = rgb[1].split(/[,\s/]+/).filter(Boolean);
-        return parts.length >= 4 ? Number(parts[3]) : 1;
-      }
-      const slash = value.match(/\/\s*([0-9.]+)\s*\)/);
-      return slash ? Number(slash[1]) : 1;
-    };
-    const rect = ambient ? ambient.getBoundingClientRect() : null;
-    const ambientStyle = ambient ? getComputedStyle(ambient) : null;
-    return {
-      htmlClass: document.documentElement.className,
-      hasGlassClass: shell.classList.contains("glass-ambient"),
-      ambientCount: document.querySelectorAll(".hyperly-ambient-layer").length,
-      ambientWidth: rect ? rect.width : 0,
-      ambientHeight: rect ? rect.height : 0,
-      ambientPointerEvents: ambientStyle ? ambientStyle.pointerEvents : "",
-      ambientBackgroundImage: ambientStyle
-        ? ambientStyle.backgroundImage
-        : "",
-      shellBackgroundColor: shellStyle.backgroundColor,
-      shellAlpha: alphaOf(shellStyle.backgroundColor),
-      contentBackdropFilter: getComputedStyle(content).backdropFilter,
-    };
-  }) as Promise<GlassState | null>;
-
-const waitForOverlayState = async (
-  predicate: (state: GlassState) => boolean,
+const waitForLgSetting = async (
+  predicate: (settings: Record<string, unknown>) => boolean,
   timeoutMsg: string
-): Promise<GlassState> => {
-  let latest: GlassState | null = null;
+): Promise<void> => {
   await browser.waitUntil(
     async () => {
-      latest = await readGlassState();
-      return !!latest && predicate(latest);
+      const current = await readLgSettings();
+      return !!current && predicate(current);
     },
-    { timeout: 15_000, timeoutMsg }
+    { timeout: 10_000, timeoutMsg }
   );
-  if (!latest) throw new Error(timeoutMsg);
-  return latest;
 };
 
-describe("Overlay ambient glass material", () => {
-  const original: {
-    theme: string | null;
-    transparency: string | null;
-    customizable: string | null;
-  } = { theme: null, transparency: null, customizable: null };
+const setSwitch = async (testId: string, checked: boolean): Promise<void> => {
+  const control = await $(`[data-testid="${testId}"]`);
+  await control.waitForExist({ timeout: 15_000 });
+  const isChecked = async (): Promise<boolean> =>
+    (await control.getAttribute("aria-checked")) === "true";
+  if ((await isChecked()) !== checked) await control.click();
+  await browser.waitUntil(async () => (await isChecked()) === checked, {
+    timeout: 10_000,
+    timeoutMsg: `switch ${testId} did not become ${checked}`,
+  });
+};
+
+const chooseSelect = async (testId: string, optionText: string): Promise<void> => {
+  const trigger = await $(`[data-testid="${testId}"]`);
+  await trigger.waitForExist({ timeout: 15_000 });
+  await trigger.click();
+  const option = await $(
+    `//*[@role="option" and contains(normalize-space(.), "${optionText}")]`
+  );
+  await option.waitForExist({ timeout: 10_000 });
+  await option.click();
+  await browser.pause(200);
+};
+
+const nudgeSlider = async (
+  thumbSelector: string,
+  key: string,
+  times: number,
+  waitForValueChange?: () => Promise<boolean>
+): Promise<number> => {
+  const thumb = await $(thumbSelector);
+  await thumb.waitForExist({ timeout: 15_000 });
+  const before = Number(await thumb.getAttribute("aria-valuenow"));
+  await thumb.click();
+  for (let i = 0; i < times; i += 1) await browser.keys([key]);
+  if (waitForValueChange) {
+    await browser.waitUntil(waitForValueChange, {
+      timeout: 10_000,
+      timeoutMsg: `slider ${thumbSelector} did not change via ${key}`,
+    });
+  }
+  const after = Number(await thumb.getAttribute("aria-valuenow"));
+  expect(Number.isFinite(before) && Number.isFinite(after)).toBe(true);
+  expect(after).not.toBe(before);
+  return after;
+};
+
+describe("Overlay Liquid Glass (U03)", () => {
+  const original: Record<string, string | null> = {};
 
   before(async () => {
-    await focusOverlayWindow();
-    const stored = await browser.execute(() => ({
-      theme: localStorage.getItem("theme"),
-      transparency: localStorage.getItem("transparency"),
-      customizable: localStorage.getItem("customizable"),
-    }));
-    original.theme = stored.theme as string | null;
-    original.transparency = stored.transparency as string | null;
-    original.customizable = stored.customizable as string | null;
+    await focusMainWindow();
+    const captured = (await browser.execute((keys: string[]) => {
+      const out: Record<string, string | null> = {};
+      for (const key of keys) out[key] = window.localStorage.getItem(key);
+      return out;
+    }, [LG_STORAGE_KEY, "theme", "transparency", "customizable", "overlay_size"])) as Record<
+      string,
+      string | null
+    >;
+    Object.assign(original, captured);
   });
 
   after(async () => {
     try {
-      await focusOverlayWindow();
-      await browser.execute((o) => {
-        const restore = (key: string, value: string | null, fallback: string) => {
-          if (value === null) localStorage.removeItem(key);
-          else localStorage.setItem(key, value);
-          window.dispatchEvent(
-            new StorageEvent("storage", {
-              key,
-              newValue: value ?? fallback,
-            })
-          );
+      const restore = { ...original };
+      await focusMainWindow();
+      await browser.execute(() => {
+        const w = window as unknown as {
+          __lgOrigMatchMedia?: typeof window.matchMedia;
+          __lgOrigConsoleError?: typeof console.error;
         };
-        restore("theme", o.theme, "system");
-        restore("transparency", o.transparency, "10");
-        restore("customizable", o.customizable, "{}");
-      }, original);
-    } catch {
-      // Best-effort cleanup; the failing test reports its own error.
-    }
-    // Leave the dashboard on its default /chats route so later specs can still
-    // identify the main overlay window by URL (same cleanup as providers.spec).
-    try {
+        if (w.__lgOrigMatchMedia) window.matchMedia = w.__lgOrigMatchMedia;
+        if (w.__lgOrigConsoleError) console.error = w.__lgOrigConsoleError;
+      });
+      await dispatchStorage(restore);
       await focusDashboardWindow();
-      const chatsNav = await $('//button[contains(normalize-space(.), "Chats")]');
-      if (await chatsNav.isExisting()) {
-        await chatsNav.click();
-        await browser.pause(400);
-      }
+      await dispatchStorage(restore);
     } catch {
-      // Best-effort cleanup; a failure here is reported by the failing test.
+      // Best-effort state restore; the failing test reports its own error.
     }
-  });
-
-  it("renders visible ambient glass in dark and light, with distinct glass-off surfaces", async () => {
-    await focusOverlayWindow();
-    await applyPrefs({ theme: "dark", transparency: 10, glass: true });
-    const onDark = await waitForOverlayState(
-      (s) =>
-        s.htmlClass.includes("dark") &&
-        s.hasGlassClass &&
-        s.ambientCount === 1 &&
-        s.ambientWidth > 0 &&
-        s.ambientHeight > 0 &&
-        s.shellAlpha > 0 &&
-        s.shellAlpha < 0.8 &&
-        s.contentBackdropFilter.includes("blur("),
-      "dark ambient glass layer/styles never settled"
-    );
-    expect(onDark.ambientCount).toBe(1);
-    expect(onDark.ambientWidth).toBeGreaterThan(0);
-    expect(onDark.ambientHeight).toBeGreaterThan(0);
-    expect(onDark.ambientPointerEvents).toBe("none");
-    expect(onDark.ambientBackgroundImage).toContain("gradient");
-    expect(onDark.shellAlpha).toBeLessThan(0.8);
-    expect(onDark.shellAlpha).toBeGreaterThan(0);
-    expect(onDark.contentBackdropFilter).toContain("blur(");
-    await shot("glass-on-dark");
-
-    await applyPrefs({ glass: false });
-    const offDark = await waitForOverlayState(
-      (s) =>
-        !s.hasGlassClass &&
-        s.ambientCount === 0 &&
-        s.htmlClass.includes("dark") &&
-        s.shellAlpha > 0.8 &&
-        (s.contentBackdropFilter === "none" ||
-          s.contentBackdropFilter === ""),
-      "dark glass-off did not settle to the solid surface"
-    );
-    expect(offDark.shellAlpha).toBeGreaterThan(onDark.shellAlpha + 0.2);
-    expect(["none", ""]).toContain(offDark.contentBackdropFilter);
-    await shot("glass-off-dark");
-
-    await applyPrefs({ theme: "light", glass: true });
-    const onLight = await waitForOverlayState(
-      (s) =>
-        s.htmlClass.includes("light") &&
-        s.hasGlassClass &&
-        s.ambientCount === 1 &&
-        s.ambientWidth > 0 &&
-        s.ambientHeight > 0 &&
-        s.shellAlpha > 0 &&
-        s.shellAlpha < 0.75 &&
-        s.contentBackdropFilter.includes("blur("),
-      "light ambient glass layer/styles never settled"
-    );
-    expect(onLight.ambientPointerEvents).toBe("none");
-    expect(onLight.ambientBackgroundImage).toContain("gradient");
-    // New light glass base is ~0.46 * opacity (< 0.75), not the old 0.94/0.99
-    // near-opaque white sheet.
-    expect(onLight.shellAlpha).toBeLessThan(0.75);
-    expect(onLight.shellAlpha).toBeGreaterThan(0);
-    expect(onLight.contentBackdropFilter).toContain("blur(");
-    await shot("glass-on-light");
-
-    await applyPrefs({ glass: false });
-    const offLight = await waitForOverlayState(
-      (s) =>
-        s.htmlClass.includes("light") &&
-        !s.hasGlassClass &&
-        s.ambientCount === 0 &&
-        s.shellAlpha > 0.75 &&
-        (s.contentBackdropFilter === "none" ||
-          s.contentBackdropFilter === ""),
-      "light glass-off did not settle to the solid surface"
-    );
-    expect(offLight.shellAlpha).toBeGreaterThan(onLight.shellAlpha + 0.2);
-    expect(["none", ""]).toContain(offLight.contentBackdropFilter);
-    await shot("glass-off-light");
-  });
-
-  it("toggles ambient glass in Settings and wires transparency live across windows", async () => {
-    await focusOverlayWindow();
-    await applyPrefs({ theme: "dark", transparency: 10, glass: true });
-    const before = await waitForOverlayState(
-      (s) =>
-        s.hasGlassClass &&
-        s.ambientCount === 1 &&
-        s.ambientWidth > 0 &&
-        s.shellAlpha < 0.8,
-      "glass-on overlay was not ready before the Settings toggle test"
-    );
-    const timeOrigin = await browser.execute(() => performance.timeOrigin);
-
-    await openDashboardSettings();
-    const toggle = await $('#overlay-glass [role="switch"]');
-    await browser.waitUntil(
-      async () => (await toggle.getAttribute("aria-checked")) === "true",
-      {
-        timeout: 10_000,
-        timeoutMsg: "Ambient Glass switch was not checked for the glass-on state",
-      }
-    );
-    await toggle.click();
-    await browser.waitUntil(
-      async () => (await toggle.getAttribute("aria-checked")) === "false",
-      {
-        timeout: 10_000,
-        timeoutMsg: "Ambient Glass switch did not turn off",
-      }
-    );
-    const storedOff = await browser.execute(() => {
-      const raw = localStorage.getItem("customizable");
-      return raw ? JSON.parse(raw)?.glass?.overlay : null;
-    });
-    expect(storedOff).toBe(false);
-
-    await focusOverlayWindow();
-    const liveOff = await waitForOverlayState(
-      (s) =>
-        !s.hasGlassClass && s.ambientCount === 0 && s.shellAlpha > 0.8,
-      "overlay did not flip to glass-off live after dashboard Settings toggle"
-    );
-    expect(liveOff.shellAlpha).toBeGreaterThan(before.shellAlpha + 0.2);
-    const timeOriginAfterToggle = await browser.execute(
-      () => performance.timeOrigin
-    );
-    expect(timeOriginAfterToggle).toBe(timeOrigin);
-
-    await openDashboardSettings();
-    const toggleAgain = await $('#overlay-glass [role="switch"]');
-    await toggleAgain.waitForExist({ timeout: 10_000 });
-    await toggleAgain.click();
-    await browser.waitUntil(
-      async () => (await toggleAgain.getAttribute("aria-checked")) === "true",
-      {
-        timeout: 10_000,
-        timeoutMsg: "Ambient Glass switch did not turn back on",
-      }
-    );
-
-    await focusOverlayWindow();
-    const liveOn = await waitForOverlayState(
-      (s) =>
-        s.hasGlassClass &&
-        s.ambientCount === 1 &&
-        s.ambientWidth > 0 &&
-        s.shellAlpha < 0.8,
-      "overlay did not flip back to glass-on live after dashboard Settings toggle"
-    );
-    expect(liveOn.shellAlpha).toBeLessThan(before.shellAlpha + 0.05);
-    const alphaBeforeSlider = liveOn.shellAlpha;
-
     await focusDashboardWindow();
-    const thumb = await $('#theme [data-slot="slider-thumb"]');
-    await thumb.waitForExist({ timeout: 15_000 });
-    const initialTransparency = Number(
-      await thumb.getAttribute("aria-valuenow")
+    const chatsNav = await $(
+      '//button[contains(normalize-space(.), "Chats")]'
     );
-    expect(Number.isFinite(initialTransparency)).toBe(true);
-    await thumb.click();
-    for (let i = 0; i < 20; i++) {
-      await browser.keys(["ArrowRight"]);
-    }
+    await chatsNav.waitForExist({ timeout: 30_000 });
+    await chatsNav.click();
     await browser.waitUntil(
-      async () =>
-        Number(await thumb.getAttribute("aria-valuenow")) >
-        initialTransparency,
+      async () => String(await browser.getUrl()).includes("/chats"),
       {
-        timeout: 10_000,
-        timeoutMsg: "Transparency slider value did not increase via keyboard",
+        timeout: 15_000,
+        timeoutMsg: "dashboard did not return to /chats after liquid-glass",
       }
     );
-    const newTransparency = Number(await thumb.getAttribute("aria-valuenow"));
-    expect(newTransparency).toBeGreaterThan(initialTransparency);
-    const storedTransparency = await browser.execute(() =>
-      Number(localStorage.getItem("transparency"))
-    );
-    expect(storedTransparency).toBe(newTransparency);
+  });
 
-    await focusOverlayWindow();
-    const afterSlider = await waitForOverlayState(
+  it("renders Tier-1 liquid glass and applies live dashboard settings changes", async () => {
+    await setStorageBoth({
+      [LG_STORAGE_KEY]: null,
+      theme: "dark",
+      transparency: "10",
+    });
+
+    const initial = await waitForOverlayState(
       (s) =>
-        s.hasGlassClass &&
-        s.ambientCount === 1 &&
-        s.shellAlpha < alphaBeforeSlider - 0.02,
-      "overlay glass alpha did not follow the Transparency slider"
+        s.dataShape === "card" &&
+        s.vars.enabled === "1" &&
+        s.htmlClass.includes("dark") &&
+        s.sceneCount === 1 &&
+        s.sceneWidth > 0 &&
+        s.sceneHeight > 0 &&
+        s.vars.material === "regular" &&
+        s.vars.trueRefraction === "0",
+      "initial Tier-1 liquid-glass overlay did not settle"
     );
-    expect(afterSlider.shellAlpha).toBeLessThan(alphaBeforeSlider);
-    const timeOriginAfterSlider = await browser.execute(
-      () => performance.timeOrigin
+    expect(initial.hasShell).toBe(true);
+    expect(initial.shellClass).toContain("liquid-glass-shell");
+    expect(initial.shellClass).toContain("lg-surface");
+    expect(initial.scenePointerEvents).toBe("none");
+    expect(Number(initial.sceneOpacity)).toBeGreaterThan(0);
+    expect(initial.sceneBgImage).toContain("gradient");
+    expect(initial.vars.tintOpacity).toBe("0.09");
+    expect(parseFloat(initial.vars.radiusShell)).toBeGreaterThan(0);
+    expect(initial.surfaceCount).toBeGreaterThan(0);
+    expect(initial.surfaceBackdropFilter).toContain("blur(");
+    expect(initial.footerText).toContain("Hide");
+    expect(initial.footerText).not.toMatch(/Overlay size|Wide|Tall/);
+    expect(initial.overlayHasSettingsPanel).toBe(false);
+    // Tier-2 defaults: off, no quickLiquid layers/SVG filters.
+    expect(initial.qlLenses).toBe(0);
+    expect(initial.svgFilters).toBe(0);
+    expect(initial.displacements).toBe(0);
+    const timeOrigin = initial.timeOrigin;
+
+    await openDashboardSettings();
+    expect(
+      await (await $('[data-testid="lg-enabled"]')).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      await (
+        await $('[data-testid="lg-true-refraction"]')
+      ).getAttribute("aria-checked")
+    ).toBe("false");
+    expect(
+      await (
+        await $('[data-testid="lg-cursor-lighting"]')
+      ).getAttribute("aria-checked")
+    ).toBe("false");
+    expect(
+      await (
+        await $('[data-testid="lg-respect-preferences"]')
+      ).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      await (await $('[data-testid="lg-quality"]')).getText()
+    ).toContain("Medium");
+    expect(
+      await (await $('[data-testid="lg-shape-card"]')).getAttribute(
+        "aria-pressed"
+      )
+    ).toBe("true");
+
+    // Material preset change (thick: blur 22, tintOpacity 0.13).
+    await (await $('[data-testid="lg-material-thick"]')).click();
+    await waitForLgSetting(
+      (s) => s.material === "thick",
+      "material preset did not persist"
     );
-    expect(timeOriginAfterSlider).toBe(timeOrigin);
+    await focusMainWindow();
+    const afterMaterial = await waitForOverlayState(
+      (s) =>
+        s.vars.material === "thick" &&
+        s.dataMaterial === "thick" &&
+        s.vars.blur === "22" &&
+        s.vars.tintOpacity === "0.13",
+      "material change did not apply live on the overlay"
+    );
+    expect(afterMaterial.timeOrigin).toBe(timeOrigin);
+
+    // Tint opacity slider moves live.
+    await openDashboardSettings();
+    await nudgeSlider(
+      '[data-testid="lg-tint-opacity"] [role="slider"]',
+      "ArrowRight",
+      5,
+      async () => {
+        const settings = await readLgSettings();
+        return Number(settings?.tintOpacity ?? 0) > 0.13;
+      }
+    );
+    await waitForLgSetting(
+      (s) => Number(s.tintOpacity) > 0.13,
+      "tintOpacity did not persist"
+    );
+    await focusMainWindow();
+    const afterTint = await waitForOverlayState(
+      (s) =>
+        Number(s.vars.tintOpacity) > 0.13 &&
+        s.shellBgColor !== afterMaterial.shellBgColor,
+      "tintOpacity change did not update the shell surface"
+    );
+    expect(afterTint.timeOrigin).toBe(timeOrigin);
+
+    // Theme transparency slider scales --opacity and the glass layers live.
+    await openDashboardSettings();
+    const opacityBefore = afterTint.vars.opacity;
+    await nudgeSlider(
+      '#theme [role="slider"]',
+      "ArrowRight",
+      6,
+      async () =>
+        Number(
+          await browser.execute(() =>
+            window.localStorage.getItem("transparency")
+          )
+        ) > 10
+    );
+    await focusMainWindow();
+    const afterTransparency = await waitForOverlayState(
+      (s) =>
+        s.vars.opacity !== opacityBefore &&
+        Number(s.sceneOpacity) < Number(afterTint.sceneOpacity),
+      "transparency change did not update --opacity/scene opacity"
+    );
+    expect(afterTransparency.timeOrigin).toBe(timeOrigin);
+
+    // Appearance select changes the scene/meta live.
+    await openDashboardSettings();
+    await chooseSelect("lg-appearance", "Light");
+    await waitForLgSetting(
+      (s) => s.appearance === "light",
+      "appearance did not persist"
+    );
+    await focusMainWindow();
+    const afterAppearance = await waitForOverlayState(
+      (s) =>
+        s.vars.appearance === "light" &&
+        s.dataAppearance === "light" &&
+        s.sceneBgImage !== afterTransparency.sceneBgImage,
+      "appearance change did not restyle the scene live"
+    );
+    expect(afterAppearance.timeOrigin).toBe(timeOrigin);
+  });
+
+  it("switches Card and Pill shapes from dashboard Settings with window size, radius and screenshots", async () => {
+    await setStorageBoth({
+      [LG_STORAGE_KEY]: null,
+      theme: "dark",
+      transparency: "10",
+    });
+
+    let card = await waitForOverlayState(
+      (s) =>
+        s.dataShape === "card" &&
+        s.htmlClass.includes("dark") &&
+        Math.abs(s.innerWidth - 760) <= 2 &&
+        Math.abs(s.innerHeight - 560) <= 2,
+      "Card shape did not size the overlay to 760x560"
+    );
+    expect(parseFloat(card.shellRadius)).toBeGreaterThan(0);
+    await shot("liquid-card-dark");
+
+    await openDashboardSettings();
+    await (await $('[data-testid="lg-shape-pill"]')).click();
+    await waitForLgSetting((s) => s.shape === "pill", "shape did not persist");
+    await focusMainWindow();
+    const pillDark = await waitForOverlayState(
+      (s) =>
+        s.dataShape === "pill" &&
+        s.htmlClass.includes("dark") &&
+        Math.abs(s.innerWidth - 520) <= 2 &&
+        Math.abs(s.innerHeight - 760) <= 2,
+      "Pill shape did not size the overlay to 520x760"
+    );
+    expect(parseFloat(pillDark.shellRadius)).toBeGreaterThan(
+      parseFloat(card.shellRadius)
+    );
+    expect(pillDark.sceneWidth).toBeGreaterThan(0);
+    expect(pillDark.sceneHeight).toBeGreaterThan(0);
+    await shot("liquid-pill-dark");
+
+    await setStorageBoth({ theme: "light" });
+    const pillLight = await waitForOverlayState(
+      (s) =>
+        s.dataShape === "pill" &&
+        s.htmlClass.includes("light") &&
+        Math.abs(s.innerWidth - 520) <= 2 &&
+        Math.abs(s.innerHeight - 760) <= 2,
+      "Pill shape did not follow the light theme"
+    );
+    expect(pillLight.sceneBgImage).toContain("gradient");
+    await shot("liquid-pill-light");
+
+    await openDashboardSettings();
+    await (await $('[data-testid="lg-shape-card"]')).click();
+    await waitForLgSetting((s) => s.shape === "card", "shape did not persist");
+    await focusMainWindow();
+    const cardLight = await waitForOverlayState(
+      (s) =>
+        s.dataShape === "card" &&
+        s.htmlClass.includes("light") &&
+        Math.abs(s.innerWidth - 760) <= 2 &&
+        Math.abs(s.innerHeight - 560) <= 2,
+      "Card shape did not return after switching back from Pill"
+    );
+    expect(parseFloat(cardLight.shellRadius)).toBeLessThan(
+      parseFloat(pillDark.shellRadius)
+    );
+    await shot("liquid-card-light");
+  });
+
+  it("falls back to the solid surface when the master switch is off", async () => {
+    await setStorageBoth({
+      [LG_STORAGE_KEY]: null,
+      theme: "dark",
+      transparency: "10",
+    });
+    const on = await waitForOverlayState(
+      (s) =>
+        s.dataEnabled === "true" &&
+        s.vars.enabled === "1" &&
+        Number(s.sceneOpacity) > 0,
+      "liquid glass did not start enabled"
+    );
+
+    await openDashboardSettings();
+    await setSwitch("lg-enabled", false);
+    await waitForLgSetting(
+      (s) => s.enabled === false,
+      "master switch did not persist off"
+    );
+    await focusMainWindow();
+    const off = await waitForOverlayState(
+      (s) =>
+        s.dataEnabled === "false" &&
+        s.vars.enabled === "0" &&
+        s.sceneOpacity === "0",
+      "master-off solid fallback did not settle"
+    );
+    expect(off.sceneBgImage).toBeDefined();
+    expect(off.shellBgColor).not.toBe(on.shellBgColor);
+    expect(off.footerText).toContain("Hide");
+  });
+
+  it("mounts Tier-2 quickLiquid engines only when opted in (heroes <=4, no errors) and honors reduced transparency", async () => {
+    await setStorageBoth({
+      [LG_STORAGE_KEY]: null,
+      theme: "dark",
+      transparency: "10",
+    });
+    await focusMainWindow();
+    await waitForOverlayState(
+      (s) =>
+        s.dataShape === "card" &&
+        s.vars.trueRefraction === "0" &&
+        s.tier2Hosts === 0 &&
+        s.qlLayers === 0 &&
+        s.svgFilters === 0,
+      "Tier-2 must be off by default"
+    );
+
+    await browser.execute(() => {
+      const w = window as unknown as {
+        __lgTestErrors?: string[];
+        __lgOrigConsoleError?: typeof console.error;
+      };
+      if (!w.__lgTestErrors) {
+        w.__lgTestErrors = [];
+        window.addEventListener("error", (event) => {
+          w.__lgTestErrors?.push(`error:${event.message}`);
+        });
+        window.addEventListener("unhandledrejection", (event) => {
+          w.__lgTestErrors?.push(`rejection:${String(event.reason)}`);
+        });
+        const originalConsoleError = console.error.bind(console);
+        w.__lgOrigConsoleError = originalConsoleError;
+        console.error = (...args: unknown[]) => {
+          w.__lgTestErrors?.push(`console:${args.map(String).join(" ")}`);
+          originalConsoleError(...args);
+        };
+      }
+    });
+
+    await openDashboardSettings();
+    await setSwitch("lg-true-refraction", true);
+    await waitForLgSetting(
+      (s) => s.trueRefraction === true,
+      "trueRefraction did not persist"
+    );
+    await focusMainWindow();
+    const optics = await waitForOverlayState(
+      (s) =>
+        s.vars.trueRefraction === "1" &&
+        s.tier2Hosts > 0 &&
+        s.tier2Hosts <= 4 &&
+        s.heroHosts >= s.tier2Hosts &&
+        s.qlLenses > 0 &&
+        s.qlLenses <= 4 &&
+        s.svgFilters > 0 &&
+        s.displacements > 0,
+      "Tier-2 quickLiquid engine layers/SVG filter did not mount on hero surfaces",
+      25_000
+    );
+    expect(optics.tier2HostsWithoutHero).toBe(0);
+    expect(optics.tier2Hosts).toBeLessThanOrEqual(4);
+    expect(optics.qlLensBackdropFilter).toContain("url(");
+    expect(optics.feImageHrefs.length).toBeGreaterThan(0);
+    for (const href of optics.feImageHrefs) {
+      expect(href.startsWith("blob:") || href.startsWith("data:image")).toBe(
+        true
+      );
+    }
+    const errors = (await browser.execute(
+      () =>
+        (window as unknown as { __lgTestErrors?: string[] }).__lgTestErrors ??
+        []
+    )) as string[];
+    expect(
+      errors.filter((line) =>
+        /quickliquid|quickLiquid|\bql\b|blob|Unable to encode|feImage|refraction map/i.test(
+          line
+        )
+      )
+    ).toEqual([]);
+    await shot("liquid-optics-on-card-dark");
+
+    // Reduced transparency: remount with the preference emulated so the
+    // quickLiquid engine must skip the SVG lens while keeping content legible.
+    await browser.execute(() => {
+      const w = window as unknown as {
+        __lgOrigMatchMedia?: typeof window.matchMedia;
+      };
+      if (!w.__lgOrigMatchMedia) {
+        w.__lgOrigMatchMedia = window.matchMedia.bind(window);
+      }
+      const original = w.__lgOrigMatchMedia;
+      window.matchMedia = ((query: string) => {
+        if (query.includes("prefers-reduced-transparency")) {
+          return {
+            matches: true,
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+          } as unknown as MediaQueryList;
+        }
+        return original(query);
+      }) as typeof window.matchMedia;
+    });
+    await openDashboardSettings();
+    await setSwitch("lg-enabled", false);
+    await waitForLgSetting(
+      (s) => s.enabled === false,
+      "master switch did not turn off for reduced-transparency remount"
+    );
+    await setSwitch("lg-enabled", true);
+    await waitForLgSetting(
+      (s) => s.enabled === true,
+      "master switch did not turn on for reduced-transparency remount"
+    );
+    await focusMainWindow();
+    const reduced = await waitForOverlayState(
+      (s) =>
+        s.tier2Hosts > 0 &&
+        s.tier2Hosts <= 4 &&
+        s.qlLenses > 0 &&
+        s.svgFilters === 0 &&
+        s.displacements === 0 &&
+        !s.qlLensBackdropFilter.includes("url("),
+      "reduced transparency did not fall back to the CSS lens",
+      25_000
+    );
+    expect(reduced.tier2Hosts).toBeLessThanOrEqual(4);
+    await browser.execute(() => {
+      const w = window as unknown as {
+        __lgOrigMatchMedia?: typeof window.matchMedia;
+      };
+      if (w.__lgOrigMatchMedia) window.matchMedia = w.__lgOrigMatchMedia;
+    });
   });
 });
