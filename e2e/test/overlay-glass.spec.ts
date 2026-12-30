@@ -78,7 +78,7 @@ const readOverlayState = (): Promise<LgOverlayState | null> =>
     const sceneStyle = scene ? getComputedStyle(scene) : null;
     const shellStyle = getComputedStyle(shell);
     const firstSurface = document.querySelector<HTMLElement>(
-      ".lg-surface:not(.lg-shell)"
+      ".lg-surface:not(.lg-shell):not(.lg-surface--bar):not(.lg-surface--footer)"
     );
     const firstSurfaceStyle = firstSurface ? getComputedStyle(firstSurface) : null;
     const firstLens = document.querySelector<HTMLElement>(".ql-lens");
@@ -170,17 +170,33 @@ const waitForOverlayState = async (
 };
 
 const dispatchStorage = async (
-  entries: Record<string, string | null>
+  entries: Record<string, string | null>,
+  eventFallbacks: Record<string, string> = {}
 ): Promise<void> => {
-  await browser.execute((items: Record<string, string | null>) => {
-    for (const [key, value] of Object.entries(items)) {
-      if (value === null) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, value);
-      window.dispatchEvent(
-        new StorageEvent("storage", { key, newValue: value })
-      );
-    }
-  }, entries);
+  await browser.execute(
+    (
+      items: Record<string, string | null>,
+      fallbacks: Record<string, string>
+    ) => {
+      for (const [key, value] of Object.entries(items)) {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      }
+      // Emit events only after every key is stored so a listener that reads
+      // related legacy keys (U01 migration) sees the final state.
+      for (const [key, value] of Object.entries(items)) {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key,
+            newValue:
+              value === null ? (fallbacks[key] ?? null) : value,
+          })
+        );
+      }
+    },
+    entries,
+    eventFallbacks
+  );
 };
 
 const setStorageBoth = async (
@@ -191,6 +207,17 @@ const setStorageBoth = async (
   await focusDashboardWindow();
   await dispatchStorage(entries);
   await focusMainWindow();
+};
+
+const resetLiquidGlassPrefs = async (): Promise<void> => {
+  await setStorageBoth({
+    [LG_STORAGE_KEY]: null,
+    // Neutralize legacy migration inputs so the U03 defaults are deterministic.
+    customizable: null,
+    overlay_size: null,
+    theme: "dark",
+    transparency: "10",
+  });
 };
 
 const openDashboardSettings = async (): Promise<void> => {
@@ -303,9 +330,9 @@ describe("Overlay Liquid Glass (U03)", () => {
         if (w.__lgOrigMatchMedia) window.matchMedia = w.__lgOrigMatchMedia;
         if (w.__lgOrigConsoleError) console.error = w.__lgOrigConsoleError;
       });
-      await dispatchStorage(restore);
+      await dispatchStorage(restore, { theme: "system", transparency: "10" });
       await focusDashboardWindow();
-      await dispatchStorage(restore);
+      await dispatchStorage(restore, { theme: "system", transparency: "10" });
     } catch {
       // Best-effort state restore; the failing test reports its own error.
     }
@@ -325,11 +352,7 @@ describe("Overlay Liquid Glass (U03)", () => {
   });
 
   it("renders Tier-1 liquid glass and applies live dashboard settings changes", async () => {
-    await setStorageBoth({
-      [LG_STORAGE_KEY]: null,
-      theme: "dark",
-      transparency: "10",
-    });
+    await resetLiquidGlassPrefs();
 
     const initial = await waitForOverlayState(
       (s) =>
@@ -473,13 +496,9 @@ describe("Overlay Liquid Glass (U03)", () => {
   });
 
   it("switches Card and Pill shapes from dashboard Settings with window size, radius and screenshots", async () => {
-    await setStorageBoth({
-      [LG_STORAGE_KEY]: null,
-      theme: "dark",
-      transparency: "10",
-    });
+    await resetLiquidGlassPrefs();
 
-    let card = await waitForOverlayState(
+    const card = await waitForOverlayState(
       (s) =>
         s.dataShape === "card" &&
         s.htmlClass.includes("dark") &&
@@ -519,6 +538,7 @@ describe("Overlay Liquid Glass (U03)", () => {
       "Pill shape did not follow the light theme"
     );
     expect(pillLight.sceneBgImage).toContain("gradient");
+    expect(pillLight.shellBgColor).not.toBe(pillDark.shellBgColor);
     await shot("liquid-pill-light");
 
     await openDashboardSettings();
@@ -540,11 +560,7 @@ describe("Overlay Liquid Glass (U03)", () => {
   });
 
   it("falls back to the solid surface when the master switch is off", async () => {
-    await setStorageBoth({
-      [LG_STORAGE_KEY]: null,
-      theme: "dark",
-      transparency: "10",
-    });
+    await resetLiquidGlassPrefs();
     const on = await waitForOverlayState(
       (s) =>
         s.dataEnabled === "true" &&
@@ -573,11 +589,7 @@ describe("Overlay Liquid Glass (U03)", () => {
   });
 
   it("mounts Tier-2 quickLiquid engines only when opted in (heroes <=4, no errors) and honors reduced transparency", async () => {
-    await setStorageBoth({
-      [LG_STORAGE_KEY]: null,
-      theme: "dark",
-      transparency: "10",
-    });
+    await resetLiquidGlassPrefs();
     await focusMainWindow();
     await waitForOverlayState(
       (s) =>
@@ -710,5 +722,13 @@ describe("Overlay Liquid Glass (U03)", () => {
       };
       if (w.__lgOrigMatchMedia) window.matchMedia = w.__lgOrigMatchMedia;
     });
+    // Leave Tier-2 off so later specs (and the after-hook restore) never keep
+    // engines mounted against the temporarily overridden prefers media query.
+    await openDashboardSettings();
+    await setSwitch("lg-true-refraction", false);
+    await waitForLgSetting(
+      (s) => s.trueRefraction === false,
+      "trueRefraction did not turn back off after the reduced-transparency check"
+    );
   });
 });

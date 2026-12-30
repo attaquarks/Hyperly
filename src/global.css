@@ -2702,6 +2702,16 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-permission-card--warn .hyperly-p
 }
 
 /* ---- Shape adaptations (Card 760×560 / Pill 520×760) ----------------------- */
+/* Shape radius switch: Card is the wide 760x560 lens (shell radius); Pill is
+   the tall 520x760 lens and rounds the shell further into a capsule-like pane. */
+.hyperly-overlay-shell[data-liquid-glass="card"] {
+  border-radius: var(--lg-radius-shell, 28px);
+}
+
+.hyperly-overlay-shell[data-liquid-glass="pill"] {
+  border-radius: calc(var(--lg-radius-shell, 28px) * 1.3);
+}
+
 .hyperly-overlay-shell[data-liquid-glass="pill"] .hyperly-overlay-header {
   margin-left: 8px;
   margin-right: 8px;
@@ -2757,6 +2767,24 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-permission-card--warn .hyperly-p
   .hyperly-overlay-shell .hyperly-header-icon,
   .hyperly-overlay-shell .hyperly-header-action {
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- Reduced transparency: solid shell, no painted scene or backdrop blur - */
+@media (prefers-reduced-transparency: reduce) {
+  .hyperly-liquid-scene {
+    opacity: 0 !important;
+  }
+
+  .hyperly-overlay-shell {
+    background-color: var(--hyperly-solid) !important;
+    background-image: none !important;
+  }
+
+  .lg-surface:not(.lg-shell),
+  .lg-surface.lg-surface--popover,
+  .lg-overlay-popover {
+    backdrop-filter: none !important;
   }
 }
 
