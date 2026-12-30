@@ -678,6 +678,7 @@ describe("Overlay Liquid Glass (U03)", () => {
       contrastRatio(activeTabColor, parseRgba(off.shellBgColor))
     ).toBeGreaterThanOrEqual(4.5);
     expect(off.footerText).toContain("Hide");
+    await shot("liquid-off-dark");
 
     await setStorageBoth({ theme: "light" });
     const offLight = await waitForOverlayState(
@@ -712,6 +713,7 @@ describe("Overlay Liquid Glass (U03)", () => {
       contrastRatio(lightTabColor, parseRgba(offLight.shellBgColor))
     ).toBeGreaterThanOrEqual(4.5);
     expect(offLight.footerText).toContain("Hide");
+    await shot("liquid-off-light");
   });
 
   it("mounts Tier-2 quickLiquid engines only when opted in (heroes <=4, no errors) and honors reduced transparency", async () => {

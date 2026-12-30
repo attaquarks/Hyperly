@@ -95,6 +95,62 @@ describe("Dashboard provider configuration", () => {
     }
 
     await browser.saveScreenshot(`${artifactsDir}/08-provider-blocks.png`);
+
+    // Evidence-only dark capture of the cleaned minimal dashboard. Restore the
+    // prior stored theme even if the screenshot step fails.
+    const storedTheme = (await browser.execute(() =>
+      window.localStorage.getItem("theme")
+    )) as string | null;
+    const originalTheme =
+      storedTheme === "light" || storedTheme === "dark" || storedTheme === "system"
+        ? storedTheme
+        : null;
+    const expectedDark = (await browser.execute((theme: string | null) => {
+      if (theme === "dark") return true;
+      if (theme === "light") return false;
+      return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }, originalTheme)) as boolean;
+    const applyTheme = async (theme: string | null): Promise<void> => {
+      await browser.execute((value: string | null) => {
+        if (value === null) window.localStorage.removeItem("theme");
+        else window.localStorage.setItem("theme", value);
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "theme",
+            newValue: value ?? "system",
+          })
+        );
+      }, theme);
+    };
+    try {
+      await applyTheme("dark");
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(() =>
+            document.documentElement.classList.contains("dark")
+          )) === true,
+        {
+          timeout: 10_000,
+          timeoutMsg: "dashboard did not enter dark theme for evidence capture",
+        }
+      );
+      await browser.pause(250);
+      await browser.saveScreenshot(
+        `${artifactsDir}/dashboard-dark-minimal.png`
+      );
+    } finally {
+      await applyTheme(originalTheme);
+      await browser.waitUntil(
+        async () =>
+          (await browser.execute(() =>
+            document.documentElement.classList.contains("dark")
+          )) === expectedDark,
+        {
+          timeout: 10_000,
+          timeoutMsg: "dashboard did not restore the prior theme after capture",
+        }
+      );
+    }
   });
 
   it("configures built-in STT models/language modes, persists masked keys, and shows Test connection", async () => {
