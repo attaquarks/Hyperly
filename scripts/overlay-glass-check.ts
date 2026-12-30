@@ -444,6 +444,8 @@ for (const shotName of [
   "liquid-pill-dark",
   "liquid-pill-light",
   "liquid-optics-on-card-dark",
+  "liquid-off-dark",
+  "liquid-off-light",
 ]) {
   expect(
     overlaySpec.includes(`shot("${shotName}")`),
@@ -469,6 +471,14 @@ expect(
     /const offLight = await waitForOverlayState/.test(overlaySpec),
   "e2e/test/overlay-glass.spec.ts",
   "master-off E2E must assert opaque active-tab background and contrast in dark and light"
+);
+const providersSpec = read("e2e/test/providers.spec.ts");
+expect(
+  providersSpec.includes("dashboard-dark-minimal.png") &&
+    providersSpec.includes("originalTheme") &&
+    providersSpec.includes('newValue: value ?? "system"'),
+  "e2e/test/providers.spec.ts",
+  "provider E2E must capture dashboard-dark-minimal.png and restore the prior stored theme"
 );
 
 if (failures.length > 0) {
