@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
   LayoutDashboardIcon,
   Loader2,
@@ -106,7 +106,7 @@ export const OverlayChrome = ({
             as="nav"
             surface="control"
             aria-label="Assistant mode"
-            className="hyperly-tab-pill lg-surface lg-surface--segmented"
+            className="hyperly-tab-pill lg-surface lg-surface--segmented lg-hero"
           >
             {(["ask", "listen"] as const).map((item) => (
               <button
