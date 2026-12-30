@@ -1403,27 +1403,15 @@ html:not(.dark) .hyperly-wing-bubble {
 }
 
 /* ============================================================================
-   LIQUID GLASS DESIGN SYSTEM
+   LIQUID GLASS DESIGN SYSTEM (DASHBOARD)
    ---------------------------------------------------------------------------
-   The shared visual vocabulary for the overlay and the dashboard, hand-rolled
-   from the quickLiquid reference (github.com/amarnath3003/quickLiquid) — the
-   layer recipe without the JS engine: tint + hairline + rim highlight + sheen
-   + elevation. Materials ramp from `clear` (glassy) to `ultra` (frosted), the
-   same ramp quickLiquid's presets use. No npm dependency; everything here is
-   plain CSS and costs no JS at runtime.
-
-   TWO SURFACES, TWO MECHANISMS:
-   · The OVERLAY is a transparent always-on-top window. Its ambient glass is
-     a deterministic CSS material: an in-shell aurora ambient layer behind a
-     translucent tinted base, hairlines, rim/sheen and grain, with the content
-     sampling that ambient layer through a scoped backdrop-filter. A web page
-     cannot blur the desktop behind the window, and no OS compositing or
-     desktop blur is promised (the old OS blur path was removed). The
-     glass-off shell is a clean near-opaque fallback.
-   · The DASHBOARD is a normal opaque window over the aurora canvas, so its
-     glass is real `backdrop-filter` blur+saturate of the blobs behind.
-     Never put `isolation`/`filter`/`opacity` on a glass host — that induces
-     a backdrop root and cuts the sampled backdrop (the quickLiquid quirk).
+   The dashboard is a normal opaque window over the aurora canvas, so its
+   glass surfaces (glass-card / glass-panel / glass-popover / glass-chip) use
+   real backdrop blur+saturate of the blobs behind. The OVERLAY uses the U02
+   Liquid Glass system above: painted .hyperly-liquid-scene + .lg-surface
+   tokens driven by U01's --lg-* vars (with opt-in quickLiquid Tier-2 optics).
+   Never put isolation/filter/opacity on a glass host: that induces a backdrop
+   root and cuts the sampled backdrop.
    ========================================================================== */
 
 :root {
