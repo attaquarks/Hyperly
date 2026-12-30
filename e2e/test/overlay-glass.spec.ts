@@ -97,6 +97,8 @@ type LgOverlayState = {
   qlMapErrors: string[];
   activeTabColor: string;
   activeTabOpacity: string;
+  activeTabBgColor: string;
+  activeTabBgImage: string;
   vars: Record<string, string>;
   innerWidth: number;
   innerHeight: number;
@@ -187,6 +189,8 @@ const readOverlayState = (): Promise<LgOverlayState | null> =>
         .filter((error): error is string => !!error),
       activeTabColor: activeTabStyle ? activeTabStyle.color : "",
       activeTabOpacity: activeTabStyle ? activeTabStyle.opacity : "0",
+      activeTabBgColor: activeTabStyle ? activeTabStyle.backgroundColor : "",
+      activeTabBgImage: activeTabStyle ? activeTabStyle.backgroundImage : "",
       vars: {
         enabled: readVar("--lg-enabled"),
         appearance: readVar("--lg-appearance"),
@@ -649,7 +653,9 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.vars.enabled === "0" &&
         s.sceneOpacity === "0" &&
         parseRgba(s.shellBgColor).a >= 0.9 &&
-        parseRgba(s.surfaceBgColor).a >= 0.9,
+        parseRgba(s.surfaceBgColor).a >= 0.9 &&
+        parseRgba(s.activeTabBgColor).a >= 0.9 &&
+        s.activeTabBgImage === "none",
       "master-off solid fallback did not settle"
     );
     expect(off.sceneOpacity).toBe("0");
@@ -658,13 +664,54 @@ describe("Overlay Liquid Glass (U03)", () => {
     // Master-off fallback is opaque + legible, not a transparent hole.
     expect(parseRgba(off.shellBgColor).a).toBeGreaterThanOrEqual(0.9);
     expect(parseRgba(off.surfaceBgColor).a).toBeGreaterThanOrEqual(0.9);
+    expect(relativeLuminance(parseRgba(off.shellBgColor))).toBeLessThan(0.2);
     const activeTabColor = parseRgba(off.activeTabColor);
     expect(activeTabColor.a).toBeGreaterThanOrEqual(0.9);
     expect(parseFloat(off.activeTabOpacity)).toBeGreaterThanOrEqual(0.9);
+    const activeTabBg = parseRgba(off.activeTabBgColor);
+    expect(activeTabBg.a).toBeGreaterThanOrEqual(0.9);
+    expect(off.activeTabBgImage).toBe("none");
+    expect(contrastRatio(activeTabColor, activeTabBg)).toBeGreaterThanOrEqual(
+      4.5
+    );
     expect(
       contrastRatio(activeTabColor, parseRgba(off.shellBgColor))
     ).toBeGreaterThanOrEqual(4.5);
     expect(off.footerText).toContain("Hide");
+
+    await setStorageBoth({ theme: "light" });
+    const offLight = await waitForOverlayState(
+      (s) =>
+        s.dataEnabled === "false" &&
+        s.vars.enabled === "0" &&
+        s.htmlClass.includes("light") &&
+        s.sceneOpacity === "0" &&
+        parseRgba(s.shellBgColor).a >= 0.9 &&
+        parseRgba(s.surfaceBgColor).a >= 0.9 &&
+        parseRgba(s.activeTabBgColor).a >= 0.9 &&
+        s.activeTabBgImage === "none",
+      "master-off light solid fallback did not settle"
+    );
+    expect(offLight.sceneOpacity).toBe("0");
+    expect(parseRgba(offLight.shellBgColor).a).toBeGreaterThanOrEqual(0.9);
+    expect(parseRgba(offLight.surfaceBgColor).a).toBeGreaterThanOrEqual(0.9);
+    expect(offLight.shellBgColor).not.toBe(off.shellBgColor);
+    expect(relativeLuminance(parseRgba(offLight.shellBgColor))).toBeGreaterThan(
+      0.8
+    );
+    const lightTabColor = parseRgba(offLight.activeTabColor);
+    expect(lightTabColor.a).toBeGreaterThanOrEqual(0.9);
+    expect(parseFloat(offLight.activeTabOpacity)).toBeGreaterThanOrEqual(0.9);
+    const lightTabBg = parseRgba(offLight.activeTabBgColor);
+    expect(lightTabBg.a).toBeGreaterThanOrEqual(0.9);
+    expect(offLight.activeTabBgImage).toBe("none");
+    expect(contrastRatio(lightTabColor, lightTabBg)).toBeGreaterThanOrEqual(
+      4.5
+    );
+    expect(
+      contrastRatio(lightTabColor, parseRgba(offLight.shellBgColor))
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(offLight.footerText).toContain("Hide");
   });
 
   it("mounts Tier-2 quickLiquid engines only when opted in (heroes <=4, no errors) and honors reduced transparency", async () => {
