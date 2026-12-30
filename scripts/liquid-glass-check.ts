@@ -726,6 +726,11 @@ expect(
   uiPath,
   "panel must apply material presets, read live settings, and reset"
 );
+expect(
+  ui.includes("toggleOverlayGlass") && ui.includes("useApp"),
+  uiPath,
+  "master switch must keep the legacy ambient-glass bridge until U02 removes it"
+);
 
 const settingsIndex = read("src/pages/settings/index.tsx");
 expect(
@@ -770,7 +775,7 @@ const walkSettings = (dir: string): string[] => {
   }
   return out;
 };
-const staleSettings = /GlassToggle|Ambient Glass|overlay-glass|customizable\.glass\.overlay|toggleOverlayGlass/;
+const staleSettings = /GlassToggle|Ambient Glass|overlay-glass|customizable\.glass\.overlay/;
 for (const file of walkSettings(join(ROOT, "src/pages/settings"))) {
   const source = readFileSync(file, "utf8");
   const match = source.match(staleSettings);

@@ -169,6 +169,17 @@ verify-before-delete on the same keychain contract as AI. See
   typed TS wrapper, shortcut/overlay wiring and Ask/Listen parity are present
   (`src/lib/screen-ocr.ts`, `e2e/test/screen-ocr.spec.ts`); the binding contract
   is [ADR-0005](./docs/decisions/0005-ocr01-screen-ocr-privacy-contract.md).
+- **Liquid Glass UI settings:** the U01 foundation stores overlay glass
+  preferences locally at `hyperly.liquid-glass` (with one-time migration from
+  legacy `customizable.glass.overlay` and `overlay_size`) and exposes them in
+  the dashboard Settings panel; these are local UI preferences, not secrets or
+  network state. The dashboard remains minimal shadcn UI with no glass reskin.
+  Tier-2 real SVG refraction via `quick-liquid@0.2.0` is opt-in only
+  (`trueRefraction` default `false`, quality default `medium`, <=4 hero overlay
+  surfaces, `refractionMode: "auto"`, `respectPreferences: true`,
+  `cursorTracking`/`parallax` default `false`) for low-end-PC performance;
+  the old ambient-glass overlay remains until U02/U03 land. See
+  [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 
 ### CSP and Tauri capabilities (locked-down state)
 
