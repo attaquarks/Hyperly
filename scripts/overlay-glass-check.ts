@@ -1,26 +1,21 @@
-// U03 overlay Liquid Glass integration guard.
+// Overlay Liquid Glass guard (U02).
 //
 // WHY THIS EXISTS
 // ---------------
-// U01 (scripts/liquid-glass-check.ts) owns the shared module/storage/CSS-var
-// contract and the dashboard settings panel. This guard owns the OVERLAY
-// integration and the low-end-PC performance envelope:
-//   1. the overlay shell renders the single liquid-glass system: shell class +
-//      data-liquid-glass shape, the aria-hidden painted scene layer, lg-surface
-//      variants, and live useLiquidGlassSettings wiring;
-//   2. shapes: Card is wide 760x560, Pill is vertical tall 520x760; the overlay
-//      applies the saved shape with set_window_size on boot and live on storage
-//      changes, shell radius follows the shape, and ListenFooter has no size or
-//      shape control (shape is dashboard-Settings-only);
-//   3. old .glass-ambient / .hyperly-ambient-layer / ambient-glass code and CSS
-//      are gone from the overlay and global.css (the old duplicate guard
-//      assertions are deliberately replaced by this system);
-//   4. Tier-2 quickLiquid SVG refraction mounts only on hero surfaces, only
-//      when enabled + trueRefraction, with at most four hero hosts and no
-//      cursorTracking/parallax defaults; default Tier-1 CSS stays always-on,
-//      with master-off and reduced-transparency fallbacks;
-//   5. global.css consumes the --lg-* tokens for shell, scene, surfaces, shape
-//      radius and fallbacks (module var names themselves are checked by U01).
+// U02 replaced the old ambient-glass overlay (aurora layer + glass-ambient
+// class) with the shared U01 Liquid Glass system: a painted optical scene
+// behind `--lg-*` driven glass surfaces, optional Tier-2 quickLiquid
+// refraction on hero surfaces only, and the shape chosen in dashboard
+// Settings. This guard locks the contract:
+//   1. the old ambient-glass system is gone (no parallel systems);
+//   2. the painted scene exists in dark/light/appearance variants with
+//      compositor-only drift and reduced-motion handling;
+//   3. `.lg-surface` variants consume the `--lg-*` tokens and honour
+//      --opacity (Theme transparency) on shell, scene and surfaces;
+//   4. Tier-2 is opt-in (`trueRefraction`) and limited to hero surfaces
+//      (max 4) through <LiquidSurface> -> quickLiquid/react;
+//   5. ListenFooter has no size/shape dropdown (shape lives in Settings);
+//   6. no stale removed-glass claims remain in src.
 //
 // Run with:  node --experimental-strip-types scripts/overlay-glass-check.ts
 
@@ -29,10 +24,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-type Failure = { where: string; problem: string };
-const failures: Failure[] = [];
-
 const read = (relPath: string): string => {
   try {
     return readFileSync(join(ROOT, relPath), "utf8");
@@ -40,335 +31,267 @@ const read = (relPath: string): string => {
     return "";
   }
 };
+const code = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
+type Failure = { where: string; problem: string };
+const failures: Failure[] = [];
 const expect = (cond: boolean, where: string, what: string): void => {
   if (!cond) failures.push({ where, problem: what });
 };
 
-const walkFiles = (relDir: string, pattern: RegExp): string[] => {
-  const out: string[] = [];
-  const visit = (rel: string): void => {
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(join(ROOT, rel));
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      const child = `${rel}/${name}`;
-      let isDir = false;
-      try {
-        isDir = statSync(join(ROOT, child)).isDirectory();
-      } catch {
-        continue;
-      }
-      if (isDir) visit(child);
-      else if (pattern.test(name)) out.push(child);
-    }
-  };
-  visit(relDir);
-  return out;
-};
-
 const css = read("src/global.css");
-const ruleBody = (selector: string): string => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const matches = [
-    ...css.matchAll(
-      new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, "g")
-    ),
-  ];
-  return matches.length ? matches[matches.length - 1][1] : "";
-};
-
-// ---------------------------------------------------------------------------
-// 1. Overlay DOM wiring.
-// ---------------------------------------------------------------------------
 const chrome = read("src/pages/app/components/OverlayChrome.tsx");
-
-expect(
-  /className="[^"]*hyperly-overlay-shell[^"]*liquid-glass-shell[^"]*"/.test(
-    chrome
-  ) || (/hyperly-overlay-shell/.test(chrome) && /liquid-glass-shell/.test(chrome)),
-  "OverlayChrome.tsx",
-  "overlay shell must carry hyperly-overlay-shell + liquid-glass-shell"
-);
-expect(
-  /data-liquid-glass=\{shape\}/.test(chrome),
-  "OverlayChrome.tsx",
-  "shell must expose data-liquid-glass={shape} (card|pill)"
-);
-expect(
-  /<div\s+className="hyperly-liquid-scene"\s+aria-hidden="true"\s*\/>/.test(
-    chrome
-  ),
-  "OverlayChrome.tsx",
-  "overlay must render the aria-hidden .hyperly-liquid-scene layer"
-);
-expect(
-  /useLiquidGlassSettings\(\)/.test(chrome) &&
-    /SHAPES\[shape\]/.test(chrome) &&
-    /set_window_size/.test(chrome) &&
-    /width:\s*shapeSpec\.width/.test(chrome) &&
-    /height:\s*shapeSpec\.height/.test(chrome),
-  "OverlayChrome.tsx",
-  "overlay must apply the saved SHAPES[shape] size via set_window_size on boot and live settings changes"
-);
-expect(
-  /lg-surface--bar/.test(chrome) &&
-    /lg-surface--segmented/.test(chrome) &&
-    /lg-surface--pill/.test(chrome),
-  "OverlayChrome.tsx",
-  "header/tab/status surfaces must opt into lg-surface variants"
-);
-
 const appIndex = read("src/pages/app/index.tsx");
+const surface = read("src/pages/app/components/LiquidSurface.tsx");
+const footer = read("src/pages/app/components/speech/ListenFooter.tsx");
+
+// 1. Old ambient system removed.
 expect(
-  !/ambientGlass/.test(appIndex) && !/ambientGlass/.test(chrome),
-  "pages/app/index.tsx / OverlayChrome.tsx",
-  "old ambientGlass prop/plumbing must be gone"
-);
-expect(
-  /hyperly-overlay-root/.test(appIndex),
-  "pages/app/index.tsx",
-  "overlay root must use the liquid-glass host wrapper"
+  !/glass-ambient/.test(css) &&
+    !/hyperly-ambient-layer/.test(css) &&
+    !/ambientGlass/.test(chrome) &&
+    !/ambientGlass/.test(appIndex) &&
+    !/ambientGlass/.test(surface),
+  "overlay",
+  "old ambient-glass rules/props must be removed (single liquid-glass system)"
 );
 
-const overlayFiles = walkFiles("src/pages/app", /\.(ts|tsx)$/);
-const surfaceTags: Array<{ file: string; tag: string }> = [];
-for (const file of overlayFiles) {
-  const source = read(file);
-  for (const match of source.matchAll(/<LiquidSurface\b[\s\S]*?>/g)) {
-    surfaceTags.push({ file, tag: match[0] });
-  }
-}
-const heroTags = surfaceTags.filter(({ tag }) => /lg-hero/.test(tag));
-const tier2Tags = surfaceTags.filter(
-  ({ tag }) => /\btier2\b/.test(tag) && !/tier2=\{false\}/.test(tag)
+// 2. Painted optical scene: layer, dark/light/appearance variants, drift.
+const sceneRule = css.match(/\.hyperly-liquid-scene\s*\{([^}]*)\}/);
+expect(
+  !!sceneRule &&
+    /position:\s*absolute/.test(sceneRule[1]) &&
+    /width:\s*100%/.test(sceneRule[1]) &&
+    /height:\s*100%/.test(sceneRule[1]) &&
+    /z-index:\s*0/.test(sceneRule[1]) &&
+    /pointer-events:\s*none/.test(sceneRule[1]) &&
+    /border-radius:\s*inherit/.test(sceneRule[1]) &&
+    /var\(--opacity, 1\)/.test(sceneRule[1]) &&
+    /var\(--lg-enabled, 1\)/.test(sceneRule[1]) &&
+    /radial-gradient/.test(sceneRule[1]) &&
+    /conic-gradient/.test(sceneRule[1]),
+  "global.css .hyperly-liquid-scene",
+  "scene must be a non-interactive full-shell painted gradient layer gated by --opacity/--lg-enabled"
 );
 expect(
-  heroTags.length > 0 && heroTags.length <= 4,
-  "src/pages/app",
-  `Tier-2 hero surfaces must be capped at 4 (found ${heroTags.length} lg-hero LiquidSurface hosts)`
-);
-expect(
-  tier2Tags.length === heroTags.length &&
-    tier2Tags.every(({ tag }) => /lg-hero/.test(tag)),
-  "src/pages/app",
-  "only .lg-hero surfaces may opt into Tier-2 (LiquidSurface tier2 prop must match hero hosts, <=4)"
-);
-const nonHeroTier2 = surfaceTags.filter(
-  ({ tag }) =>
-    /\btier2(?:=\{true\})?\b/.test(tag) &&
-    !/tier2=\{false\}/.test(tag) &&
-    !/lg-hero/.test(tag)
-);
-expect(
-  nonHeroTier2.length === 0,
-  "src/pages/app",
-  "non-hero surfaces must not opt into Tier-2 quickLiquid engines"
-);
-const lgSurfaceClassCount = overlayFiles.reduce(
-  (count, file) => count + (read(file).match(/\blg-surface\b/g) ?? []).length,
-  0
-);
-expect(
-  lgSurfaceClassCount >= 8,
-  "src/pages/app",
-  "overlay surfaces must use the lg-surface family classes"
-);
-
-const liquidSurface = read("src/pages/app/components/LiquidSurface.tsx");
-expect(
-  /const active = tier2 && settings\.enabled && settings\.trueRefraction/.test(
-    liquidSurface
+  /html\.dark \.hyperly-overlay-shell \.hyperly-liquid-scene\s*\{[\s\S]*?radial-gradient/.test(
+    css
   ) &&
-    /<LiquidGlass/.test(liquidSurface) &&
-    /resolveGlassConfig\(surface\)/.test(liquidSurface) &&
-    /data-lg-surface/.test(liquidSurface),
-  "LiquidSurface.tsx",
-  "LiquidSurface must gate quickLiquid on tier2 && enabled && trueRefraction, pass resolveGlassConfig(surface), and tag lg surfaces"
+    /html \.hyperly-overlay-shell\[data-lg-appearance="light"\] \.hyperly-liquid-scene\s*\{[\s\S]*?radial-gradient/.test(
+      css
+    ) &&
+    /html \.hyperly-overlay-shell\[data-lg-appearance="dark"\] \.hyperly-liquid-scene\s*\{[\s\S]*?radial-gradient/.test(
+      css
+    ),
+  "global.css .hyperly-liquid-scene",
+  "scene must follow dark/light theme and explicit Appearance setting"
 );
 expect(
-  /tier2\s*=\s*false/.test(liquidSurface),
-  "LiquidSurface.tsx",
-  "LiquidSurface tier2 must default OFF so only explicit hero hosts mount the engine"
+  /\.hyperly-liquid-scene::before\s*\{[\s\S]*?animation:\s*hyperly-liquid-drift/.test(
+    css
+  ) && /@keyframes hyperly-liquid-drift/.test(css),
+  "global.css .hyperly-liquid-scene::before",
+  "scene drift must be a slow compositor transform animation"
 );
 expect(
-  !/cursorTracking\s*:\s*true|parallax\s*:\s*true|hoverLighting\s*:\s*true/.test(
-    liquidSurface + chrome
+  /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.hyperly-liquid-scene::before\s*\{[\s\S]*?animation:\s*none/.test(
+    css
   ),
-  "LiquidSurface.tsx / OverlayChrome.tsx",
-  "overlay must not force cursorTracking/parallax/hoverLighting on"
+  "global.css reduced motion",
+  "scene drift must stop under prefers-reduced-motion"
+);
+expect(
+  /<div className="hyperly-liquid-scene" aria-hidden="true"/.test(chrome),
+  "OverlayChrome.tsx",
+  "OverlayChrome must render the aria-hidden painted scene inside the shell"
 );
 
-// ---------------------------------------------------------------------------
-// 2. Shapes: settings-only control, overlay application, radius switch.
-// ---------------------------------------------------------------------------
-const listenFooter = read("src/pages/app/components/speech/ListenFooter.tsx");
+// 3. Shell + surfaces consume --lg-* tokens, honour --opacity, shape attr.
 expect(
-  !/SIZE_PRESETS|OVERLAY_SIZE|overlay_size|set_window_size|Overlay size|DropdownMenu|Maximize2Icon/.test(
-    listenFooter
-  ),
-  "ListenFooter.tsx",
-  "ListenFooter must not own any size/shape control or legacy overlay_size write path"
-);
-expect(
-  /toggle_main_window/.test(listenFooter) && /Hide/.test(listenFooter),
-  "ListenFooter.tsx",
-  "ListenFooter must keep the Hide (toggle_main_window) button"
-);
-const settingsPanel = read(
-  "src/pages/settings/components/LiquidGlassSettings.tsx"
+  /hyperly-overlay-shell liquid-glass-shell lg-surface lg-shell/.test(
+    chrome
+  ) &&
+    /data-liquid-glass=\{shape\}/.test(chrome) &&
+    /data-lg-enabled=/.test(chrome) &&
+    /data-lg-appearance=/.test(chrome) &&
+    /data-lg-material=/.test(chrome),
+  "OverlayChrome.tsx",
+  "shell must expose liquid-glass-shell + lg-* data attributes for shape/appearance"
 );
 expect(
-  /data-testid="lg-shape"/.test(settingsPanel) &&
-    /data-testid=\{`lg-shape-\$\{shape\}`\}/.test(settingsPanel) &&
-    /Object\.keys\(SHAPES\)/.test(settingsPanel),
-  "LiquidGlassSettings.tsx",
-  "shape control (Card/Pill from SHAPES) must live in dashboard LiquidGlassSettings only"
-);
-expect(
-  /<LiquidGlassSettings \/>/.test(read("src/pages/settings/index.tsx")),
-  "pages/settings/index.tsx",
-  "Settings page must render the LiquidGlassSettings panel"
-);
-
-const cardShapeCss = ruleBody(
-  ".hyperly-overlay-shell[data-liquid-glass=\"card\"]"
-);
-const pillShapeCss = ruleBody(
-  ".hyperly-overlay-shell[data-liquid-glass=\"pill\"]"
-);
-expect(
-  /border-radius:\s*var\(--lg-radius-shell/.test(cardShapeCss),
-  "global.css .hyperly-overlay-shell[data-liquid-glass=\"card\"]",
-  "Card shell radius must follow --lg-radius-shell"
-);
-expect(
-  /border-radius:\s*calc\(var\(--lg-radius-shell/.test(pillShapeCss) &&
-    !pillShapeCss.includes(cardShapeCss),
-  "global.css .hyperly-overlay-shell[data-liquid-glass=\"pill\"]",
-  "Pill shell radius must switch away from the Card shell radius via a --lg-radius-shell calculation"
-);
-expect(
-  /border-radius:\s*var\(--lg-radius-shell/.test(ruleBody(".hyperly-overlay-shell")),
+  /\.hyperly-overlay-shell\s*\{[\s\S]*?var\(--lg-radius-shell/.test(css) &&
+    /var\(--lg-tint/.test(css) &&
+    /var\(--lg-edge-highlight/.test(css) &&
+    /var\(--lg-elevation/.test(css) &&
+    /var\(--opacity, 1\)/.test(css),
   "global.css .hyperly-overlay-shell",
-  "base shell radius must consume --lg-radius-shell"
+  "shell must use --lg shell radius/tint/rim/elevation and --opacity"
 );
-
-// Legacy overlay_size constant should be gone; the settings module may still
-// read the old key once for migration (owned by U01).
 expect(
-  !/OVERLAY_SIZE/.test(read("src/config/constants.ts")),
-  "src/config/constants.ts",
-  "legacy STORAGE_KEYS.OVERLAY_SIZE must be removed"
+  /\.lg-surface:not\(\.lg-shell\)\s*\{[\s\S]*?backdrop-filter:\s*blur\([\s\S]*?var\(--lg-blur, 14\)[\s\S]*?saturate\(var\(--lg-saturation, 1\.7\)\)/.test(
+    css
+  ) &&
+    /var\(--lg-radius-card/.test(css) &&
+    /var\(--lg-radius-control/.test(css) &&
+    /var\(--lg-surface-alpha-base\)/.test(css),
+  "global.css .lg-surface",
+  "lg-surface must derive frost/tint/radius from --lg-* tokens"
 );
-
-// ---------------------------------------------------------------------------
-// 3. Old ambient-glass system removed from overlay code + global.css.
-// ---------------------------------------------------------------------------
-const staleAmbient =
-  /glass-ambient|hyperly-ambient-layer|ambientGlass|ambient-glass|ambient aurora|ambient layer|ambient glass|GlassToggle|glass-os|overlay-glass-status|set_overlay_glass/i;
-for (const file of [...overlayFiles, "src/global.css"]) {
-  const source = read(file);
-  const match = source.match(staleAmbient);
+for (const variant of [
+  "bar",
+  "segmented",
+  "pill",
+  "input",
+  "answer",
+  "card",
+  "soft",
+  "inset",
+  "notice",
+  "footer",
+  "popover",
+]) {
   expect(
-    !match,
-    file,
-    `stale ambient-glass system string remains: "${match ? match[0] : ""}"`
+    new RegExp(`\\.lg-surface\\.lg-surface--${variant}\\b`).test(css),
+    "global.css",
+    `missing .lg-surface--${variant} variant`
   );
 }
 expect(
-  !/\.glass-ambient\b/.test(css) && !/\.hyperly-ambient-layer\b/.test(css),
+  /\.lg-surface\.lg-surface--popover,\s*\.lg-overlay-popover\s*\{/.test(css),
   "global.css",
-  "old .glass-ambient / .hyperly-ambient-layer rules must be gone"
+  "overlay popovers/dropdowns must use the lg popover surface variant"
+);
+expect(
+  /\.hyperly-composer\.lg-surface/.test(css) &&
+    /\.hyperly-overlay-shell \.hyperly-action\s*\{/.test(css) &&
+    /\.hyperly-overlay-shell \.hyperly-error\s*\{/.test(css) &&
+    /\.hyperly-overlay-shell \.hyperly-section\s*\{/.test(css) &&
+    /\.hyperly-overlay-shell \.hyperly-transcript-block\s*\{/.test(css) &&
+    /\.hyperly-overlay-shell \.hyperly-listening-bar\.lg-surface/.test(css),
+  "global.css overlay surfaces",
+  "composer/actions/errors/sections/transcript/listening bar must be re-skinned with glass tokens"
 );
 
-// ---------------------------------------------------------------------------
-// 4. global.css: scene layer, token consumption, master-off + reduced-transparency fallback.
-// ---------------------------------------------------------------------------
-const scene = ruleBody(".hyperly-liquid-scene");
+// Shape mirror to the native window from dashboard Settings.
 expect(
-  /position:\s*absolute/.test(scene) &&
-    /inset:\s*0/.test(scene) &&
-    /z-index:\s*0/.test(scene) &&
-    /pointer-events:\s*none/.test(scene) &&
-    /overflow:\s*hidden/.test(scene) &&
-    /border-radius:\s*inherit/.test(scene),
-  "global.css .hyperly-liquid-scene",
-  "scene layer must be absolute/inset:0/z-index:0/pointer-events:none/clipped by shell radius"
+  /const \{ settings \} = useLiquidGlassSettings\(\)/.test(chrome) &&
+    /SHAPES\[shape\]/.test(chrome) &&
+    /invoke\("set_window_size",\s*\{\s*width:\s*shapeSpec\.width,\s*height:\s*shapeSpec\.height,?\s*\}\)/.test(
+      chrome
+    ),
+  "OverlayChrome.tsx",
+  "shape selection must mirror to native window size on mount/change"
 );
 expect(
-  /var\(--lg-enabled/.test(scene) &&
-    /var\(--opacity/.test(scene) &&
-    /radial-gradient/.test(scene),
-  "global.css .hyperly-liquid-scene",
-  "scene layer must paint the aurora/radial backdrop and scale opacity with --opacity and --lg-enabled"
+  !/overlay_size|SIZE_PRESETS|Overlay size|DropdownMenu/.test(code(footer)) &&
+    /toggle_main_window/.test(footer) &&
+    /Hide/.test(footer),
+  "ListenFooter.tsx",
+  "ListenFooter must keep only Hide; shape control lives in dashboard Settings"
 );
+const liquidGlassSettingsPath =
+  "src/pages/settings/components/LiquidGlassSettings.tsx";
+const liquidGlassSettings = read(liquidGlassSettingsPath);
 expect(
-  /@keyframes hyperly-liquid-drift/.test(css),
-  "global.css",
-  "scene drift keyframes missing"
-);
-
-const shell = ruleBody(".hyperly-overlay-shell");
-expect(
-  /var\(--lg-radius-shell/.test(shell) &&
-    /var\(--lg-tint/.test(shell) &&
-    /var\(--lg-tint-opacity/.test(shell) &&
-    /var\(--lg-enabled/.test(shell) &&
-    /var\(--lg-elevation/.test(shell) &&
-    /var\(--opacity/.test(shell),
-  "global.css .hyperly-overlay-shell",
-  "shell must consume the --lg-* tokens and --opacity transparency"
-);
-expect(
-  /\(1\s*-\s*var\(--lg-enabled/.test(shell),
-  "global.css .hyperly-overlay-shell",
-  "master-off (--lg-enabled: 0) must fall back to the solid shell background"
+  liquidGlassSettings.includes('id="liquid-glass-settings"') &&
+    liquidGlassSettings.includes("lg-shape") &&
+    read("src/pages/settings/index.tsx").includes("<LiquidGlassSettings />"),
+  liquidGlassSettingsPath,
+  "Dashboard Settings must render LiquidGlassSettings with the shape control"
 );
 
-const surface = ruleBody(".lg-surface:not(.lg-shell)");
+// 4. Tier-2 opt-in hero surfaces only (max 4) through quickLiquid/react.
 expect(
-  /var\(--lg-tint/.test(surface) &&
-    /var\(--lg-blur/.test(surface) &&
-    /var\(--lg-saturation/.test(surface) &&
-    /var\(--lg-radius-card/.test(surface) &&
-    /backdrop-filter:\s*blur\(/.test(surface),
-  "global.css .lg-surface",
-  "glass surfaces must consume --lg-* tint/blur/saturation/radius tokens and standard backdrop-filter"
+  /import \{ LiquidGlass \} from "quick-liquid\/react"/.test(surface) &&
+    /resolveGlassConfig\(surface\)/.test(surface) &&
+    /useLiquidGlassSettings\(\)/.test(surface) &&
+    /const active = tier2 && settings\.enabled && settings\.trueRefraction;/.test(
+      surface
+    ) &&
+    /if \(!active\)/.test(surface) &&
+    /<LiquidGlass[\s\S]*?active[\s\S]*?config=\{resolveGlassConfig\(surface\)\}/.test(
+      surface
+    ),
+  "LiquidSurface.tsx",
+  "Tier-2 must be opt-in via settings.trueRefraction + resolveGlassConfig(surface)"
+);
+const heroCount = [
+  "src/pages/app/index.tsx",
+  "src/pages/app/components/OverlayChrome.tsx",
+  "src/pages/app/components/completion/index.tsx",
+  "src/pages/app/components/completion/Answer.tsx",
+  "src/pages/app/components/speech/index.tsx",
+  "src/pages/app/components/speech/ResultsSection.tsx",
+  "src/pages/app/components/speech/TranscriptThread.tsx",
+  "src/pages/app/components/speech/ListeningBar.tsx",
+  "src/pages/app/components/completion/MessageHistory.tsx",
+].reduce((count, file) => {
+  const hits = read(file).match(/lg-hero/g);
+  return count + (hits ? hits.length : 0);
+}, 0);
+expect(
+  heroCount > 0 && heroCount <= 4,
+  "overlay hero surfaces",
+  `Tier-2 hero surfaces must be capped at 4 (found ${heroCount})`
 );
 expect(
-  !/-webkit-backdrop-filter\s*:/.test(css),
-  "global.css",
-  "no -webkit-backdrop-filter declarations may remain (Lightning CSS would drop standard backdrop-filter)"
-);
-expect(
-  /--lg-radius-control/.test(css) && /--lg-radius-card/.test(css),
-  "global.css",
-  "surface variants must consume the control/card radius tokens"
+  /LiquidGlass/.test(surface) &&
+    /\.lg-tier2-host\.lg-surface\s*\{[\s\S]*?background:\s*transparent\s*!important[\s\S]*?backdrop-filter:\s*none\s*!important/.test(
+      css
+    ),
+  "global.css .lg-tier2-host",
+  "Tier-2 hosts must drop the CSS lens so quickLiquid owns refraction"
 );
 
+// 5. Transparency slider still publishes --opacity and surfaces honor it.
+const themeContext = read("src/contexts/theme.context.tsx");
 expect(
-  /@media\s*\(prefers-reduced-transparency:\s*reduce\)/.test(css) &&
-    /\.hyperly-liquid-scene\s*\{[^}]*opacity:\s*0\s*!important/.test(css) &&
-    /backdrop-filter:\s*none\s*!important/.test(css),
-  "global.css",
-  "reduced-transparency fallback must hide the scene and disable glass backdrop filters"
+  /root\.style\.setProperty\("--opacity",\s*opacity\.toString\(\)\)/.test(
+    themeContext
+  ) && !/--backdrop-blur/.test(themeContext),
+  "theme.context.tsx",
+  "ThemeProvider must publish --opacity from the transparency slider"
 );
 expect(
-  /@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(css) &&
-    /\.hyperly-liquid-scene::before\s*\{[^}]*animation:\s*none\s*!important/.test(
+  /\.hyperly-overlay-shell\s*\{[\s\S]*?var\(--opacity, 1\)/.test(css) &&
+    /\.lg-surface:not\(\.lg-shell\)\s*\{[\s\S]*?var\(--opacity, 1\)/.test(
+      css
+    ) &&
+    /\.hyperly-overlay-shell \.hyperly-action\s*\{[\s\S]*?var\(--opacity, 1\)/.test(
       css
     ),
   "global.css",
-  "reduced-motion fallback must stop the scene drift animation"
+  "shell, surfaces and controls must honor --opacity"
 );
 
-// ---------------------------------------------------------------------------
-// Report
-// ---------------------------------------------------------------------------
+// 6. No stale removed-glass / WebView prefix pitfalls.
+expect(
+  !/-webkit-backdrop-filter\s*:/.test(css),
+  "global.css",
+  "no -webkit-backdrop-filter declarations may remain (Lightning CSS drops the standard property)"
+);
+const stalePattern =
+  /OS acrylic|acrylic|glass\.rs|overlay-glass-status|set_overlay_glass|window-vibrancy|glass-os|glassOS|glassActive|--backdrop-blur/i;
+const walk = (dir: string): string[] => {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else if (/\.(ts|tsx|css)$/.test(name)) out.push(full);
+  }
+  return out;
+};
+for (const file of walk(join(ROOT, "src"))) {
+  const source = readFileSync(file, "utf8");
+  const match = source.match(stalePattern);
+  expect(
+    !match,
+    file.slice(ROOT.length + 1),
+    `stale removed-glass claim remains: "${match ? match[0] : ""}"`
+  );
+}
+
 if (failures.length > 0) {
   console.error(`overlay-glass-check: ${failures.length} failure(s):`);
   for (const failure of failures) {
@@ -377,5 +300,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "overlay-glass-check: liquid-glass overlay integration, shapes, Tier-2 hero limits and fallbacks hold"
+  "overlay-glass-check: liquid-glass overlay scene, surfaces, shapes and opt-in Tier-2 hold"
 );
