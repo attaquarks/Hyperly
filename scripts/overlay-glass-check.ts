@@ -1,20 +1,26 @@
-// Overlay Liquid Glass guard (U02).
+// Overlay Liquid Glass guard (U03).
 //
 // WHY THIS EXISTS
 // ---------------
-// U02 replaced the old ambient-glass overlay (aurora layer + glass-ambient
-// class) with the shared U01 Liquid Glass system: a painted optical scene
-// behind `--lg-*` driven glass surfaces, optional Tier-2 quickLiquid
-// refraction on hero surfaces only, and the shape chosen in dashboard
-// Settings. This guard locks the contract:
-//   1. the old ambient-glass system is gone (no parallel systems);
-//   2. the painted scene exists in dark/light/appearance variants with
-//      compositor-only drift and reduced-motion handling;
-//   3. `.lg-surface` variants consume the `--lg-*` tokens and honour
-//      --opacity (Theme transparency) on shell, scene and surfaces;
-//   4. Tier-2 is opt-in (`trueRefraction`) and limited to hero surfaces
-//      (max 4) through <LiquidSurface> -> quickLiquid/react;
-//   5. ListenFooter has no size/shape dropdown (shape lives in Settings);
+// U01 (scripts/liquid-glass-check.ts) owns the shared settings schema,
+// migration, CSS-variable contract and dashboard panel test ids. This guard
+// owns the OVERLAY integration, shapes and the low-end-PC performance
+// envelope:
+//   1. the old ambient-glass system is gone from overlay code + global.css
+//      (no .glass-ambient/.hyperly-ambient-layer/ambientGlass remnants);
+//   2. the painted .hyperly-liquid-scene + --lg-* driven shell/surfaces exist
+//      in dark/light/appearance variants with reduced-motion and
+//      reduced-transparency fallbacks;
+//   3. shapes: Card 760x560 (wide) / Pill 520x760 (tall) are applied to the
+//      native window from the saved liquid-glass shape on boot and live
+//      changes, shell radius switches per shape, legacy overlay_size is never
+//      read/written by overlay runtime, and ListenFooter keeps only Hide
+//      (shape control lives only in dashboard Settings);
+//   4. Tier-2 quickLiquid SVG refraction is opt-in via trueRefraction, only
+//      hero surfaces may mount it (<= 4), no forced cursorTracking/parallax/
+//      hoverLighting defaults, and quality/respectPreferences remain U01
+//      defaults (medium/true);
+//   5. the real-app E2E locks the required screenshots and perf assertions;
 //   6. no stale removed-glass claims remain in src.
 //
 // Run with:  node --experimental-strip-types scripts/overlay-glass-check.ts
@@ -46,7 +52,21 @@ const appIndex = read("src/pages/app/index.tsx");
 const surface = read("src/pages/app/components/LiquidSurface.tsx");
 const footer = read("src/pages/app/components/speech/ListenFooter.tsx");
 
-// 1. Old ambient system removed.
+const walkFiles = (relDir: string, pattern: RegExp): string[] => {
+  const out: string[] = [];
+  const visit = (rel: string): void => {
+    for (const name of readdirSync(join(ROOT, rel))) {
+      const child = `${rel}/${name}`;
+      if (statSync(join(ROOT, child)).isDirectory()) visit(child);
+      else if (pattern.test(name)) out.push(child);
+    }
+  };
+  visit(relDir);
+  return out;
+};
+const overlayFiles = walkFiles("src/pages/app", /\.(ts|tsx)$/);
+
+// 1. Old ambient system removed from overlay code + global.css.
 expect(
   !/glass-ambient/.test(css) &&
     !/hyperly-ambient-layer/.test(css) &&
@@ -56,6 +76,16 @@ expect(
   "overlay",
   "old ambient-glass rules/props must be removed (single liquid-glass system)"
 );
+const staleAmbient =
+  /glass-ambient|hyperly-ambient-layer|ambientGlass|ambient-glass|ambient aurora|ambient layer|ambient glass|GlassToggle|glass-os|overlay-glass-status|set_overlay_glass/i;
+for (const file of [...overlayFiles, "src/global.css"]) {
+  const match = code(read(file)).match(staleAmbient);
+  expect(
+    !match,
+    file,
+    `stale ambient-glass string remains: "${match ? match[0] : ""}"`
+  );
+}
 
 // 2. Painted optical scene: layer, dark/light/appearance variants, drift.
 const sceneRule = css.match(/\.hyperly-liquid-scene\s*\{([^}]*)\}/);
@@ -100,6 +130,28 @@ expect(
   ),
   "global.css reduced motion",
   "scene drift must stop under prefers-reduced-motion"
+);
+expect(
+  /@media \(prefers-reduced-transparency:\s*reduce\)[\s\S]*?\.hyperly-liquid-scene\s*\{[^}]*opacity:\s*0\s*!important/.test(
+    css
+  ) &&
+    /backdrop-filter:\s*none\s*!important/.test(css) &&
+    /background-color:\s*var\(--hyperly-solid\)\s*!important/.test(css),
+  "global.css reduced transparency",
+  "reduced-transparency fallback must hide the scene, disable glass backdrop filters and use the solid shell"
+);
+expect(
+  /html \.hyperly-overlay-shell\[data-lg-enabled="false"\]\s*\{[^}]*background-color:\s*var\(--hyperly-solid\)\s*!important/.test(
+    css
+  ) &&
+    /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.lg-surface[\s\S]*?background-color:\s*var\(--hyperly-solid\)\s*!important/.test(
+      css
+    ) &&
+    /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.lg-surface[\s\S]*?backdrop-filter:\s*none\s*!important/.test(
+      css
+    ),
+  "global.css master-off fallback",
+  "master switch off must fall back to an opaque solid shell and solid, blur-free surfaces"
 );
 expect(
   /<div className="hyperly-liquid-scene" aria-hidden="true"/.test(chrome),
@@ -183,22 +235,67 @@ expect(
   "OverlayChrome.tsx",
   "shape selection must mirror to native window size on mount/change"
 );
+const cardShapeCss = css.match(
+  /\.hyperly-overlay-shell\[data-liquid-glass="card"\]\s*\{([^}]*)\}/
+);
+const pillShapeCss = css.match(
+  /\.hyperly-overlay-shell\[data-liquid-glass="pill"\]\s*\{([^}]*)\}/
+);
 expect(
-  !/overlay_size|SIZE_PRESETS|Overlay size|DropdownMenu/.test(code(footer)) &&
+  !!cardShapeCss &&
+    /border-radius:\s*calc\(var\(--lg-radius-shell, \d+\) \* 1px\)/.test(
+      cardShapeCss[1]
+    ),
+  "global.css Card shape",
+  "Card shell must follow --lg-radius-shell (number * 1px)"
+);
+expect(
+  !!pillShapeCss &&
+    /border-radius:\s*calc\(var\(--lg-radius-shell, \d+\) \* 1px \* [0-9.]+\)/.test(
+      pillShapeCss[1]
+    ) &&
+    cardShapeCss !== null &&
+    pillShapeCss[1] !== cardShapeCss[1],
+  "global.css Pill shape",
+  "Pill shell radius must switch away from the Card shell radius via --lg-radius-shell"
+);
+expect(
+  !/var\(--lg-radius-(?:shell|card|control),\s*\d+px\)/.test(css),
+  "global.css",
+  "radius vars are unitless numbers; every usage must multiply by 1px"
+);
+expect(
+  !/overlay_size|OVERLAY_SIZE|SIZE_PRESETS|Overlay size|DropdownMenu/.test(
+    code(footer)
+  ) &&
     /toggle_main_window/.test(footer) &&
     /Hide/.test(footer),
   "ListenFooter.tsx",
   "ListenFooter must keep only Hide; shape control lives in dashboard Settings"
 );
+for (const file of overlayFiles) {
+  const source = code(read(file));
+  expect(
+    !/overlay_size|OVERLAY_SIZE|SIZE_PRESETS/.test(source),
+    file,
+    "overlay runtime must ignore legacy overlay_size (shape comes from liquid-glass settings)"
+  );
+}
+expect(
+  !/OVERLAY_SIZE/.test(read("src/config/constants.ts")),
+  "src/config/constants.ts",
+  "legacy STORAGE_KEYS.OVERLAY_SIZE must be removed"
+);
 const liquidGlassSettingsPath =
   "src/pages/settings/components/LiquidGlassSettings.tsx";
 const liquidGlassSettings = read(liquidGlassSettingsPath);
+// U01 owns the detailed settings schema/test ids; this guard only pins the
+// U03 boundary: the shape control exists in the dashboard panel only.
 expect(
-  liquidGlassSettings.includes('id="liquid-glass-settings"') &&
-    liquidGlassSettings.includes("lg-shape") &&
-    read("src/pages/settings/index.tsx").includes("<LiquidGlassSettings />"),
+  liquidGlassSettings.includes("lg-shape") &&
+    liquidGlassSettings.includes("Object.keys(SHAPES)"),
   liquidGlassSettingsPath,
-  "Dashboard Settings must render LiquidGlassSettings with the shape control"
+  "Shape control must live in dashboard LiquidGlassSettings"
 );
 
 // 4. Tier-2 opt-in hero surfaces only (max 4) through quickLiquid/react.
@@ -234,6 +331,32 @@ expect(
   heroCount > 0 && heroCount <= 4,
   "overlay hero surfaces",
   `Tier-2 hero surfaces must be capped at 4 (found ${heroCount})`
+);
+const liquidSurfaceTags = overlayFiles.flatMap((file) =>
+  [...code(read(file)).matchAll(/<LiquidSurface\b[\s\S]*?>/g)].map(
+    (match) => match[0]
+  )
+);
+const heroSurfaceTags = liquidSurfaceTags.filter((tag) => /lg-hero/.test(tag));
+const tier2SurfaceTags = liquidSurfaceTags.filter(
+  (tag) => !/tier2=\{false\}/.test(tag)
+);
+expect(
+  heroSurfaceTags.length > 0 && heroSurfaceTags.length <= 4,
+  "overlay <LiquidSurface> hosts",
+  `Tier-2 hero <LiquidSurface> hosts must be capped at 4 (found ${heroSurfaceTags.length})`
+);
+expect(
+  tier2SurfaceTags.every((tag) => /lg-hero/.test(tag)),
+  "overlay <LiquidSurface> hosts",
+  "only lg-hero <LiquidSurface> hosts may opt into Tier-2 quickLiquid engines"
+);
+expect(
+  !/(?:cursorTracking|hoverLighting|parallax|trueRefraction)\s*:\s*true/.test(
+    surface + chrome
+  ),
+  "LiquidSurface.tsx / OverlayChrome.tsx",
+  "overlay must not force cursorTracking/parallax/hoverLighting/trueRefraction on"
 );
 expect(
   /LiquidGlass/.test(surface) &&
@@ -289,6 +412,42 @@ for (const file of walk(join(ROOT, "src"))) {
     !match,
     file.slice(ROOT.length + 1),
     `stale removed-glass claim remains: "${match ? match[0] : ""}"`
+  );
+}
+
+// 7. Legacy glass tokens are gone from overlay CSS/code (U04 phase 2b).
+expect(
+  !/--glass-[a-z-]+/.test(css) &&
+    overlayFiles.every((file) => !/--glass-[a-z-]+/.test(code(read(file)))),
+  "global.css / overlay code",
+  "overlay CSS must not reference legacy --glass-* variables (e.g. --glass-ease-spring)"
+);
+
+// 8. Real-app E2E keeps the required screenshots + perf/default assertions.
+const overlaySpec = read("e2e/test/overlay-glass.spec.ts");
+for (const shotName of [
+  "liquid-card-dark",
+  "liquid-card-light",
+  "liquid-pill-dark",
+  "liquid-pill-light",
+  "liquid-optics-on-card-dark",
+]) {
+  expect(
+    overlaySpec.includes(`shot("${shotName}")`),
+    "e2e/test/overlay-glass.spec.ts",
+    `missing required screenshot ${shotName}`
+  );
+}
+for (const perfId of [
+  "lg-quality",
+  "lg-true-refraction",
+  "lg-cursor-lighting",
+  "lg-respect-preferences",
+]) {
+  expect(
+    overlaySpec.includes(perfId),
+    "e2e/test/overlay-glass.spec.ts",
+    `E2E must assert perf/default control ${perfId}`
   );
 }
 
