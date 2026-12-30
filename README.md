@@ -219,17 +219,20 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   registered commands are policed or explicitly public, and
   `scripts/command-authz-drift-check.ts` fails CI on drift. See
   [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
-- **Liquid Glass UI (U01 foundation merged; overlay re-skin in progress)** —
+- **Liquid Glass UI (landed, overlay-only)** —
   overlay glass settings live at `hyperly.liquid-glass` in
   `src/lib/liquid-glass` and the dashboard Settings panel
   `#liquid-glass-settings` (master toggle, material, Card/Pill shape, optics,
   advanced controls). The dashboard stays minimal shadcn UI with no
-  liquid-glass reskin. Tier-1 CSS liquid glass is the base; real quickLiquid
-  SVG refraction (`quick-liquid@0.2.0`) is opt-in only (`trueRefraction`
-  defaults to `false`, quality `medium`, `respectPreferences` true,
-  cursor/parallax off) and reserved for at most four hero overlay surfaces.
-  Overlay re-skin (U02) and shape/E2E cutover (U03) are in flight; the old
-  ambient-glass overlay remains until U02 lands. See
+  liquid-glass reskin. Tier-1 CSS liquid glass (painted
+  `.hyperly-liquid-scene` + `--lg-*` tokens) is the base; real quickLiquid SVG
+  refraction (`quick-liquid@0.2.0`) is opt-in only (`trueRefraction` defaults
+  to `false`, quality `medium`, `respectPreferences` true, cursor/parallax
+  off) and reserved for at most four hero overlay surfaces (composer, answer,
+  mode pill). Card/Pill shapes are chosen only in dashboard Settings; turning
+  Liquid Glass off or preferring reduced transparency falls back to an opaque
+  solid shell with no blur. The old ambient-glass overlay and dashboard legacy
+  glass classes/tokens are removed. See
   [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 - **Verification** — `npm run guards` auto-discovers every
   `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.
