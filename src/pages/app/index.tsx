@@ -1,4 +1,4 @@
-import { Card, Updater, CustomCursor } from "@/components";
+import { Updater, CustomCursor } from "@/components";
 import {
   SystemAudio,
   Completion,
@@ -7,8 +7,7 @@ import {
 } from "./components";
 import { useApp, useGlobalShortcuts } from "@/hooks";
 import { useApp as useAppContext } from "@/contexts";
-import { useEffect, useRef, useState, useCallback } from "react";
-import { ErrorBoundary } from "react-error-boundary";
+import { useEffect, useRef, useState, useCallback } from "react";import { ErrorBoundary } from "react-error-boundary";
 import { ErrorLayout } from "@/layouts";
 import { getPlatform } from "@/lib";
 import { listen } from "@tauri-apps/api/event";
@@ -34,13 +33,6 @@ const App = () => {
   const globalShortcuts = useGlobalShortcuts();
   const [isScreenOcrBusy, setIsScreenOcrBusy] = useState(false);
   const screenOcrBusyRef = useRef(false);
-
-  // Ambient glass is a pure CSS material: aurora ambient layer + translucent
-  // glass shell + rim + sheen + grain, honoring the user's transparency
-  // setting. No OS compositing and no desktop blur — the OS blur path was
-  // removed (embedded GPUs, and the app must stay lightweight). The toggle
-  // flips it live from storage.
-  const ambientGlass = customizable?.glass?.overlay !== false;
 
   // Mode is user-controlled via the header tabs. The only automatic switch is
   // INTO listen mode the moment a capture starts (e.g. via the global
@@ -189,11 +181,10 @@ const App = () => {
           isHidden ? "hidden pointer-events-none" : ""
         }`}
       >
-        <Card className="w-full max-h-screen border-0 bg-transparent p-0 shadow-none overflow-hidden flex flex-col">
+        <div className="hyperly-overlay-root w-full max-h-screen overflow-hidden flex flex-col">
           <OverlayChrome
             mode={mode}
             onModeChange={setMode}
-            ambientGlass={ambientGlass}
             showScreenOcr={isWindows}
             isScreenOcrBusy={isScreenOcrBusy}
             onScreenOcr={() => void handleScreenOcr()}
@@ -266,7 +257,7 @@ const App = () => {
             </div>
           </OverlayChrome>
           <Updater />
-        </Card>
+        </div>
         {customizable?.cursor?.type === "invisible" && platform !== "linux" ? (
           <CustomCursor />
         ) : null}

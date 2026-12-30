@@ -106,7 +106,7 @@ export const TranscriptThread = ({
 
   return (
     <section
-      className="hyperly-section hyperly-transcript-section"
+      className="hyperly-section hyperly-transcript-section lg-surface lg-surface--card"
       aria-label="Transcript · current thread"
     >
       <div className="hyperly-section-heading">
@@ -178,7 +178,7 @@ export const TranscriptThread = ({
                     >
                       {systemSegments.length > 0 ||
                       (systemLive && isCurrentRound) ? (
-                        <div className="hyperly-transcript-block">
+                        <div className="hyperly-transcript-block lg-surface lg-surface--inset">
                           <div className="hyperly-transcript-block-head">
                             <span className="hyperly-transcript-speaker">
                               {systemSegments[0]
@@ -217,7 +217,7 @@ export const TranscriptThread = ({
                       ) : null}
                       {userSegments.length > 0 ||
                       (userProvisional?.trim() && isCurrentRound) ? (
-                        <div className="hyperly-transcript-block hyperly-transcript-block-user">
+                        <div className="hyperly-transcript-block hyperly-transcript-block-user lg-surface lg-surface--inset">
                           <div className="hyperly-transcript-block-head">
                             <span className="hyperly-transcript-speaker">
                               {userSegments[0]

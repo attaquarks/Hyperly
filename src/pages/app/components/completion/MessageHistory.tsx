@@ -42,7 +42,7 @@ export const MessageHistory = ({
       <PopoverContent
         align="end"
         side="bottom"
-        className="select-none w-screen p-0 mt-3 border overflow-hidden border-input/50"
+        className="select-none w-screen p-0 mt-3 border overflow-hidden border-input/50 lg-overlay-popover lg-surface lg-surface--popover"
       >
         <div className="border-b border-input/50 p-4">
           <div className="flex items-center justify-between">
@@ -88,7 +88,7 @@ export const MessageHistory = ({
               .map((message) => (
                 <div
                   key={message.id}
-                  className={`p-3 rounded-lg ${
+                  className={`p-3 rounded-lg lg-surface lg-surface--inset ${
                     message.role === "user"
                       ? "bg-primary/10 border-l-4 border-primary"
                       : "bg-muted/50"

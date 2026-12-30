@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   LayoutDashboardIcon,
   Loader2,
@@ -11,15 +12,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button, DragButton } from "@/components";
 import { useTheme } from "@/contexts/theme.context";
+import { SHAPES, useLiquidGlassSettings } from "@/lib/liquid-glass";
 import { cn } from "@/lib/utils";
+import { LiquidSurface } from "./LiquidSurface";
 
 export type OverlayMode = "ask" | "listen";
 
 type OverlayChromeProps = {
   mode: OverlayMode;
   onModeChange: (mode: OverlayMode) => void;
-  /** Render the CSS-only ambient aurora-glass material (no OS blur). */
-  ambientGlass?: boolean;
   /** OCR01: Windows-only overlay screen-OCR trigger (shared handler). */
   showScreenOcr?: boolean;
   isScreenOcrBusy?: boolean;
@@ -38,7 +39,6 @@ const statusToneClasses = {
 export const OverlayChrome = ({
   mode,
   onModeChange,
-  ambientGlass = false,
   showScreenOcr = false,
   isScreenOcrBusy = false,
   onScreenOcr,
@@ -47,7 +47,20 @@ export const OverlayChrome = ({
   children,
 }: OverlayChromeProps) => {
   const { theme, setTheme } = useTheme();
+  const { settings } = useLiquidGlassSettings();
   const isDark = theme === "dark";
+  const shape = settings.shape ?? "card";
+  const shapeSpec = SHAPES[shape];
+
+  // The shape lives in dashboard Settings now; mirror it onto the native
+  // window whenever it changes (or on mount) so the overlay has the geometry
+  // that matches its liquid-glass shape.
+  useEffect(() => {
+    void invoke("set_window_size", {
+      width: shapeSpec.width,
+      height: shapeSpec.height,
+    }).catch((error) => console.error("Failed to resize window:", error));
+  }, [shape, shapeSpec.width, shapeSpec.height]);
 
   const openDashboard = () => {
     void invoke("open_dashboard").catch((error) =>
@@ -74,18 +87,27 @@ export const OverlayChrome = ({
   };
 
   return (
-    <div className={cn("hyperly-overlay-shell", ambientGlass && "glass-ambient")}>
-      {ambientGlass && (
-        <div className="hyperly-ambient-layer" aria-hidden="true" />
-      )}
+    <div
+      className="hyperly-overlay-shell liquid-glass-shell lg-surface lg-shell"
+      data-liquid-glass={shape}
+      data-lg-enabled={settings.enabled ? "true" : "false"}
+      data-lg-appearance={settings.appearance}
+      data-lg-material={settings.material}
+    >
+      <div className="hyperly-liquid-scene" aria-hidden="true" />
       <header
-        className="hyperly-overlay-header"
+        className="hyperly-overlay-header lg-surface lg-surface--bar"
         aria-label="Hyperly overlay navigation"
         data-tauri-drag-region={true}
       >
         <div className="flex items-center gap-2">
           <span className="hyperly-wordmark">Hyperly</span>
-          <nav className="flex items-center gap-1" aria-label="Assistant mode">
+          <LiquidSurface
+            as="nav"
+            surface="control"
+            aria-label="Assistant mode"
+            className="hyperly-tab-pill lg-surface lg-surface--segmented"
+          >
             {(["ask", "listen"] as const).map((item) => (
               <button
                 key={item}
@@ -100,11 +122,11 @@ export const OverlayChrome = ({
                 {item === "ask" ? "Ask" : "Listen"}
               </button>
             ))}
-          </nav>
+          </LiquidSurface>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="hyperly-status" aria-live="polite">
+          <span className="hyperly-status lg-surface lg-surface--pill" aria-live="polite">
             <span className={cn("hyperly-status-dot", statusToneClasses[statusTone])} />
             {status}
           </span>
