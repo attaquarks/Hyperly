@@ -232,3 +232,117 @@ jobs:
             vite-err.log
           if-no-files-found: warn
           retention-days: 14
+
+  # Real third-party provider verification (live AI/STT on the runner). Lives
+  # in this workflow because `workflow_dispatch` only resolves workflows that
+  # exist on the default branch; it is gated so ordinary runs skip it unless
+  # the repository secrets are present and the run was dispatched on a branch
+  # that carries the live spec. Keys are injected from repository secrets and
+  # never committed. Honest labeling: streaming STT audio is fed from the
+  # downloaded Urdu+English sample through the real streaming engine (simulated
+  # mic input, not a physical microphone); real-microphone AEC is NOT exercised
+  # on CI runners.
+  live-provider-e2e:
+    name: Live AI/STT providers (real runner, repo secrets)
+    if: ${{ github.event_name == 'workflow_dispatch' && secrets.TOKENHARBOR_API_KEY != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build frontend bundle
+        run: npm run build
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: hyperly-windows
+
+      - name: Build Windows application (debug, embedded frontend + WDIO)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --locked --features wdio,tauri/custom-protocol
+
+      - name: Install E2E dependencies
+        working-directory: e2e
+        run: npm ci --ignore-scripts
+
+      - name: Download public Urdu+English speech sample
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "e2e/fixtures" | Out-Null
+          $target = "e2e/fixtures/urdu-english-sample.wav"
+          $urls = @(
+            "https://www.openslr.org/resources/69/ur_en_200.wav",
+            "https://www.openslr.org/resources/69/ur_en_100.wav"
+          )
+          $downloaded = $false
+          foreach ($url in $urls) {
+            try {
+              Write-Host "Downloading $url"
+              Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing -TimeoutSec 60
+              if ((Test-Path $target) -and ((Get-Item $target).Length -gt 1024)) {
+                $downloaded = $true
+                break
+              }
+            } catch {
+              Write-Host "Download failed for $url : $($_.Exception.Message)"
+            }
+          }
+          if (-not $downloaded) {
+            try {
+              $fallback = "https://huggingface.co/datasets/ai4bharat/MSMARCO-XI/resolve/main/ur/Audio/ur_en_sample.wav"
+              Invoke-WebRequest -Uri $fallback -OutFile $target -UseBasicParsing -TimeoutSec 60
+              if ((Test-Path $target) -and ((Get-Item $target).Length -gt 1024)) { $downloaded = $true }
+            } catch {
+              Write-Host "Fallback download failed: $($_.Exception.Message)"
+            }
+          }
+          if (-not $downloaded) {
+            Copy-Item "src-tauri/assets/stt-test-sample.wav" $target -Force
+            Write-Host "Using bundled stt-test-sample.wav (not Urdu+English)"
+          }
+          $resolved = (Resolve-Path $target).Path
+          "LIVE_AUDIO_PATH=$resolved" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run live provider E2E
+        working-directory: e2e
+        if: ${{ hashFiles('e2e/test/live-providers.spec.ts') != '' }}
+        env:
+          HYPERLY_BIN: ${{ github.workspace }}\src-tauri\target\debug\hyperly.exe
+          E2E_ARTIFACTS_DIR: ${{ github.workspace }}\e2e\artifacts-live
+          LIVE_AUDIO_PATH: ${{ github.workspace }}\e2e\fixtures\urdu-english-sample.wav
+          TOKENHARBOR_API_KEY: ${{ secrets.TOKENHARBOR_API_KEY }}
+          DEEPGRAM_API_KEY: ${{ secrets.DEEPGRAM_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          ASSEMBLYAI_API_KEY: ${{ secrets.ASSEMBLYAI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: npx wdio run ./wdio.conf.ts --spec ./test/live-providers.spec.ts
+
+      - name: Upload live provider report and artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-provider-e2e-artifacts
+          path: |
+            e2e/artifacts-live/**
+            e2e/logs/**
+          if-no-files-found: warn
+          retention-days: 14
