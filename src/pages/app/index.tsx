@@ -7,7 +7,8 @@ import {
 } from "./components";
 import { useApp, useGlobalShortcuts } from "@/hooks";
 import { useApp as useAppContext } from "@/contexts";
-import { useEffect, useRef, useState, useCallback } from "react";import { ErrorBoundary } from "react-error-boundary";
+import { useEffect, useRef, useState, useCallback } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import { ErrorLayout } from "@/layouts";
 import { getPlatform } from "@/lib";
 import { listen } from "@tauri-apps/api/event";
