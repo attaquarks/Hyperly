@@ -26,6 +26,39 @@ const shot = async (name: string): Promise<void> => {
   await browser.saveScreenshot(path.join(artifactsDir, `${name}.png`));
 };
 
+type Rgba = { r: number; g: number; b: number; a: number };
+
+const parseRgba = (value: string): Rgba => {
+  const match = value.match(/rgba?\(([^)]+)\)/);
+  if (!match) return { r: 0, g: 0, b: 0, a: 0 };
+  const parts = match[1]
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
+  return {
+    r: parts[0] ?? 0,
+    g: parts[1] ?? 0,
+    b: parts[2] ?? 0,
+    a: parts.length >= 4 ? parts[3] : 1,
+  };
+};
+
+const relativeLuminance = ({ r, g, b }: Rgba): number => {
+  const channel = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+
+const contrastRatio = (fg: Rgba, bg: Rgba): number => {
+  const a = relativeLuminance(fg);
+  const b = relativeLuminance(bg);
+  const lighter = Math.max(a, b);
+  const darker = Math.min(a, b);
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
 type LgOverlayState = {
   htmlClass: string;
   hasShell: boolean;
@@ -60,6 +93,10 @@ type LgOverlayState = {
   svgFilters: number;
   displacements: number;
   feImageHrefs: string[];
+  qlEngineCount: number;
+  qlMapErrors: string[];
+  activeTabColor: string;
+  activeTabOpacity: string;
   vars: Record<string, string>;
   innerWidth: number;
   innerHeight: number;
@@ -85,6 +122,19 @@ const readOverlayState = (): Promise<LgOverlayState | null> =>
     const firstTint = document.querySelector<HTMLElement>(".ql-tint");
     const tier2 = Array.from(document.querySelectorAll<HTMLElement>(".lg-tier2-host"));
     const feImages = Array.from(document.querySelectorAll("svg filter feImage"));
+    const activeTab = document.querySelector<HTMLElement>(".hyperly-tab-active");
+    const activeTabStyle = activeTab ? getComputedStyle(activeTab) : null;
+    const qlMetrics = (
+      globalThis as unknown as {
+        __QUICK_LIQUID__?: {
+          metrics?: () => {
+            engineCount?: number;
+            engines?: Array<{ mapError?: string | null }>;
+          };
+        };
+      }
+    ).__QUICK_LIQUID__?.metrics?.();
+    const qlEngines = qlMetrics?.engines ?? [];
     return {
       htmlClass: document.documentElement.className,
       hasShell: true,
@@ -131,6 +181,12 @@ const readOverlayState = (): Promise<LgOverlayState | null> =>
         .map((node) => node.getAttribute("href") ?? "")
         .filter(Boolean)
         .slice(0, 6),
+      qlEngineCount: qlMetrics?.engineCount ?? qlEngines.length,
+      qlMapErrors: qlEngines
+        .map((engine) => engine.mapError)
+        .filter((error): error is string => !!error),
+      activeTabColor: activeTabStyle ? activeTabStyle.color : "",
+      activeTabOpacity: activeTabStyle ? activeTabStyle.opacity : "0",
       vars: {
         enabled: readVar("--lg-enabled"),
         appearance: readVar("--lg-appearance"),
@@ -381,6 +437,8 @@ describe("Overlay Liquid Glass (U03)", () => {
     expect(initial.overlayHasSettingsPanel).toBe(false);
     // Tier-2 defaults: off, no quickLiquid layers/SVG filters.
     expect(initial.qlLenses).toBe(0);
+    expect(initial.qlLayers).toBe(0);
+    expect(initial.qlEngineCount).toBe(0);
     expect(initial.svgFilters).toBe(0);
     expect(initial.displacements).toBe(0);
     const timeOrigin = initial.timeOrigin;
@@ -583,8 +641,18 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.sceneOpacity === "0",
       "master-off solid fallback did not settle"
     );
+    expect(off.sceneOpacity).toBe("0");
     expect(off.sceneBgImage).toBeDefined();
     expect(off.shellBgColor).not.toBe(on.shellBgColor);
+    // Master-off fallback is opaque + legible, not a transparent hole.
+    expect(parseRgba(off.shellBgColor).a).toBeGreaterThanOrEqual(0.9);
+    expect(parseRgba(off.surfaceBgColor).a).toBeGreaterThanOrEqual(0.9);
+    const activeTabColor = parseRgba(off.activeTabColor);
+    expect(activeTabColor.a).toBeGreaterThanOrEqual(0.9);
+    expect(parseFloat(off.activeTabOpacity)).toBeGreaterThanOrEqual(0.9);
+    expect(
+      contrastRatio(activeTabColor, parseRgba(off.shellBgColor))
+    ).toBeGreaterThanOrEqual(4.5);
     expect(off.footerText).toContain("Hide");
   });
 
@@ -638,6 +706,10 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.heroHosts >= s.tier2Hosts &&
         s.qlLenses > 0 &&
         s.qlLenses <= 4 &&
+        s.qlEngineCount > 0 &&
+        s.qlEngineCount <= 4 &&
+        s.qlEngineCount === s.tier2Hosts &&
+        s.qlMapErrors.length === 0 &&
         s.svgFilters > 0 &&
         s.displacements > 0,
       "Tier-2 quickLiquid engine layers/SVG filter did not mount on hero surfaces",
@@ -645,6 +717,10 @@ describe("Overlay Liquid Glass (U03)", () => {
     );
     expect(optics.tier2HostsWithoutHero).toBe(0);
     expect(optics.tier2Hosts).toBeLessThanOrEqual(4);
+    expect(optics.qlEngineCount).toBe(optics.tier2Hosts);
+    expect(optics.qlEngineCount).toBeLessThanOrEqual(4);
+    expect(optics.qlLayers).toBeGreaterThanOrEqual(optics.tier2Hosts * 4);
+    expect(optics.qlMapErrors).toEqual([]);
     expect(optics.qlLensBackdropFilter).toContain("url(");
     expect(optics.feImageHrefs.length).toBeGreaterThan(0);
     for (const href of optics.feImageHrefs) {
@@ -657,9 +733,10 @@ describe("Overlay Liquid Glass (U03)", () => {
         (window as unknown as { __lgTestErrors?: string[] }).__lgTestErrors ??
         []
     )) as string[];
+    expect(errors).toEqual([]);
     expect(
       errors.filter((line) =>
-        /quickliquid|quickLiquid|\bql\b|blob|Unable to encode|feImage|refraction map/i.test(
+        /quickliquid|quickLiquid|\bql\b|blob|Unable to encode|feImage|refraction map|mapError|rasterize/i.test(
           line
         )
       )

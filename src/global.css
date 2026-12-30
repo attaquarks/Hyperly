@@ -232,7 +232,7 @@ body {
   color: var(--hyperly-text);
   /* Honors the Theme Transparency slider (--opacity, 0..1): both the scene
      and the shell tint scale with it in every theme. */
-  border-radius: var(--lg-radius-shell, 28px);
+  border-radius: calc(var(--lg-radius-shell, 28) * 1px);
   border: 1px solid
     rgba(255, 255, 255, calc(0.2 * var(--lg-edge-highlight, 0.9)));
   overflow: hidden;
@@ -1595,7 +1595,7 @@ html:not(.dark) .hyperly-wing-bubble {
   position: relative;
   border: 1px solid
     rgba(var(--lg-surface-border-rgb), var(--lg-surface-border-alpha));
-  border-radius: var(--lg-radius-card, 24px);
+  border-radius: calc(var(--lg-radius-card, 24) * 1px);
   background-color: rgba(
     var(--lg-tint, 255, 255, 255),
     calc(var(--lg-surface-alpha-base) * var(--lg-surface-alpha-scale))
@@ -1627,7 +1627,7 @@ html:not(.dark) .hyperly-wing-bubble {
   --lg-surface-alpha-scale: 0.86;
   --lg-surface-blur-scale: 0.85;
   --lg-surface-shadow-scale: 0.55;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
   /* The bar clusters the Tier-2 nav pill: no backdrop-filter root on the
      ancestor, or the nested quickLiquid lens would sample only the bar. */
   backdrop-filter: none;
@@ -1641,7 +1641,7 @@ html:not(.dark) .hyperly-wing-bubble {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
 }
 
 .lg-surface.lg-surface--pill {
@@ -1655,35 +1655,35 @@ html:not(.dark) .hyperly-wing-bubble {
   --lg-surface-alpha-scale: 1.35;
   --lg-surface-blur-scale: 0.9;
   --lg-surface-shadow-scale: 0.7;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
 }
 
 .lg-surface.lg-surface--answer {
   --lg-surface-alpha-scale: 1.2;
   --lg-surface-blur-scale: 1.1;
   --lg-surface-shadow-scale: 0.9;
-  border-radius: var(--lg-radius-card, 24px);
+  border-radius: calc(var(--lg-radius-card, 24) * 1px);
 }
 
 .lg-surface.lg-surface--card {
   --lg-surface-alpha-scale: 1.05;
   --lg-surface-blur-scale: 0.95;
   --lg-surface-shadow-scale: 0.45;
-  border-radius: var(--lg-radius-card, 20px);
+  border-radius: calc(var(--lg-radius-card, 20) * 1px);
 }
 
 .lg-surface.lg-surface--soft {
   --lg-surface-alpha-scale: 0.55;
   --lg-surface-blur-scale: 0.6;
   --lg-surface-shadow-scale: 0.15;
-  border-radius: var(--lg-radius-card, 18px);
+  border-radius: calc(var(--lg-radius-card, 18) * 1px);
 }
 
 .lg-surface.lg-surface--inset {
   --lg-surface-alpha-scale: 0.42;
   --lg-surface-blur-scale: 0.55;
   --lg-surface-shadow-scale: 0;
-  border-radius: calc(var(--lg-radius-card, 20px) * 0.62);
+  border-radius: calc(var(--lg-radius-card, 20) * 1px * 0.62);
   background-color: rgba(
     var(--lg-tint, 255, 255, 255),
     calc(0.055 * var(--opacity, 1) * var(--lg-enabled, 1))
@@ -1701,7 +1701,7 @@ html:not(.dark) .hyperly-wing-bubble {
 .lg-surface.lg-surface--notice {
   --lg-surface-alpha-scale: 1.1;
   --lg-surface-shadow-scale: 0.4;
-  border-radius: var(--lg-radius-card, 18px);
+  border-radius: calc(var(--lg-radius-card, 18) * 1px);
 }
 
 .lg-surface.lg-surface--footer {
@@ -1717,7 +1717,7 @@ html:not(.dark) .hyperly-wing-bubble {
   --lg-surface-alpha-scale: 1.2;
   --lg-surface-blur-scale: 1.2;
   --lg-surface-shadow-scale: 1.5;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
   color: var(--lg-popover-color) !important;
   background-color: var(--lg-popover-bg) !important;
   border: 1px solid var(--lg-popover-border) !important;
@@ -1732,7 +1732,7 @@ html:not(.dark) .hyperly-wing-bubble {
 
 .lg-overlay-popover [data-slot="dropdown-menu-item"],
 .lg-overlay-popover [data-slot="select-item"] {
-  border-radius: calc(var(--lg-radius-control, 16px) - 5px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px - 5px);
 }
 
 .lg-overlay-popover [data-slot="dropdown-menu-item"]:focus,
@@ -1807,7 +1807,7 @@ html:not(.dark) .hyperly-wing-bubble {
   font-size: 12px;
   font-weight: 620;
   border: 1px solid transparent;
-  border-radius: calc(var(--lg-radius-control, 16px) - 4px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px - 4px);
   background: transparent;
   box-shadow: none;
   transition:
@@ -1875,7 +1875,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-tab-active {
 .hyperly-overlay-shell .hyperly-header-icon,
 .hyperly-overlay-shell .hyperly-header-drag {
   color: var(--hyperly-text-muted) !important;
-  border-radius: calc(var(--lg-radius-control, 16px) - 4px) !important;
+  border-radius: calc(var(--lg-radius-control, 16) * 1px - 4px) !important;
   transition:
     color 140ms ease-out,
     background-color 140ms ease-out,
@@ -1925,7 +1925,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-tab-active {
 .hyperly-composer.lg-surface {
   padding: 6px 8px 6px 14px;
   gap: 8px;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
   transition:
     border-color 160ms ease-out,
     box-shadow 160ms ease-out,
@@ -2079,7 +2079,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
   padding: 9px 12px;
   color: var(--hyperly-danger);
   font-size: 11px;
-  border-radius: var(--lg-radius-control, 14px);
+  border-radius: calc(var(--lg-radius-control, 14) * 1px);
   border: 1px solid rgb(248 113 113 / 0.48);
   background:
     linear-gradient(180deg, rgb(248 113 113 / 0.16), rgb(248 113 113 / 0.07));
@@ -2094,7 +2094,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
   padding: 7px 10px;
   color: var(--hyperly-text-muted);
   font-size: 11px;
-  border-radius: var(--lg-radius-control, 14px);
+  border-radius: calc(var(--lg-radius-control, 14) * 1px);
   border: 1px solid
     rgba(var(--lg-surface-border-rgb), calc(0.85 * var(--lg-surface-border-alpha)));
   background-color: rgba(
@@ -2112,7 +2112,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
 }
 
 .hyperly-overlay-shell .hyperly-thumb {
-  border-radius: calc(var(--lg-radius-control, 14px) - 4px);
+  border-radius: calc(var(--lg-radius-control, 14) * 1px - 4px);
   border: 1px solid
     rgba(var(--lg-surface-border-rgb), calc(1.1 * var(--lg-surface-border-alpha)));
   box-shadow: 0 8px 20px rgb(0 0 0 / 0.22);
@@ -2173,7 +2173,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
 .hyperly-overlay-shell .hyperly-mode-row {
   padding: 3px;
   gap: 2px;
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
 }
 
 .hyperly-overlay-shell .hyperly-mode-pill {
@@ -2181,7 +2181,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
   color: var(--hyperly-text-muted);
   font-size: 10px;
   font-weight: 600;
-  border-radius: calc(var(--lg-radius-control, 16px) - 4px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px - 4px);
   border: 1px solid transparent;
   background: transparent;
 }
@@ -2208,7 +2208,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
     rgba(var(--lg-surface-border-rgb), var(--lg-surface-border-alpha));
   border-bottom: 1px solid
     rgba(var(--lg-surface-border-rgb), var(--lg-surface-border-alpha));
-  border-radius: var(--lg-radius-control, 16px);
+  border-radius: calc(var(--lg-radius-control, 16) * 1px);
 }
 
 .hyperly-overlay-shell .hyperly-listening-eq {
@@ -2258,7 +2258,7 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-send-ready {
 .hyperly-overlay-shell .hyperly-transcript-block {
   padding: 9px 11px;
   gap: 5px;
-  border-radius: calc(var(--lg-radius-card, 20px) * 0.62);
+  border-radius: calc(var(--lg-radius-card, 20) * 1px * 0.62);
 }
 
 .hyperly-overlay-shell .hyperly-transcript-block-user {
@@ -2460,11 +2460,11 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-permission-card--warn .hyperly-p
 /* Shape radius switch: Card is the wide 760x560 lens (shell radius); Pill is
    the tall 520x760 lens and rounds the shell further into a capsule-like pane. */
 .hyperly-overlay-shell[data-liquid-glass="card"] {
-  border-radius: var(--lg-radius-shell, 28px);
+  border-radius: calc(var(--lg-radius-shell, 28) * 1px);
 }
 
 .hyperly-overlay-shell[data-liquid-glass="pill"] {
-  border-radius: calc(var(--lg-radius-shell, 28px) * 1.3);
+  border-radius: calc(var(--lg-radius-shell, 28) * 1px * 1.3);
 }
 
 .hyperly-overlay-shell[data-liquid-glass="pill"] .hyperly-overlay-header {
@@ -2541,6 +2541,19 @@ html:not(.dark) .hyperly-overlay-shell .hyperly-permission-card--warn .hyperly-p
   .lg-overlay-popover {
     backdrop-filter: none !important;
   }
+}
+
+/* ---- Master switch off: opaque, legible solid fallback -------------------- */
+html .hyperly-overlay-shell[data-lg-enabled="false"] {
+  background-color: var(--hyperly-solid) !important;
+  background-image: none !important;
+}
+
+html .hyperly-overlay-shell[data-lg-enabled="false"] .lg-surface,
+html .hyperly-overlay-shell[data-lg-enabled="false"] .lg-overlay-popover {
+  background-color: var(--hyperly-solid) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
 }
 
 /* Hide the WebView2/Edge-native password reveal ("eye") and clear buttons so

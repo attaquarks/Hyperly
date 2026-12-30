@@ -141,6 +141,19 @@ expect(
   "reduced-transparency fallback must hide the scene, disable glass backdrop filters and use the solid shell"
 );
 expect(
+  /html \.hyperly-overlay-shell\[data-lg-enabled="false"\]\s*\{[^}]*background-color:\s*var\(--hyperly-solid\)\s*!important/.test(
+    css
+  ) &&
+    /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.lg-surface[\s\S]*?background-color:\s*var\(--hyperly-solid\)\s*!important/.test(
+      css
+    ) &&
+    /html \.hyperly-overlay-shell\[data-lg-enabled="false"\] \.lg-surface[\s\S]*?backdrop-filter:\s*none\s*!important/.test(
+      css
+    ),
+  "global.css master-off fallback",
+  "master switch off must fall back to an opaque solid shell and solid, blur-free surfaces"
+);
+expect(
   /<div className="hyperly-liquid-scene" aria-hidden="true"/.test(chrome),
   "OverlayChrome.tsx",
   "OverlayChrome must render the aria-hidden painted scene inside the shell"
@@ -230,17 +243,26 @@ const pillShapeCss = css.match(
 );
 expect(
   !!cardShapeCss &&
-    /border-radius:\s*var\(--lg-radius-shell/.test(cardShapeCss[1]),
+    /border-radius:\s*calc\(var\(--lg-radius-shell, \d+\) \* 1px\)/.test(
+      cardShapeCss[1]
+    ),
   "global.css Card shape",
-  "Card shell must follow --lg-radius-shell"
+  "Card shell must follow --lg-radius-shell (number * 1px)"
 );
 expect(
   !!pillShapeCss &&
-    /border-radius:\s*calc\(var\(--lg-radius-shell/.test(pillShapeCss[1]) &&
+    /border-radius:\s*calc\(var\(--lg-radius-shell, \d+\) \* 1px \* [0-9.]+\)/.test(
+      pillShapeCss[1]
+    ) &&
     cardShapeCss !== null &&
     pillShapeCss[1] !== cardShapeCss[1],
   "global.css Pill shape",
   "Pill shell radius must switch away from the Card shell radius via --lg-radius-shell"
+);
+expect(
+  !/var\(--lg-radius-(?:shell|card|control),\s*\d+px\)/.test(css),
+  "global.css",
+  "radius vars are unitless numbers; every usage must multiply by 1px"
 );
 expect(
   !/overlay_size|OVERLAY_SIZE|SIZE_PRESETS|Overlay size|DropdownMenu/.test(
@@ -393,7 +415,15 @@ for (const file of walk(join(ROOT, "src"))) {
   );
 }
 
-// 7. Real-app E2E keeps the required screenshots + perf/default assertions.
+// 7. Legacy glass tokens are gone from overlay CSS/code (U04 phase 2b).
+expect(
+  !/--glass-[a-z-]+/.test(css) &&
+    overlayFiles.every((file) => !/--glass-[a-z-]+/.test(code(read(file)))),
+  "global.css / overlay code",
+  "overlay CSS must not reference legacy --glass-* variables (e.g. --glass-ease-spring)"
+);
+
+// 8. Real-app E2E keeps the required screenshots + perf/default assertions.
 const overlaySpec = read("e2e/test/overlay-glass.spec.ts");
 for (const shotName of [
   "liquid-card-dark",
