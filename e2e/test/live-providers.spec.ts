@@ -570,22 +570,39 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
         // Give the provider WebSocket a moment to complete its handshake/session
         // open before pushing audio.
         await sleep(600);
+        const feedStarted = now();
         await feedStreamingAudio(channel, pcmB64);
+        // ElevenLabs and Deepgram/sarvam-style VAD-driven providers only commit
+        // an utterance when their own server-side VAD sees silence after speech.
+        const feedMs = now() - feedStarted;
+        let silenceMs = 0;
+        if (provider.protocol === "elevenlabs") {
+          // Append ~2 s of trailing silence so ElevenLabs's VAD endpoint fires
+          // and it emits `committed_transcript` (our `stt-stream-final`).
+          const silenceSamples = 16000 * 2;
+          const silence = Buffer.alloc(silenceSamples * 2);
+          await feedStreamingAudio(channel, silence.toString("base64"));
+          silenceMs = 2000;
+        }
         await invoke("commit_stt_streaming", { channel });
+        const audioEndedAt = now();
 
         // Wait for a final transcript event on the channel.
         let events: Array<{ kind: string; text: string }> = [];
-        let firstPartialMs: number | undefined;
+        let firstPartialAt: number | undefined;
+        let finalAt: number | undefined;
         const deadline = sessionStarted + 45_000;
         while (now() < deadline) {
           events = await readStreamEvents(channel);
-          if (firstPartialMs === undefined && events.some((e) => e.kind === "stt-stream-partial")) {
-            firstPartialMs = now() - sessionStarted;
+          if (firstPartialAt === undefined && events.some((e) => e.kind === "stt-stream-partial")) {
+            firstPartialAt = now();
           }
-          if (events.some((e) => e.kind === "stt-stream-final")) break;
-          await sleep(400);
+          if (events.some((e) => e.kind === "stt-stream-final")) {
+            finalAt = now();
+            break;
+          }
+          await sleep(200);
         }
-        const finalMs = now() - sessionStarted;
         const finalTexts = events
           .filter((e) => e.kind === "stt-stream-final")
           .map((e) => e.text)
@@ -596,13 +613,27 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
 
         (results[provider.id] as Record<string, unknown>).session = {
           audioSeconds,
-          firstPartialMs,
-          finalMs,
+          // End-to-end pipeline timings (dominated by real-time audio feed):
+          sessionToAudioEndMs: audioEndedAt - sessionStarted,
+          feedMs,
+          silenceMs,
+          // True provider responsiveness: from end of audio to first partial
+          // and to the final transcript event.
+          audioEndToFirstPartialMs:
+            firstPartialAt !== undefined ? firstPartialAt - audioEndedAt : undefined,
+          audioEndToFinalMs:
+            finalAt !== undefined ? finalAt - audioEndedAt : undefined,
+          // Legacy absolute values (kept for comparison with the previous run).
+          firstPartialMs:
+            firstPartialAt !== undefined ? firstPartialAt - sessionStarted : undefined,
+          finalMs: finalAt !== undefined ? finalAt - sessionStarted : undefined,
           partialCount: partialTexts.length,
           finals: finalTexts,
           lastPartial: partialTexts[partialTexts.length - 1] ?? null,
         };
-        // Tear down the channel session.
+        // Tear down the channel session: this aborts the session task and
+        // closes the provider WebSocket (configure_stt_streaming with no
+        // providerId tears the channel down).
         await configureSttStreaming({
           channel,
           providerId: null,
