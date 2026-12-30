@@ -139,6 +139,10 @@ export const Providers = ({
   };
 
   const apiKeyVar = findKeyAndValue("api_key");
+  // Custom providers edit their API key inside the custom-provider block (the
+  // curl/editor section), not here — hide the API key input for them and only
+  // show it for built-in providers.
+  const showApiKeyInput = !!apiKeyVar && selectedProvider?.isCustom !== true;
   const getApiKeyValue = () => {
     if (!apiKeyVar || !selectedAIProvider?.variables) return "";
     return selectedAIProvider?.variables?.[apiKeyVar.key] || "";
@@ -167,7 +171,7 @@ export const Providers = ({
         />
       </div>
 
-      {apiKeyVar ? (
+      {showApiKeyInput ? (
         <div className="space-y-2">
           <Header title="API Key" description="" />
           <ApiKeyInput

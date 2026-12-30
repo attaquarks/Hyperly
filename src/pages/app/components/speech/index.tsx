@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
+﻿import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HistoryIcon, LibraryIcon, XIcon } from "lucide-react";
@@ -25,7 +25,7 @@ const ListenUserMic = lazy(() =>
 );
 
 // The Listen room: a fixed stack of hairline-separated sections, each with
-// its own scroll — mode toolbar, capture control, suggested answer, follow-ups,
+// its own scroll â€” mode toolbar, capture control, suggested answer, follow-ups,
 // error/attachment strips, then the transcript as the last content zone, and
 // the footer with the two sizes. No card blocks, no global scroll.
 export const SystemAudio = (props: useSystemAudioType) => {
@@ -45,6 +45,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
     loadConversation,
     conversation,
     setPendingScreenshots,
+    ocrPendingText,
+    setOcrPendingText,
+    runOverlayOcr,
+    isScreenOcrBusy,
     livePartial,
     userMicPartial,
     setUserMicPartial,
@@ -102,9 +106,9 @@ export const SystemAudio = (props: useSystemAudioType) => {
   }, [loadConversation]);
   const [transcriptCollapsed, setTranscriptCollapsed] = useState(false);
 
-  // Screenshot state — the local previews mirror into the hook so the next
+  // Screenshot state â€” the local previews mirror into the hook so the next
   // AI call attaches them. D11: an ARRAY, same behaviour as the Ask panel's
-  // attached files — each capture appends, so a second screenshot no longer
+  // attached files â€” each capture appends, so a second screenshot no longer
   // replaces the first; every thumbnail stays visible with its own remove
   // button, and the whole batch rides on the next AI call.
   const [screenshotImages, setScreenshotImages] = useState<string[]>([]);
@@ -159,7 +163,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
 
   // D10: Listen's own callback for the global screenshot shortcut. The old code
   // registered Ask's `captureScreenshot` for every `trigger-screenshot`, so a
-  // shot taken while Listen was visible ran Ask's pipeline and landed on Ask —
+  // shot taken while Listen was visible ran Ask's pipeline and landed on Ask â€”
   // Listen's action row was the only way to reach this path. Register Listen's
   // full-screen capture (`capture_to_base64` -> `setScreenshotImages` -> the
   // `pendingScreenshot` flow the thumbnail strip shows at the bottom) so the
@@ -179,7 +183,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
         regionUnlistenRef.current = null;
       });
       regionUnlistenRef.current = unlisten;
-      // A cancelled selection never fires the event — expire the listener so
+      // A cancelled selection never fires the event â€” expire the listener so
       // it can't consume a later capture from the Ask room.
       setTimeout(() => {
         if (regionUnlistenRef.current === unlisten) {
@@ -250,8 +254,8 @@ export const SystemAudio = (props: useSystemAudioType) => {
         </div>
       ) : (
         <>
-          {/* Mode toolbar: Library (far left, opens the left wing) ·
-              mode pills (centered) · history (far right, opens the right
+          {/* Mode toolbar: Library (far left, opens the left wing) Â·
+              mode pills (centered) Â· history (far right, opens the right
               wing). */}
           <div className="hyperly-section hyperly-zone-toolbar">
             <div className="hyperly-listen-toolbar">
@@ -325,6 +329,8 @@ export const SystemAudio = (props: useSystemAudioType) => {
             onCapture={() => void handleCapture()}
             onCaptureRegion={() => void handleCaptureRegion()}
             onAttach={handleAttach}
+            onOcr={() => void runOverlayOcr()}
+            isScreenOcrBusy={isScreenOcrBusy}
             onNewConversation={startNewConversation}
           />
 
@@ -352,9 +358,9 @@ export const SystemAudio = (props: useSystemAudioType) => {
 
           {/* Attachment previews + the knowledge note. The Capture / Selection
               / Attach buttons live in the Start bar above, and the Library
-              moved to the toolbar wing — this section only shows what is
+              moved to the toolbar wing â€” this section only shows what is
               attached, and collapses to nothing when nothing is. */}
-          {(screenshotImages.length > 0 || knowledgeFile || knowledgeReadError) && (
+          {(screenshotImages.length > 0 || ocrPendingText || knowledgeFile || knowledgeReadError) && (
           <div className="hyperly-section hyperly-zone-actions">
             {screenshotImages.length > 0 && (
               <div className="hyperly-thumb-strip mt-2">
@@ -384,10 +390,32 @@ export const SystemAudio = (props: useSystemAudioType) => {
                 </span>
               </div>
             )}
+            {ocrPendingText && (
+              <div className="flex items-center gap-1 px-0 pt-1">
+                <span
+                  className="hyperly-attachment-chip"
+                  data-testid="listen-ocr-attachment"
+                  title={ocrPendingText}
+                >
+                  <span className="truncate">screen_ocr.txt</span>
+                  <button
+                    type="button"
+                    className="hyperly-icon-btn"
+                    onClick={() => setOcrPendingText(null)}
+                    title="Remove OCR attachment"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </span>
+                <span className="text-[9px] text-muted-foreground">
+                  Sent with the next prompt
+                </span>
+              </div>
+            )}
             {knowledgeFile && (
               <p className="hyperly-knowledge-note flex items-center gap-1 px-0">
                 <span className="truncate">
-                  {knowledgeFile.name} · knowledge in this prompt
+                  {knowledgeFile.name} Â· knowledge in this prompt
                   {knowledgeFile.truncated ? " (truncated)" : ""}
                 </span>
                 <button

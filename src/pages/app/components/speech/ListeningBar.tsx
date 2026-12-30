@@ -8,6 +8,7 @@ import {
   PaperclipIcon,
   PlayIcon,
   PlusIcon,
+  ScanTextIcon,
   SquareIcon,
 } from "lucide-react";
 import {
@@ -38,6 +39,9 @@ type Props = {
   onCapture: () => void;
   onCaptureRegion: () => void;
   onAttach: (files: FileList | null) => void;
+  /** Screen OCR button: attach OCR text as screen_ocr.txt / auto-send. */
+  onOcr?: () => void;
+  isScreenOcrBusy?: boolean;
   onNewConversation: () => void;
 };
 
@@ -55,6 +59,8 @@ export const ListeningBar = ({
   onCapture,
   onCaptureRegion,
   onAttach,
+  onOcr,
+  isScreenOcrBusy = false,
   onNewConversation,
 }: Props) => {
   const { supportsImages } = useApp();
@@ -128,6 +134,21 @@ export const ListeningBar = ({
       >
         <PaperclipIcon className="h-3 w-3" />
         Attach
+      </button>
+      <button
+        type="button"
+        className="hyperly-action"
+        data-testid="listen-ocr-button"
+        disabled={!onOcr || isScreenOcrBusy}
+        onClick={() => onOcr?.()}
+        title="Scan screen text (OCR)"
+      >
+        {isScreenOcrBusy ? (
+          <Loader2 className="h-3 w-3 animate-spin" />
+        ) : (
+          <ScanTextIcon className="h-3 w-3" />
+        )}
+        OCR
       </button>
       <input
         ref={attachInputRef}

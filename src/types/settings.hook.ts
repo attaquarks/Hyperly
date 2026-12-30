@@ -1,5 +1,9 @@
 import { TYPE_PROVIDER } from "./provider.type";
-import { ScreenshotConfig, ScreenshotMode } from "./settings";
+import {
+  OcrCaptureMode,
+  ScreenshotConfig,
+  ScreenshotMode,
+} from "./settings";
 
 export interface ModelListState {
   status: "idle" | "loading" | "ok" | "unsupported" | "error";
@@ -15,6 +19,9 @@ export interface UseSettingsReturn {
   handleScreenshotModeChange: (value: ScreenshotMode) => void;
   handleScreenshotPromptChange: (value: string) => void;
   handleScreenshotEnabledChange: (enabled: boolean) => void;
+  handleOcrCaptureModeChange: (value: OcrCaptureMode) => void;
+  handleOcrModeChange: (value: ScreenshotMode) => void;
+  handleOcrPromptChange: (value: string) => void;
   allAiProviders: TYPE_PROVIDER[];
   allSttProviders: TYPE_PROVIDER[];
   selectedAIProvider: { provider: string; variables: Record<string, string> };

@@ -651,3 +651,21 @@ async fn legacy_import_scrubs_nonstandard_query_secret() {
     assert!(wire.contains("{{API_KEY}}"), "{wire}");
     cleanup(pool, path).await;
 }
+
+#[test]
+fn legacy_freellmapi_curl_keeps_body_messages() {
+    // Exact shape of the legacy custom provider curl stored on main for the
+    // local freellmapi provider (body with system+user messages and {{IMAGE}}).
+    let curl = r#"curl -X POST http://127.0.0.1:31415/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-test-key-1234" \
+  -d '{
+  "model": "deepseek-v4.1-flashfree",
+  "messages": [{"role": "system", "content": "{{SYSTEM_PROMPT}}"}, {"role": "user", "content": [{"type": "text", "text": "{{TEXT}}"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,{{IMAGE}}"}}]}],
+  "stream": true
+}'"#;
+    let template = parse_curl(curl).unwrap_or_else(|e| panic!("parse failed: {}", e.message));
+    let body = template.body.expect("body");
+    assert!(body.get("messages").is_some(), "body missing messages: {body}");
+    assert!(body.get("model").is_some(), "body missing model: {body}");
+}

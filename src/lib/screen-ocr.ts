@@ -7,6 +7,7 @@
  * the overlay shortcut and button.
  */
 import type { OcrScanResult } from "./rust/ocr.ts";
+import type { OcrCaptureMode } from "@/types";
 
 export const SCREEN_OCR_INSTRUCTION = "Analyze this from screen";
 export const SCREEN_OCR_ATTACHMENT_NAME = "screen_ocr.txt";
@@ -97,4 +98,107 @@ export const normalizeScreenOcrResult = (
   return text
     ? { ok: true, text }
     : { ok: false, error: SCREEN_OCR_NO_TEXT_MESSAGE };
+};
+
+/**
+ * Run the local OCR scan for the configured capture mode.
+ * - `full`: OCR the monitor under the overlay (`ocr_scan_screen`).
+ * - `selection`: open the selection overlay, then OCR the selected region via
+ *   `ocr_scan_image` (the selected pixels never leave memory).
+ * Returns the trimmed OCR text or throws a user-facing error (empty text is
+ * reported with the same "No text was found" message as OCR01).
+ */
+export const runScreenOcrScan = async (
+  captureMode: OcrCaptureMode = "full"
+): Promise<string> => {
+  const { ocrScanImage, ocrScanScreen } = await import("./rust/ocr");
+  const result =
+    captureMode === "selection"
+      ? await scanSelectedRegionForOcr(ocrScanImage)
+      : await ocrScanScreen();
+  const normalized = normalizeScreenOcrResult(result);
+  if (!normalized.ok) throw new Error(normalized.error);
+  return normalized.text;
+};
+
+const scanSelectedRegionForOcr = async (
+  ocrScanImage: (base64: string) => Promise<OcrScanResult>
+): Promise<OcrScanResult> => {
+  const [{ listen }, { invoke }] = await Promise.all([
+    import("@tauri-apps/api/event"),
+    import("@tauri-apps/api/core"),
+  ]);
+  return new Promise<OcrScanResult>((resolve, reject) => {
+    let settled = false;
+    let unlistenSelection: (() => void) | null = null;
+    let unlistenClosed: (() => void) | null = null;
+    const cleanup = () => {
+      unlistenSelection?.();
+      unlistenClosed?.();
+      unlistenSelection = null;
+      unlistenClosed = null;
+    };
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+    void (async () => {
+      try {
+        unlistenSelection = await listen<string>("captured-selection", (event) => {
+          const base64 = event.payload;
+          if (!base64) {
+            finish(() =>
+              reject(new Error("No screen region was selected for OCR."))
+            );
+            return;
+          }
+          void ocrScanImage(base64)
+            .then((result) => finish(() => resolve(result)))
+            .catch((error) =>
+              finish(() =>
+                reject(
+                  error instanceof Error
+                    ? error
+                    : new Error(screenOcrErrorMessage(error))
+                )
+              )
+            );
+        });
+        unlistenClosed = await listen("capture-closed", () => {
+          finish(() =>
+            reject(new Error("Screen region selection was cancelled."))
+          );
+        });
+        await invoke("start_screen_capture");
+      } catch (error) {
+        finish(() =>
+          reject(
+            error instanceof Error
+              ? error
+              : new Error(screenOcrErrorMessage(error))
+          )
+        );
+      }
+    })();
+  });
+};
+
+/** UTF-8 safe base64 encode/decode for the screen_ocr.txt attachment content. */
+export const textToBase64 = (text: string): string => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+export const base64ToText = (base64: string): string => {
+  try {
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return "";
+  }
 };

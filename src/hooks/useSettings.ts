@@ -43,6 +43,31 @@ export const useSettings = () => {
     setScreenshotConfiguration({ ...screenshotConfiguration, enabled });
   };
 
+  const withOcr = (
+    patch: Partial<NonNullable<typeof screenshotConfiguration.ocr>>
+  ) => {
+    const ocr = {
+      captureMode: "full" as const,
+      mode: "manual" as const,
+      autoPrompt: "Analyze this from screen",
+      ...(screenshotConfiguration.ocr ?? {}),
+      ...patch,
+    };
+    setScreenshotConfiguration({ ...screenshotConfiguration, ocr });
+  };
+
+  const handleOcrCaptureModeChange = (value: "full" | "selection") => {
+    withOcr({ captureMode: value });
+  };
+
+  const handleOcrModeChange = (value: "auto" | "manual") => {
+    withOcr({ mode: value });
+  };
+
+  const handleOcrPromptChange = (value: string) => {
+    withOcr({ autoPrompt: value });
+  };
+
 
   // Derive the provider DEFINITION, not just the selected id: when a custom
   // provider's curl is edited/rebuilt (same id, new definition), the variable
@@ -149,6 +174,9 @@ export const useSettings = () => {
     handleScreenshotModeChange,
     handleScreenshotPromptChange,
     handleScreenshotEnabledChange,
+    handleOcrCaptureModeChange,
+    handleOcrModeChange,
+    handleOcrPromptChange,
     allAiProviders,
     allSttProviders,
     selectedAIProvider,

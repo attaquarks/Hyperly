@@ -229,3 +229,70 @@ pub async fn ocr_scan_screen(window: WebviewWindow) -> Result<OcrScanResult, App
         .map_err(|error| AppError::new(ErrorCode::Internal, format!("OCR task failed: {error}")))?
     }
 }
+
+/// OCR a PNG/JPEG image supplied by the WebView as base64 (e.g. a region
+/// selection capture). Memory only: the image is decoded in-process, never
+/// written to disk or the clipboard.
+#[tauri::command]
+pub async fn ocr_scan_image(
+    window: WebviewWindow,
+    image_base64: String,
+) -> Result<OcrScanResult, AppError> {
+    crate::command_auth::require_command_window(&window, "ocr_scan_image")?;
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&window, &image_base64);
+        Err(AppError::new(
+            ErrorCode::Unavailable,
+            "Screen OCR is only available on Windows in this build",
+        ))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use base64::Engine as _;
+
+        // Tolerate a data-URL prefix (`data:image/png;base64,...`).
+        let payload = image_base64
+            .split_once("base64,")
+            .map(|(_, rest)| rest)
+            .unwrap_or(image_base64.as_str())
+            .trim()
+            .to_string();
+        if payload.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "OCR image is empty",
+            ));
+        }
+
+        tauri::async_runtime::spawn_blocking(move || -> Result<OcrScanResult, AppError> {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(payload.as_bytes())
+                .map_err(|error| {
+                    AppError::new(
+                        ErrorCode::InvalidInput,
+                        format!("OCR image is not valid base64: {error}"),
+                    )
+                })?;
+            let decoded = image::load_from_memory(&bytes).map_err(|error| {
+                AppError::new(
+                    ErrorCode::InvalidInput,
+                    format!("OCR image could not be decoded: {error}"),
+                )
+            })?;
+            let rgba = decoded.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            let image = OcrImage {
+                width,
+                height,
+                rgba: rgba.into_raw(),
+            };
+            let engine = platform_engine();
+            run_screen_ocr(engine.as_ref(), &image)
+        })
+        .await
+        .map_err(|error| AppError::new(ErrorCode::Internal, format!("OCR task failed: {error}")))?
+    }
+}

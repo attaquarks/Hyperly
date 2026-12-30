@@ -1,8 +1,8 @@
-//! Sender-window authorization policy for Tauri commands (SEC01 / R6).
+﻿//! Sender-window authorization policy for Tauri commands (SEC01 / R6).
 //!
 //! Policy classes:
 //!   * `APP_WINDOW_LABELS` (`main` overlay + `dashboard`): every protected
-//!     command group — DB, settings, providers, AI/STT, streaming session,
+//!     command group â€” DB, settings, providers, AI/STT, streaming session,
 //!     network/consent, window/UI, shortcuts, audio capture and the OS opener.
 //!   * `history-wing`: read-only conversation list (`conversations_list`) and
 //!     its own lifecycle command (`close_history_wing`).
@@ -163,7 +163,7 @@ pub const CAPTURE_OVERLAY_PREFIX: &str = "capture-overlay-";
 pub const CAPTURE_OVERLAY_COMMANDS: [&str; 2] = ["capture_selected_area", "close_overlay_window"];
 
 /// Commands explicitly exempt from sender-window policy (pure/utility/logging
-/// only — they touch no secrets, DB, files or network).
+/// only â€” they touch no secrets, DB, files or network).
 pub const PUBLIC_COMMANDS: [&str; 5] = [
     "get_app_version",
     "log_frontend",
@@ -180,8 +180,12 @@ pub fn is_public_command(command: &str) -> bool {
 /// Rust-owned external-link opener command.
 pub const OPEN_EXTERNAL_URL_COMMAND: &str = "open_external_url";
 
-/// Screen-OCR command (OCR01) — only the full app windows may invoke it.
+/// Screen-OCR command (OCR01) â€” only the full app windows may invoke it.
 pub const OCR_COMMANDS: [&str; 1] = ["ocr_scan_screen"];
+
+/// Region-OCR command (OCR02) - OCR on a captured selection; same full-app
+/// windows policy as the screen OCR command.
+pub const OCR_IMAGE_COMMANDS: [&str; 1] = ["ocr_scan_image"];
 
 /// Window labels allowed to invoke `command`, or `None` when `command` is not
 /// covered by this policy (callers must treat `None` as denied).
@@ -201,6 +205,7 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
         || SETTINGS_COMMANDS.contains(&command)
         || PROVIDER_COMMANDS.contains(&command)
         || OCR_COMMANDS.contains(&command)
+        || OCR_IMAGE_COMMANDS.contains(&command)
         || AI_COMMANDS.contains(&command)
         || STT_COMMANDS.contains(&command)
         || STREAM_SESSION_COMMANDS.contains(&command)
@@ -242,6 +247,7 @@ mod tests {
             .chain(SETTINGS_COMMANDS.iter())
             .chain(PROVIDER_COMMANDS.iter())
             .chain(OCR_COMMANDS.iter())
+            .chain(OCR_IMAGE_COMMANDS.iter())
             .chain(AI_COMMANDS.iter())
             .chain(STT_COMMANDS.iter())
             .chain(STREAM_SESSION_COMMANDS.iter())

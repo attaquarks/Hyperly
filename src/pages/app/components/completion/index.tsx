@@ -54,26 +54,44 @@ export const Completion = ({
           </div>
         )}
 
-        {/* Attached images */}
+        {/* Attached files (images as thumbnails, .txt/OCR as file chips) */}
         {(completion.attachedFiles?.length ?? 0) > 0 && (
           <div className="hyperly-thumb-strip">
-            {(completion.attachedFiles ?? []).map((file) => (
-              <span key={file.id} className="relative">
-                <img
-                  src={`data:${file.type};base64,${file.base64}`}
-                  alt={file.name}
-                  className="hyperly-thumb"
-                />
-                <button
-                  type="button"
-                  className="hyperly-thumb-remove"
-                  title="Remove image"
-                  onClick={() => completion.removeFile(file.id)}
+            {(completion.attachedFiles ?? []).map((file) =>
+              file.type?.startsWith("image/") ? (
+                <span key={file.id} className="relative">
+                  <img
+                    src={`data:${file.type};base64,${file.base64}`}
+                    alt={file.name}
+                    className="hyperly-thumb"
+                  />
+                  <button
+                    type="button"
+                    className="hyperly-thumb-remove"
+                    title="Remove image"
+                    onClick={() => completion.removeFile(file.id)}
+                  >
+                    <XIcon className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              ) : (
+                <span
+                  key={file.id}
+                  className="hyperly-attachment-chip"
+                  title={file.name}
                 >
-                  <XIcon className="h-2.5 w-2.5" />
-                </button>
-              </span>
-            ))}
+                  <span className="truncate">{file.name}</span>
+                  <button
+                    type="button"
+                    className="hyperly-icon-btn"
+                    title="Remove file"
+                    onClick={() => completion.removeFile(file.id)}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </span>
+              )
+            )}
           </div>
         )}
 

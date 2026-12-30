@@ -156,6 +156,10 @@ export interface UseCompletionReturn {
   captureRegion: () => Promise<void>;
   /** Whether a screenshot is currently loading */
   isScreenshotLoading: boolean;
+  /** Run the overlay screen OCR (capture mode + auto/manual from settings). */
+  runOverlayOcr: () => Promise<void>;
+  /** Whether an OCR scan is currently running */
+  isScreenOcrBusy: boolean;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
+﻿import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import { useGlobalShortcuts } from "@/hooks";
 import { useKnowledge } from "./useKnowledge";
 import { KnowledgeFile } from "@/types/system-audio";
@@ -26,9 +26,14 @@ import { listen } from "@tauri-apps/api/event";
 import {
   SCREEN_OCR_EVENT,
   SCREEN_OCR_INSTRUCTION,
+  SCREEN_OCR_ATTACHMENT_NAME,
+  SCREEN_OCR_ATTACHMENT_TYPE,
   appendSystemPromptSection,
+  base64ToText,
+  runScreenOcrScan,
   screenOcrInstructionBlock,
   screenOcrErrorMessage,
+  textToBase64,
   type ScreenOcrEventDetail,
 } from "@/lib/screen-ocr";
 
@@ -126,12 +131,13 @@ export const useCompletion = (capturing: boolean = false) => {
   const [messageHistoryOpen, setMessageHistoryOpen] = useState(false);
   const [isFilesPopoverOpen, setIsFilesPopoverOpen] = useState(false);
   const [isScreenshotLoading, setIsScreenshotLoading] = useState(false);
+  const [isScreenOcrBusy, setIsScreenOcrBusy] = useState(false);
   const [keepEngaged, setKeepEngaged] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isProcessingScreenshotRef = useRef(false);
   const screenshotConfigRef = useRef(screenshotConfiguration);
   // Tracks the previous capture state so the mic is paused only on the
-  // false→true transition, not on every render while a capture runs.
+  // falseâ†’true transition, not on every render while a capture runs.
   const prevCapturingRef = useRef(false);
   const screenshotInitiatedByThisContext = useRef(false);
 
@@ -224,10 +230,25 @@ export const useCompletion = (capturing: boolean = false) => {
         // Handle image attachments (plus any fresh captures passed by the
         // caller, e.g. the Ask panel's "Use image" toggle)
         const imagesBase64: string[] = [...extraImagesBase64];
+        // Non-image text attachments (e.g. screen_ocr.txt) ride the system
+        // prompt as the same "Attachment" block Listen uses for .txt files.
+        let textAttachmentsPrompt = "";
         if (state.attachedFiles.length > 0) {
           state.attachedFiles.forEach((file) => {
             if (file.type.startsWith("image/")) {
               imagesBase64.push(file.base64);
+            } else if (
+              file.type === SCREEN_OCR_ATTACHMENT_TYPE ||
+              file.type.startsWith("text/") ||
+              file.name.toLowerCase().endsWith(".txt")
+            ) {
+              const text = base64ToText(file.base64);
+              if (text.trim()) {
+                textAttachmentsPrompt = appendSystemPromptSection(
+                  textAttachmentsPrompt,
+                  `Attachment "${file.name}" (${file.type || "text/plain"}):\n${text}`
+                );
+              }
             }
           });
         }
@@ -267,9 +288,15 @@ export const useCompletion = (capturing: boolean = false) => {
         const promptWithKnowledge = knowledge
           ? `${systemPrompt ?? ""}\n\nKnowledge from "${knowledge.name}":\n${knowledge.text}`
           : systemPrompt || undefined;
-        const systemPromptWithOcr = systemPromptAppend
+        const promptWithOcr = systemPromptAppend
           ? appendSystemPromptSection(promptWithKnowledge, systemPromptAppend)
           : promptWithKnowledge;
+        const systemPromptWithOcr = textAttachmentsPrompt
+          ? appendSystemPromptSection(
+              promptWithOcr,
+              textAttachmentsPrompt
+            )
+          : promptWithOcr;
 
         try {
           // Use the fetchAIResponse function with signal
@@ -831,10 +858,10 @@ export const useCompletion = (capturing: boolean = false) => {
     state.error !== null ||
     keepEngaged;
 
-  // Ask↔Listen coordination: starting a system-audio capture pauses the Ask
+  // Askâ†”Listen coordination: starting a system-audio capture pauses the Ask
   // mic, so the two never run parallel STT pipelines and the hidden mic
   // popover never holds the window open mid-capture. One-directional on
-  // purpose — when the capture stops the mic stays off; turning it back on
+  // purpose â€” when the capture stops the mic stays off; turning it back on
   // is the user's call. AutoSpeechVAD's enableVAD effect handles the actual
   // VAD pause and clears the live transcript.
   useEffect(() => {
@@ -845,17 +872,17 @@ export const useCompletion = (capturing: boolean = false) => {
     prevCapturingRef.current = capturing;
   }, [capturing]);
 
-  // The global Voice Input shortcut toggles this mic from anywhere — whichever
+  // The global Voice Input shortcut toggles this mic from anywhere â€” whichever
   // room is on screen, and whatever the overlay is doing.
   //
   // Rust routes the "audio_recording" binding to `handle_audio_shortcut`, which
   // emits "start-audio-recording"; `useGlobalShortcuts` delivers that to the one
   // callback registered near the bottom of this hook (`registerAudioCallback`).
   // This hook used to also `listen` for the event directly, so a single press ran
-  // two handlers with different semantics (Phase 2A §C2) — that duplicate path is
+  // two handlers with different semantics (Phase 2A Â§C2) â€” that duplicate path is
   // gone. Space and the action-row button flip the same intent flag.
   //
-  // Phase 4 R5: ownership — not intent — decides whether the mic may run. The
+  // Phase 4 R5: ownership â€” not intent â€” decides whether the mic may run. The
   // reconcile effect below requests the capture token whenever this room wants
   // the mic, and a refusal turns the intent straight back off, so a press during
   // a Listen capture cannot start a second pipeline and cannot resurface later
@@ -864,8 +891,8 @@ export const useCompletion = (capturing: boolean = false) => {
   const micTokenRef = useRef<CaptureToken | null>(null);
 
   // D4: the propagation half of the fix. The token layer grants the mic
-  // INSIDE this effect — after the render that already computed the derived
-  // flag from `mayMicrophoneRun` — and until now that grant wrote a plain
+  // INSIDE this effect â€” after the render that already computed the derived
+  // flag from `mayMicrophoneRun` â€” and until now that grant wrote a plain
   // field, so React never redrew: every press reached the token layer
   // (console: GRANTED) while the visible flag kept its stale pre-grant
   // `false`, and the mic only started when something unrelated re-rendered.
@@ -873,7 +900,7 @@ export const useCompletion = (capturing: boolean = false) => {
   // dependency-free listener array) re-renders this hook on the holder
   // change, the return below recomputes `mayMicrophoneRun` against the
   // fresh state, and `AutoSpeechVAD` starts on the same press. The snapshot
-  // is the holder token itself — its identity is stable between changes,
+  // is the holder token itself â€” its identity is stable between changes,
   // which is exactly what `useSyncExternalStore` requires. The token is
   // also in the reconcile deps below on purpose: a grant or release from
   // outside (Listen preempting, or releasing) re-runs the reconciliation so
@@ -893,7 +920,7 @@ export const useCompletion = (capturing: boolean = false) => {
       return;
     }
 
-    // [D4] INSTRUMENTATION (temporary, kept deliberately — see PR): point (b)
+    // [D4] INSTRUMENTATION (temporary, kept deliberately â€” see PR): point (b)
     // every Ask activation attempt with the owner/token snapshot. WITH the fix,
     // a GRANTED here is followed by [D4][ask-start] on the same press.
     const preOwner = captureOwnership.owner;
@@ -935,8 +962,8 @@ export const useCompletion = (capturing: boolean = false) => {
       scrollAreaRef.current &&
       responseSettings.autoScroll
     ) {
-      // scrollAreaRef is the Ask room's content lane (.hyperly-ask-scroll) —
-      // the single scroller below the fixed composer/action row — not a
+      // scrollAreaRef is the Ask room's content lane (.hyperly-ask-scroll) â€”
+      // the single scroller below the fixed composer/action row â€” not a
       // wrapper around a nested Radix viewport, so scroll it directly.
       const scrollElement = scrollAreaRef.current;
       scrollElement.scrollTo({
@@ -1123,7 +1150,7 @@ export const useCompletion = (capturing: boolean = false) => {
   // popover open after the mic turns off.
   const toggleRecording = useCallback(() => {
     const next = !enableVAD;
-    // [D4] INSTRUMENTATION (temporary, kept deliberately — see PR): point (b)
+    // [D4] INSTRUMENTATION (temporary, kept deliberately â€” see PR): point (b)
     // the global Voice Input shortcut reached the toggle. `raw` is the
     // UN-gated intent at the moment of the press.
     console.log(
@@ -1133,7 +1160,7 @@ export const useCompletion = (capturing: boolean = false) => {
     );
     // D3+D8: Ctrl+Shift+A from Listen. When the running Listen capture also
     // holds the browser mic, starting Ask would need a second getUserMedia
-    // pipeline — and the old code silently no-op'd (intent flipped straight
+    // pipeline â€” and the old code silently no-op'd (intent flipped straight
     // back off with only a console.warn), which read as "the shortcut does
     // nothing". Refuse VISIBLY instead, and never touch the running capture:
     // switching rooms must not stop it.
@@ -1163,7 +1190,7 @@ export const useCompletion = (capturing: boolean = false) => {
   // The overlay-level mapping (app/index.tsx) switches to the Ask room and
   // then fires "hyperly:focus-ask-input" a few times; this focuses the real
   // composer element directly, so there is no dependence on the global input
-  // ref (a single 100 ms shot against whatever it happened to hold — the
+  // ref (a single 100 ms shot against whatever it happened to hold â€” the
   // second half of the defect) and no race with the panel switch.
   // Mid-capture the overlay never fires the DOM event at all, so a running
   // capture keeps its transcript.
@@ -1203,6 +1230,55 @@ export const useCompletion = (capturing: boolean = false) => {
     return () => window.removeEventListener(SCREEN_OCR_EVENT, onScreenOcr);
   }, [submit]);
 
+  // Overlay OCR button (next to Capture / Selection / Attach): run the OCR
+  // scan using the configured capture mode, then either auto-send it to AI
+  // (processing mode "auto") or attach the text as screen_ocr.txt to the
+  // composer attachment strip (processing mode "manual").
+  const runOverlayOcr = useCallback(async () => {
+    if (isScreenOcrBusy) return;
+    const ocrConfig = screenshotConfigRef.current.ocr ?? {
+      captureMode: "full" as const,
+      mode: "manual" as const,
+      autoPrompt: SCREEN_OCR_INSTRUCTION,
+    };
+    setIsScreenOcrBusy(true);
+    try {
+      const text = await runScreenOcrScan(ocrConfig.captureMode);
+      if (ocrConfig.mode === "auto") {
+        const instruction =
+          ocrConfig.autoPrompt?.trim() || SCREEN_OCR_INSTRUCTION;
+        void submit(instruction, [], screenOcrInstructionBlock(text));
+        return;
+      }
+      // Manual: attach OCR text as screen_ocr.txt in the same attachment strip
+      // as screenshots/PDFs; the user sends it when ready.
+      setState((prev) => {
+        if (prev.attachedFiles.length >= MAX_FILES) {
+          return { ...prev, error: `You can only upload ${MAX_FILES} files` };
+        }
+        const attachedFile: AttachedFile = {
+          id: `ocr-${Date.now()}`,
+          name: SCREEN_OCR_ATTACHMENT_NAME,
+          type: SCREEN_OCR_ATTACHMENT_TYPE,
+          base64: textToBase64(text),
+          size: text.length,
+        };
+        return {
+          ...prev,
+          error: null,
+          attachedFiles: [...prev.attachedFiles, attachedFile],
+        };
+      });
+    } catch (error) {
+      setState((prev) => ({
+        ...prev,
+        error: screenOcrErrorMessage(error),
+      }));
+    } finally {
+      setIsScreenOcrBusy(false);
+    }
+  }, [isScreenOcrBusy, submit]);
+
   // register callbacks for global shortcuts
   useEffect(() => {
     globalShortcuts.registerAudioCallback(toggleRecording);
@@ -1231,7 +1307,7 @@ export const useCompletion = (capturing: boolean = false) => {
     setState,
     // The gated flag: the room's intent AND the capture token. While a Listen
     // capture owns the microphone this is false, so `MicDriver`/`AutoSpeechVAD`
-    // never drive the Ask VAD — the second pipeline cannot exist at all (R5).
+    // never drive the Ask VAD â€” the second pipeline cannot exist at all (R5).
     enableVAD: mayMicrophoneRun(enableVAD),
     setEnableVAD,
     micTranscript,
@@ -1260,6 +1336,8 @@ export const useCompletion = (capturing: boolean = false) => {
     captureFullScreen,
     captureRegion,
     isScreenshotLoading,
+    runOverlayOcr,
+    isScreenOcrBusy,
     keepEngaged,
     setKeepEngaged,
     knowledgeFolderName,

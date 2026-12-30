@@ -27,3 +27,15 @@ export const ocrScanScreen = (): Promise<OcrScanResult> => {
   if (mock) return mock();
   return invoke<OcrScanResult>("ocr_scan_screen");
 };
+
+/** OCR a captured image (region selection) supplied as base64 PNG. */
+export const ocrScanImage = (imageBase64: string): Promise<OcrScanResult> => {
+  const mock =
+    typeof window === "undefined"
+      ? undefined
+      : (window as unknown as OcrE2eWindow).__HYPERLY_E2E_OCR_MOCK__;
+  if (mock) return mock();
+  return invoke<OcrScanResult>("ocr_scan_image", {
+    imageBase64,
+  });
+};

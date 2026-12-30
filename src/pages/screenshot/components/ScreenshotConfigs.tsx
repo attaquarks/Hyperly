@@ -8,14 +8,27 @@ import {
   Header,
 } from "@/components";
 import { UseSettingsReturn } from "@/types";
-import { LaptopMinimalIcon, MousePointer2Icon } from "lucide-react";
+import {
+  LaptopMinimalIcon,
+  MousePointer2Icon,
+  ScanTextIcon,
+} from "lucide-react";
 
 export const ScreenshotConfigs = ({
   screenshotConfiguration,
   handleScreenshotModeChange,
   handleScreenshotPromptChange,
   handleScreenshotEnabledChange,
+  handleOcrCaptureModeChange,
+  handleOcrModeChange,
+  handleOcrPromptChange,
 }: UseSettingsReturn) => {
+  const ocr = {
+    captureMode: "full" as const,
+    mode: "manual" as const,
+    autoPrompt: "Analyze this from screen",
+    ...(screenshotConfiguration.ocr ?? {}),
+  };
   return (
     <div id="screenshot" className="space-y-3">
       <div className="space-y-3">
@@ -113,6 +126,117 @@ export const ScreenshotConfigs = ({
             />
             <p className="text-xs text-muted-foreground">
               This prompt will be used automatically when screenshots are taken
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Screen OCR Settings: capture method + processing mode */}
+      <div className="space-y-3 pt-2 border-t border-input/40">
+        <div className="flex items-center gap-2">
+          <ScanTextIcon className="size-4" />
+          <Header
+            title="OCR (Scan Screen Text)"
+            description="Capture text from the screen locally, then send it to AI or attach it as screen_ocr.txt."
+          />
+        </div>
+
+        {/* OCR Capture Method: full screen vs selection */}
+        <div className="space-y-2">
+          <div className="flex flex-col">
+            <Header
+              title="OCR Capture Method"
+              description={
+                ocr.captureMode === "full"
+                  ? "Full Screen OCR: read all text from the monitor under the overlay."
+                  : "Selection Mode OCR: drag to select a screen region, then read its text."
+              }
+            />
+          </div>
+          <Select
+            value={ocr.captureMode}
+            onValueChange={(value) =>
+              handleOcrCaptureModeChange(value === "selection" ? "selection" : "full")
+            }
+          >
+            <SelectTrigger className="w-full h-11 border-1 border-input/50 focus:border-primary/50 transition-colors">
+              <div className="flex items-center gap-2">
+                {ocr.captureMode === "full" ? (
+                  <LaptopMinimalIcon className="size-4" />
+                ) : (
+                  <MousePointer2Icon className="size-4" />
+                )}
+                <div className="text-sm font-medium">
+                  {ocr.captureMode === "full"
+                    ? "Full Screen"
+                    : "Selection Mode"}
+                </div>
+              </div>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="full">
+                <div className="flex items-center gap-2">
+                  <LaptopMinimalIcon className="size-4" />
+                  <div className="font-medium">Full Screen</div>
+                </div>
+              </SelectItem>
+              <SelectItem value="selection">
+                <div className="flex items-center gap-2">
+                  <MousePointer2Icon className="size-4" />
+                  <div className="font-medium">Selection Mode</div>
+                </div>
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* OCR Processing Mode: Auto vs Manual */}
+        <div className="space-y-2">
+          <div className="flex flex-col">
+            <Header
+              title="OCR Processing Mode"
+              description={
+                ocr.mode === "manual"
+                  ? "Manual Mode: the OCR text is attached as screen_ocr.txt to your prompt; send it when you're ready."
+                  : "Auto Mode: the OCR text is automatically sent to AI with your OCR prompt."
+              }
+            />
+          </div>
+          <Select
+            value={ocr.mode}
+            onValueChange={(value) =>
+              handleOcrModeChange(value === "auto" ? "auto" : "manual")
+            }
+          >
+            <SelectTrigger className="w-full h-11 border-1 border-input/50 focus:border-primary/50 transition-colors">
+              <div className="flex items-center gap-2">
+                <div className="text-sm font-medium">
+                  {ocr.mode === "auto" ? "Auto" : "Manual"} Mode
+                </div>
+              </div>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="manual">
+                <div className="font-medium">Manual Mode</div>
+              </SelectItem>
+              <SelectItem value="auto">
+                <div className="font-medium">Auto Mode</div>
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {ocr.mode === "auto" && (
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">OCR Auto Prompt</Label>
+            <Input
+              placeholder="Enter prompt for automatic OCR analysis..."
+              value={ocr.autoPrompt}
+              onChange={(e) => handleOcrPromptChange(e.target.value)}
+              className="w-full h-11 border-1 border-input/50 focus:border-primary/50 transition-colors"
+            />
+            <p className="text-xs text-muted-foreground">
+              This prompt is sent with the OCR text when auto mode is on
             </p>
           </div>
         )}

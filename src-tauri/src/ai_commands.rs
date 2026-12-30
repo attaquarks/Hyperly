@@ -1,4 +1,4 @@
-//! AI gateway Tauri commands: chat_start/chat_cancel, model lists, provider
+﻿//! AI gateway Tauri commands: chat_start/chat_cancel, model lists, provider
 //! connection tests and vision probes. All networking/gateway logic lives in
 //! `hyperly_core::ai`; this module only reads settings/providers/secrets and
 //! bridges the `tauri::ipc::Channel<ChatEvent>`.
@@ -15,7 +15,7 @@ use hyperly_core::db::providers as provider_repo;
 use hyperly_core::db::settings;
 use hyperly_core::providers::curl::parse_curl;
 use hyperly_core::registry::Registry;
-use hyperly_core::secrets::{self, read_provider_secret, KeyringSecretStore, SecretState};
+use hyperly_core::secrets::{read_provider_secret, KeyringSecretStore, SecretState};
 use hyperly_core::template::{render_template, ProviderTemplate, TemplateContent};
 use hyperly_core::{AppError, ErrorCode, Redactor};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_sql::{DbInstances, DbPool};
 
-use crate::byok::{byok_test_connection, ByokTestResult};
+use crate::byok::ByokTestResult;
 use crate::command_auth::require_command_window;
 
 const DB_URL: &str = "sqlite:hyperly.db";
@@ -75,13 +75,6 @@ struct ResolvedProvider {
     template: ProviderTemplate,
     variables: BTreeMap<String, String>,
     api_key: String,
-}
-
-fn read_stored_secret(provider_id: &str) -> Result<String, AppError> {
-    match secrets::read_provider_secret(&KeyringSecretStore, provider_id)? {
-        SecretState::Bound { secret, .. } => Ok(secret),
-        _ => Ok(String::new()),
-    }
 }
 
 /// Read a saved secret only when its origin binding matches the binding
@@ -528,7 +521,7 @@ async fn vision_probe(resolved: &ResolvedProvider) -> Result<VisionProbeResult, 
         return Ok(VisionProbeResult {
             status: "supported".into(),
             ok: true,
-            message: format!("Vision supported — {who} read the red test image correctly."),
+            message: format!("Vision supported â€” {who} read the red test image correctly."),
         });
     }
     if trimmed.is_empty() {
@@ -542,7 +535,7 @@ async fn vision_probe(resolved: &ResolvedProvider) -> Result<VisionProbeResult, 
         status: "unsupported".into(),
         ok: false,
         message: format!(
-            "Vision not verified — the model answered \"{}\" instead of naming the color red.",
+            "Vision not verified â€” the model answered \"{}\" instead of naming the color red.",
             redactor.snippet(trimmed, 120)
         ),
     })

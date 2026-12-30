@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -8,23 +8,25 @@ import {
   Loader2,
   MousePointer2Icon,
   PaperclipIcon,
+  ScanTextIcon,
 } from "lucide-react";
 import { UseCompletionReturn } from "@/types";
 import { MAX_FILES } from "@/config";
 import { useApp } from "@/contexts";
 import { cn } from "@/lib/utils";
+import { getPlatform } from "@/lib/platform";
 import { PushToTalk } from "./PushToTalk";
 
 type Props = UseCompletionReturn;
 
 // The Ask action row: the Library wing button at the far LEFT (the history
 // wing's twin opens top-left and owns folder picking + the file list), then
-// Push to talk, full-screen Capture, region Selection, and image Attach —
+// Push to talk, full-screen Capture, region Selection, and image Attach â€”
 // with the History button at the far RIGHT (Ask's chat history lives on the
 // dashboard, which opens straight onto the chats page). The old folder
-// dropdown is gone — the wing replaces it.
+// dropdown is gone â€” the wing replaces it.
 //
-// History is gone — it duplicated what the overlay header's conversation
+// History is gone â€” it duplicated what the overlay header's conversation
 // control does. The "Use image" toggle is gone too: captured images land in the
 // composer strip automatically and are sent unless removed there.
 export const ActionRow = (props: Props) => {
@@ -37,6 +39,8 @@ export const ActionRow = (props: Props) => {
     handleFileSelect,
     enableVAD,
     setEnableVAD,
+    runOverlayOcr,
+    isScreenOcrBusy,
   } = props;
 
   const { supportsImages } = useApp();
@@ -126,6 +130,21 @@ export const ActionRow = (props: Props) => {
             {attachedFiles?.length ?? 0}
           </span>
         )}
+      </button>
+      <button
+        type="button"
+        className="hyperly-action"
+        data-testid="ask-ocr-button"
+        disabled={isLoading || isScreenOcrBusy || getPlatform() !== "windows"}
+        onClick={() => void runOverlayOcr()}
+        title="Scan screen text (OCR)"
+      >
+        {isScreenOcrBusy ? (
+          <Loader2 className="h-3 w-3 animate-spin" />
+        ) : (
+          <ScanTextIcon className="h-3 w-3" />
+        )}
+        OCR
       </button>
       <button
         type="button"

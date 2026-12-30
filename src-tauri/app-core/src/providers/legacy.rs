@@ -134,27 +134,6 @@ fn is_secret_variable(name: &str) -> bool {
         || upper.contains("PASSWORD")
 }
 
-/// Replace a literal credential in a secret header with `{{API_KEY}}`,
-/// preserving a scheme prefix such as `Bearer `.
-fn scrub_header_secret(name: &str, value: &str, found: &mut Vec<String>) -> String {
-    if !is_secret_header(name) || value.contains("{{") {
-        return value.to_string();
-    }
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return value.to_string();
-    }
-    if let Some((prefix, rest)) = trimmed.split_once(' ') {
-        let rest = rest.trim();
-        if !rest.is_empty() && !rest.contains(' ') {
-            push_unique(found, rest);
-            return format!("{prefix} {{{{API_KEY}}}}");
-        }
-    }
-    push_unique(found, trimmed);
-    "{{API_KEY}}".to_string()
-}
-
 /// Walk a JSON body and replace literal secret values with `{{API_KEY}}`.
 fn scrub_body_secrets(value: &mut Value, found: &mut Vec<String>) {
     match value {

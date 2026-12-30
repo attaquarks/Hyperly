@@ -1,4 +1,4 @@
-import {
+﻿import {
   AI_PROVIDERS,
   DEFAULT_SYSTEM_PROMPT,
   SPEECH_TO_TEXT_PROVIDERS,
@@ -68,7 +68,7 @@ import {
   CursorType,
   updateCursorType,
 } from "@/lib/storage";
-import { IContextType, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
+import { DEFAULT_OCR_CONFIG, IContextType, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -252,6 +252,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       mode: "auto",
       autoPrompt: "Analyze this screenshot and provide insights",
       enabled: true,
+      ocr: DEFAULT_OCR_CONFIG,
     });
   const setScreenshotConfiguration: typeof setScreenshotConfigurationState = (
     value
@@ -392,13 +393,20 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setSystemPromptState(
       getSetting<string>(SETTINGS_KEYS.SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
     );
-    setScreenshotConfigurationState(
-      getSetting<ScreenshotConfig>(SETTINGS_KEYS.SCREENSHOT_CONFIG, {
+    const storedScreenshot = getSetting<ScreenshotConfig>(
+      SETTINGS_KEYS.SCREENSHOT_CONFIG,
+      {
         mode: "auto",
         autoPrompt: "Analyze this screenshot and provide insights",
         enabled: true,
-      })
+      }
     );
+    setScreenshotConfigurationState({
+      mode: storedScreenshot.mode,
+      autoPrompt: storedScreenshot.autoPrompt,
+      enabled: storedScreenshot.enabled,
+      ocr: { ...DEFAULT_OCR_CONFIG, ...(storedScreenshot.ocr ?? {}) },
+    });
 
     // Load AI/STT providers + selected providers from the Rust provider store.
     // Legacy localStorage providers are imported once before this runs.
@@ -449,7 +457,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       }
 
       // For overlay windows (main, capture-overlay-*, history-wing). An unset
-      // type means the VISIBLE default — coercing a missing setting to
+      // type means the VISIBLE default â€” coercing a missing setting to
       // "invisible" here is what hid the OS cursor inside the overlay and
       // left a stale hidden cursor over the overlay's region after it was
       // hidden (the Win32 cursor shape is only re-set by the next window's
@@ -807,7 +815,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   // The ambient-glass preference: storage only. The overlay shell reads the
-  // context value and flips its CSS surface immediately — no Rust round trip.
+  // context value and flips its CSS surface immediately â€” no Rust round trip.
   const toggleOverlayGlass = async (overlay: boolean) => {
     const newState = updateOverlayGlass(overlay);
     setCustomizable(newState);

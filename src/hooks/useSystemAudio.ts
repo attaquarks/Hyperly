@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+﻿import { useEffect, useState, useCallback, useRef } from "react";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -66,6 +66,7 @@ import {
 import {
   SCREEN_OCR_EVENT,
   appendScreenOcrToListenPrompt,
+  runScreenOcrScan,
   screenOcrErrorMessage,
   type ScreenOcrEventDetail,
 } from "@/lib/screen-ocr";
@@ -87,7 +88,7 @@ const ORPHAN_RESTORE_WINDOW_MS = 24 * 60 * 60 * 1000;
 // preset (when it has one) rides on top of the user's configured prompt.
 const composeListenPrompt = (base: string, mode: ListenMode): string => {
   const preset = LISTEN_MODE_PROMPTS[mode];
-  // D1 Gap 1: every message reaching the model carries its channel label —
+  // D1 Gap 1: every message reaching the model carries its channel label â€”
   // "User: ..." is the person wearing the headset speaking directly to the
   // model, "System: ..." is audio captured from the system/room (someone
   // else talking). The model must answer questions FROM the room without
@@ -95,7 +96,7 @@ const composeListenPrompt = (base: string, mode: ListenMode): string => {
   const legend =
     'Each message - the current one AND every past message in this ' +
     'conversation - is prefixed with its source channel. ' +
-    '"User: ..." is the user speaking directly to you — their words are the ' +
+    '"User: ..." is the user speaking directly to you â€” their words are the ' +
     'request and the context, never a question for you to answer on their behalf. ' +
     '"System: ..." is audio captured from the system/room: someone else ' +
     'talking. In "Auto - On questions" mode, questions in System messages ' +
@@ -128,7 +129,7 @@ export type useSystemAudioType = ReturnType<typeof useSystemAudio>;
 /// The capture engine reads its VAD settings from the spawn payload, not from
 /// `get_vad_config`, so every start has to carry the current config. Reading
 /// storage here instead of closing over React state is what lets a change made
-/// on the Audio Settings page — a separate component tree — reach the engine.
+/// on the Audio Settings page â€” a separate component tree â€” reach the engine.
 const currentSpawnVadConfig = (): VadConfig => ({
   ...readStoredVadConfig(),
   // The engine is always the Rust VAD loop; the stored flag only seeds the
@@ -163,8 +164,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // dispatch (a trip to the model closes the round) and by a fresh Start.
   const roundRef = useRef(1);
   const [listenMode, setListenMode] = useState<ListenMode>("auto");
-  // Ref mirror so the speech-detected listener — whose effect deps don't
-  // include listenMode — always reads the current mode.
+  // Ref mirror so the speech-detected listener â€” whose effect deps don't
+  // include listenMode â€” always reads the current mode.
   const listenModeRef = useRef<ListenMode>("auto");
   // Listening-bar behavior. All three modes run the same VAD capture engine;
   // they differ only in when an utterance reaches the AI: "auto" sends every
@@ -175,20 +176,20 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       getSetting<CaptureBehavior>(SETTINGS_KEYS.CAPTURE_BEHAVIOR, "auto")
   );
   const captureBehaviorRef = useRef<CaptureBehavior>(captureBehavior);
-  // Mirrors `capturing` for callbacks that must not act on a stale closure — a
+  // Mirrors `capturing` for callbacks that must not act on a stale closure â€” a
   // mode switch that read `false` while the engine was live would try to start
   // a second capture and hit "Capture already running".
   const capturingRef = useRef<boolean>(false);
   // Mirrors the `active` option for the same reason `capturingRef` exists: the
   // Space listener is registered once and must not read a stale panel state.
   const panelActiveRef = useRef<boolean>(active);
-  // ROUND MODEL (2026-11-18, user spec): one capture round = Start → Stop,
-  // and its trip to the model carries ONE System block and ONE User block —
+  // ROUND MODEL (2026-11-18, user spec): one capture round = Start â†’ Stop,
+  // and its trip to the model carries ONE System block and ONE User block â€”
   // not one labelled turn per utterance. Pauses never split the block: the
   // room's text keeps accumulating under the same label until Stop. Manual /
-  // "Auto · On questions" hold per channel here; Stop composes the two blocks
+  // "Auto Â· On questions" hold per channel here; Stop composes the two blocks
   // into one dispatch (stopAndSend). Auto still dispatches each room
-  // utterance immediately — that is Auto's contract — but the DISPLAY stays
+  // utterance immediately â€” that is Auto's contract â€” but the DISPLAY stays
   // round-shaped (TranscriptThread renders one block per channel).
   const pendingSystemRef = useRef<string>("");
   const pendingUserRef = useRef<string>("");
@@ -197,12 +198,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const livePartialRef = useRef<string>("");
   // Epoch gate for partial STT results: a partial whose utterance was
   // finalized (or whose session stopped) while its STT was in flight is stale
-  // by construction — the Rust snapshot is a prefix of the audio the final
+  // by construction â€” the Rust snapshot is a prefix of the audio the final
   // came from. Without this gate the stale partial resurfaced after the
   // final cleared it, and the stop path sent the same words to the model a
   // second time (the reported "llm gets same transcription twice").
   const partialTrackerRef = useRef(new PartialTracker());
-  // True from engine start until the stop invoke RESOLVES — not the React
+  // True from engine start until the stop invoke RESOLVES â€” not the React
   // `capturing` state, which flips a render before the engine's flush event
   // arrives. The listeners gate on this so the flush-on-stop utterance can
   // never be dropped by a re-render race.
@@ -224,7 +225,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // The conversation id whose ROW actually exists in the conversations table.
   // transcript_events has a real FK to conversations(id): "New" (and
   // startCapture) generate the id in state while the row is only written by
-  // the debounced save — which skips empty conversations — so without an
+  // the debounced save â€” which skips empty conversations â€” so without an
   // on-demand row every event persist failed with FOREIGN KEY constraint
   // failed and the session's transcript/answers were lost from the log.
   const persistedConversationIdRef = useRef<string | null>(null);
@@ -238,7 +239,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // Mic-confirmed user words waiting for the room's final. When the close mic
   // transcribes text the room is ALSO hearing (the user's own voice in the
   // meeting mix, or the mic simply finalizes first), the mic copy is
-  // suppressed as an echo — and the room's final then dispatched as
+  // suppressed as an echo â€” and the room's final then dispatched as
   // "System: <the user's words>", which is exactly the "no user label" bug.
   // The echo check now records WHAT matched; the system final checks this ref
   // and dispatches those words as "User: ..." instead. Cleared per session.
@@ -251,7 +252,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // OpenAI, AssemblyAI, Gemini, BYOK streaming), independent of whether its
   // WebSocket session is currently open. Streaming providers have no batch
   // endpoint, so the batch system/mic paths are disabled for them even when
-  // the session fails to start — the failure is reported instead.
+  // the session fails to start â€” the failure is reported instead.
   const streamingProviderRef = useRef<boolean>(false);
   const [streamingProviderSelected, setStreamingProviderSelected] =
     useState<boolean>(false);
@@ -262,15 +263,15 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const systemStreamAssemblerRef = useRef(new StreamUtteranceAssembler());
   const systemStreamFlushTimerRef = useRef<number | null>(null);
   const systemSilenceGateRef = useRef(new TurnSilenceGate(TURN_HANGOVER_MS));
-  // React-state mirror so the Listen room can SHOW the streaming state —
+  // React-state mirror so the Listen room can SHOW the streaming state â€”
   // the user must be able to see that the WebSocket path is live.
   const [sttStreaming, setSttStreaming] = useState<boolean>(false);
   // LIVE MIC STREAMING: an INDEPENDENT microphone WebSocket fed with post-AEC
-  // frames (Option A — only while GTCRN is confirmed active). While it is
+  // frames (Option A â€” only while GTCRN is confirmed active). While it is
   // live the batch mic hop is skipped; when GTCRN or the websocket fails the
   // streaming error is reported and NO batch upload is attempted (streaming
   // providers have no batch endpoint). `micProvisional` is the echo-stripped
-  // interim text shown as provisional UI — never dispatched.
+  // interim text shown as provisional UI â€” never dispatched.
   const micStreamingActiveRef = useRef(false);
   const [micProvisional, setMicProvisional] = useState("");
   const micProvisionalRef = useRef("");
@@ -293,7 +294,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // LLM is never called until the user's Stop click.
   const micSilenceGateRef = useRef(new TurnSilenceGate(TURN_HANGOVER_MS));
   // STALE-EVENT GUARD: a mic event already sitting in the Tauri queue when a
-  // session tears down must not update the NEXT session (stop → start
+  // session tears down must not update the NEXT session (stop â†’ start
   // mid-flight). Teardown stamps a short ignore window; the mic handlers
   // check it alongside the active flag.
   const micIgnoreEventsUntilRef = useRef(0);
@@ -331,7 +332,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       const backendCapturing = await invoke<boolean>("get_capture_status");
       if (backendCapturing) {
         console.warn(
-          "[listen] UI is stopped but backend capture is still active — releasing stale capture"
+          "[listen] UI is stopped but backend capture is still active â€” releasing stale capture"
         );
         await stopReferenceTap();
         await invoke<string>("stop_system_audio_capture");
@@ -374,7 +375,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     knowledgeFileRef.current = knowledgeFile;
   }, [knowledgeFile]);
   const sessionStartRef = useRef<number>(Date.now());
-  // Screenshots captured via the listen panel — attached to the next AI call when manual stop fires.
+  // Screenshots captured via the listen panel â€” attached to the next AI call when manual stop fires.
   // D11: an ARRAY, mirroring the Ask panel's attached-files behaviour: each
   // capture appends, so taking a second screenshot no longer replaces the
   // first. The whole batch rides on the next call and is cleared after it.
@@ -389,6 +390,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // no OCR-only store/persistence).
   const [pendingScreenOcr, setPendingScreenOcr] = useState<string | null>(null);
   const pendingScreenOcrRef = useRef<string | null>(null);
+  const [isScreenOcrBusy, setIsScreenOcrBusy] = useState(false);
   useEffect(() => {
     pendingScreenOcrRef.current = pendingScreenOcr;
   }, [pendingScreenOcr]);
@@ -412,6 +414,31 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     return () => window.removeEventListener(SCREEN_OCR_EVENT, onScreenOcr);
   }, []);
 
+  // Overlay OCR button in the Listen start bar (next to Capture / Selection /
+  // Attach): run the configured OCR capture mode and route the text through
+  // the same pending .txt attachment path the OCR event listener uses.
+  const runOverlayOcr = useCallback(async () => {
+    if (isScreenOcrBusy) return;
+    const ocrConfig = screenshotConfigurationRef.current?.ocr ?? {
+      captureMode: "full" as const,
+      mode: "manual" as const,
+      autoPrompt: "Analyze this from screen",
+    };
+    setIsScreenOcrBusy(true);
+    try {
+      const text = await runScreenOcrScan(ocrConfig.captureMode);
+      window.dispatchEvent(
+        new CustomEvent<ScreenOcrEventDetail>(SCREEN_OCR_EVENT, {
+          detail: { mode: "listen", text },
+        })
+      );
+    } catch (error) {
+      setError(screenOcrErrorMessage(error));
+    } finally {
+      setIsScreenOcrBusy(false);
+    }
+  }, [isScreenOcrBusy, setError]);
+
   // Monotonic counter for transcript segment ids. `Date.now()` collides when a
   // partial and a final land in the same millisecond, which produced duplicate
   // React keys; a counter can never repeat.
@@ -423,8 +450,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const [userMicPartial, setUserMicPartial] = useState<string>("");
   // Listen's "Mic + system audio" toggle. Off by default: system audio alone is
   // the mode that needs no browser microphone at all, and turning the mic on is
-  // a deliberate choice. The two sources are captured and labelled separately —
-  // system audio as "Speaker", the browser mic as "User" — so this adds a
+  // a deliberate choice. The two sources are captured and labelled separately â€”
+  // system audio as "Speaker", the browser mic as "User" â€” so this adds a
   // stream, it never merges one. Persisted so the choice survives a restart.
   const [micWithSystem, setMicWithSystemState] = useState<boolean>(() =>
     getSetting<boolean>(SETTINGS_KEYS.MIC_WITH_SYSTEM, false)
@@ -470,7 +497,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     allAiProviders,
     systemPrompt,
     selectedAudioDevices,
+    screenshotConfiguration,
   } = useApp();
+  const screenshotConfigurationRef = useRef(screenshotConfiguration);
+  useEffect(() => {
+    screenshotConfigurationRef.current = screenshotConfiguration;
+  }, [screenshotConfiguration]);
   /**
    * One in-flight AI turn per session (Phase 4 R6, issue #19). The gate owns the
    * AbortController, so the signal that reaches `fetchAIResponse` is exactly the
@@ -510,7 +542,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
    * The conversation row must exist before any transcript_events row can
    * reference it (real FK). The debounced save skips empty conversations, so
    * a session started via "New" ran its whole life with the id set but the
-   * row absent — every event persist failed with FOREIGN KEY constraint
+   * row absent â€” every event persist failed with FOREIGN KEY constraint
    * failed. This creates the row on demand (title from the first text; the
    * debounced save upserts the full conversation afterwards).
    */
@@ -535,8 +567,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // retired and no longer read or written).
   useEffect(() => {
     // Load VAD config. `readStoredVadConfig` merges what is stored over the
-    // defaults, so a config written before a field existed — everyone
-    // upgrading past `peak_threshold` becoming `voice_sensitivity` — cannot
+    // defaults, so a config written before a field existed â€” everyone
+    // upgrading past `peak_threshold` becoming `voice_sensitivity` â€” cannot
     // load with that field undefined and bind a slider to NaN.
     setVadConfig(readStoredVadConfig());
 
@@ -552,7 +584,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     // Nothing else sets the capture behavior: the dropdown is its only author,
     // and the state initializer above has already read what it stored. Deriving
     // a mode from the legacy `vad_config.enabled` flag used to drop anyone with
-    // an old `enabled: false` into Manual without them ever choosing it — the
+    // an old `enabled: false` into Manual without them ever choosing it â€” the
     // bar showed Auto while every utterance was held.
   }, []);
 
@@ -570,7 +602,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   // Phase 4 R5: the Listen capture is one of the two capture owners, and it owns
   // the token for exactly as long as it captures. `take` (not `request`) because
-  // the product rule is explicit — a starting system-audio capture pauses the Ask
+  // the product rule is explicit â€” a starting system-audio capture pauses the Ask
   // mic, so a mic that is still holding on must not be able to refuse it. The
   // release is identity-checked, so a stale token can never free a later owner,
   // and it runs on both edges: the capture ending, and this hook unmounting.
@@ -580,7 +612,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       systemTokenRef.current = captureOwnership.take("system");
       return;
     }
-    // [D4] INSTRUMENTATION (temporary, kept deliberately — see PR): point (a)
+    // [D4] INSTRUMENTATION (temporary, kept deliberately â€” see PR): point (a)
     // the moment a Listen capture stops. Logs the released token id and the
     // owner/token left behind, for reading a Listen->Ask cycle.
     const released = systemTokenRef.current;
@@ -775,7 +807,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   /**
    * Echo-strip + display for one mic transcript segment. Returns the KEPT
    * text ("" when the whole segment was echo). Shared by the batch utterance
-   * path and the WS final assembler — one echo-protection implementation,
+   * path and the WS final assembler â€” one echo-protection implementation,
    * never a second pipeline.
    */
   const ingestMicTranscript = (transcript: string): string => {
@@ -955,7 +987,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   /**
    * Open the system + microphone streaming sessions for the selected provider.
    * Streaming providers are streaming-only: a missing config or a failed
-   * session is REPORTED as an error — there is no batch fallback. Groq and
+   * session is REPORTED as an error â€” there is no batch fallback. Groq and
    * custom batch providers resolve no stream config and keep the batch path.
    */
   const configureStreamingSessions = async (): Promise<void> => {
@@ -1091,7 +1123,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // The close mic may have already proven these words are the USER's (see
       // micConfirmedRef): the echo suppression dropped the mic copy, so the
       // label has to flip here or the model reads the user's own words as the
-      // room. Only the finalized utterance itself is retagged — an accumulated
+      // room. Only the finalized utterance itself is retagged â€” an accumulated
       // Manual blob stays channel-truth, because one label cannot cover mixed
       // speakers.
       const confirmed = micConfirmedRef.current;
@@ -1106,7 +1138,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
       // One call decides the outcome for every mode - send now, hold, or apply a
       // stop pressed while this utterance was transcribing - so Auto cannot
-      // drift into the Manual/Questions path. D1: the room path — only
+      // drift into the Manual/Questions path. D1: the room path â€” only
       // `source === "system"` utterances may trigger the AI.
       const plan = planUtterance(
         captureBehaviorRef.current,
@@ -1121,7 +1153,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
       if (plan.kind === "hold") {
         // A final that lands after the capture ended cannot wait for a stop
-        // that already happened — that is the stop-during-flight race where
+        // that already happened â€” that is the stop-during-flight race where
         // the engine's flushed utterance (or a late block) finalizes after
         // the deferred stop sent. Flush the held text now, or it strands
         // unsent until the next session. The composite carries the User
@@ -1151,7 +1183,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
       // The stored messages go to the boundary as-is; it orders them once (R6).
       // D1 Gap 1: the room's words reach the model labelled `System: ...`,
-      // never bare — `modelInput` is prompt-only, the stored message stays
+      // never bare â€” `modelInput` is prompt-only, the stored message stays
       // the plain transcript (R8).
       await processWithAI(
         plan.text,
@@ -1328,7 +1360,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // block was dead-lettered after retries (its audio is preserved in
           // the dead-letter store, but no text will ever land) or a stop was
           // requested with nothing left in flight. Whatever held text remains
-          // must go out now — the session is over.
+          // must go out now â€” the session is over.
           if (stopRequestedRef.current) {
             stopRequestedRef.current = false;
             stopDeferredForSttRef.current = false;
@@ -1366,7 +1398,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // listener pair on the webview event bus FOREVER: React StrictMode
   // guarantees one leak per mount in dev, and every navigation remount adds
   // another. The room then processed each speech-detected event once per
-  // leaked copy — the same utterance transcribed and sent to the model two,
+  // leaked copy â€” the same utterance transcribed and sent to the model two,
   // three, N times (the reported duplicate/triplicate prompts, in one merged
   // payload in Manual and as separate prompts in Auto). The leaked partial
   // handlers also multiplied STT load until main-thread jank starved the AEC
@@ -1391,7 +1423,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             // the batch audio round trip would duplicate them.
             if (streamingActiveRef.current) return;
             // Streaming-only provider with a failed/inactive session: no batch
-            // fallback — the failure is reported, never uploaded.
+            // fallback â€” the failure is reported, never uploaded.
             if (streamingProviderRef.current) return;
             const base64Audio = event.payload as string;
             try {
@@ -1460,7 +1492,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
         const speechUnlisten = await listen("speech-detected", async (event) => {
           if (disposed) return;
-          // Engine lifetime, not React state — see the partial listener.
+          // Engine lifetime, not React state â€” see the partial listener.
           if (!engineActiveRef.current) {
             return;
           }
@@ -1471,7 +1503,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // must never send on its own.
           if (streamingActiveRef.current) return;
           // Streaming-only provider with a failed/inactive session: no batch
-          // fallback — the failure is reported, never uploaded.
+          // fallback â€” the failure is reported, never uploaded.
           if (streamingProviderRef.current) return;
           // Multiplicity probe: if a listener leak ever regresses, this logs
           // once per leaked copy per event and the count is visible directly.
@@ -1522,7 +1554,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         // once per capture loop exit (after any flush-on-stop utterance was
         // emitted). If a stop is still pending and no flushed utterance was
         // seen, the held text goes out IMMEDIATELY instead of waiting out the
-        // 600 ms fallback timer — the timer below stays only as a backstop
+        // 600 ms fallback timer â€” the timer below stays only as a backstop
         // for a backend that never emits the event.
         const stopAckUnlisten = await listen("capture-stopped", () => {
           if (disposed) return;
@@ -1533,7 +1565,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           ) {
             stopRequestedRef.current = false;
             stopDeferredForSttRef.current = false;
-            // Round model: flush BOTH channels' held text — stopAndSend
+            // Round model: flush BOTH channels' held text â€” stopAndSend
             // composes the one System block + one User block trip.
             const held = pendingSystemRef.current;
             pendingSystemRef.current = "";
@@ -1545,7 +1577,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           // running" against a capture the UI no longer shows.
           if (capturingRef.current && !stopRequestedRef.current) {
             console.warn(
-              "[listen] backend capture stopped while UI was capturing — syncing stopped state"
+              "[listen] backend capture stopped while UI was capturing â€” syncing stopped state"
             );
             capturingRef.current = false;
             setCapturing(false);
@@ -1569,8 +1601,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
         // Tier 2 streaming STT: the Rust WebSocket session reports its
         // lifecycle, and its TEXT transcripts feed the exact same paths the
-        // batch results use — partials through the epoch tracker, finals
-        // through applyTranscription — with NO audio upload or fetchSTT.
+        // batch results use â€” partials through the epoch tracker, finals
+        // through applyTranscription â€” with NO audio upload or fetchSTT.
         const statusUnlisten = await listen<{
           active: boolean;
           channel?: string;
@@ -1580,7 +1612,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           const channel = event.payload.channel ?? "system";
           if (channel === "microphone") {
             // The mic channel has its own lifecycle and must NEVER touch the
-            // system stream. On failure the real reason is reported — there is
+            // system stream. On failure the real reason is reported â€” there is
             // no batch fallback for a streaming provider.
             if (!event.payload.active && micStreamingActiveRef.current) {
               console.warn(
@@ -1602,7 +1634,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           streamingActiveRef.current = event.payload.active;
           setSttStreaming(event.payload.active);
           if (event.payload.active) {
-            console.info("[listen] streaming STT active — live words incoming");
+            console.info("[listen] streaming STT active â€” live words incoming");
           } else if (wasActive) {
             // The system stream session ended (stop or failure): drop its
             // pending assembler and timer so a stale utterance can never
@@ -1630,7 +1662,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             if (disposed) return;
             const text = event.payload.text.trim();
             if (!text) return;
-            // MIC INTERIMS: provisional UI ONLY — echo-stripped for display,
+            // MIC INTERIMS: provisional UI ONLY â€” echo-stripped for display,
             // never accumulated into the utterance, never dispatched.
             if ((event.payload.channel ?? "system") === "microphone") {
               if (!micStreamEventAllowed()) return;
@@ -1655,7 +1687,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
             const finalText = event.payload.text.trim();
             if (!finalText) return;
             // MIC FINALS: one Deepgram utterance may produce several
-            // cumulative segments — they assemble here and flush EXACTLY
+            // cumulative segments â€” they assemble here and flush EXACTLY
             // ONCE (vad utterance end, or the quiet window below). The
             // flushed text goes through the normal mic pipeline unchanged.
             if ((event.payload.channel ?? "system") === "microphone") {
@@ -1704,7 +1736,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         if (cancelled || orphans.length === 0) return;
         // D1b: the thread is speech only. `ai_response` events stay persisted
         // (the conversation list is a projection of the event log), but they
-        // must never enter the rendered transcript — and recovery is bounded
+        // must never enter the rendered transcript â€” and recovery is bounded
         // to the interrupted session, so orphans older than the restore
         // window stay in the store (until the 90-day prune) instead of
         // replaying into every reopen.
@@ -1771,7 +1803,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     pushUserSegment(action);
 
     // System prompt is the SINGLE context source the dashboard controls
-    // (the legacy SYSTEM_AUDIO_CONTEXT override is retired — see the other
+    // (the legacy SYSTEM_AUDIO_CONTEXT override is retired â€” see the other
     // Listen prompt sites).
     const baseSystemPrompt = systemPrompt || DEFAULT_SYSTEM_PROMPT;
     const effectiveSystemPrompt = composeListenPrompt(baseSystemPrompt, listenMode);
@@ -1787,7 +1819,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         const userMessage = {
           id: generateMessageId("user", timestamp),
           role: "user" as const,
-          // The quick action is a typed user action — the stored message
+          // The quick action is a typed user action â€” the stored message
           // carries the User label like every other Listen turn.
           content: modelSourceTag("microphone", lastTranscription),
           timestamp,
@@ -1807,8 +1839,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     // The stored messages go to the boundary as-is; it orders them once (R6).
     // D1 Gap 1: the quick action is a TYPED user action, not room audio, so it
     // is labelled `User: ...`. That matches what the transcript row already
-    // shows — `pushUserSegment` stores typed input with `source: "microphone"`
-    // one screen above — so the model and the thread now agree. It was sent
+    // shows â€” `pushUserSegment` stores typed input with `source: "microphone"`
+    // one screen above â€” so the model and the thread now agree. It was sent
     // bare here, which let the model read a clicked chip as unattributed
     // speech.
     await processWithAI(
@@ -1821,7 +1853,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   };
 
   // After each answer, ask the provider for a few conversation-specific
-  // follow-ups. Failures are silent — the four fixed chips always remain.
+  // follow-ups. Failures are silent â€” the four fixed chips always remain.
   const generateFollowUps = useCallback(
     async (userText: string, assistantText: string, signal?: AbortSignal) => {
       if (!selectedAIProvider.provider) return;
@@ -1847,7 +1879,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         }
         const suggestions = out
           .split("\n")
-          .map((line) => line.replace(/^[-*•\d.)\s]+/, "").trim())
+          .map((line) => line.replace(/^[-*â€¢\d.)\s]+/, "").trim())
           .filter((line) => line.length > 0 && line.length <= 60)
           .slice(0, 3);
         setSuggestedFollowUps(suggestions);
@@ -1875,7 +1907,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
        * (2026-11-18, user instruction "make sure llm gets the user and system
        * labels right every time"): the stored conversation message now carries
        * the channel label, because the model reads PRIOR turns as history and
-       * unlabelled history collapsed both channels into one speaker — the
+       * unlabelled history collapsed both channels into one speaker â€” the
        * exact "no user label" report. R8's prompt-only rule survives for what
        * it was protecting: the transcript EVENTS store (kind=final rows) keeps
        * its own channel-truth source column and never sees the tag.
@@ -1883,7 +1915,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       source: TranscriptSource = "system",
       /**
        * Verbatim stored content for composite turns (the round trip carries a
-       * labelled System block AND a labelled User block — `modelSourceTag`
+       * labelled System block AND a labelled User block â€” `modelSourceTag`
        * only prefixes one channel, so the composite brings its own labels).
        */
       storedContent?: string
@@ -1920,7 +1952,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
         }
 
         // Capture the current pending screenshots (if any) and clear them so they are
-        // only attached to the next call. D11: the whole accumulated batch goes —
+        // only attached to the next call. D11: the whole accumulated batch goes â€”
         // Ask sends every attached file, and Listen now does the same.
         const screenshotsForThisCall = pendingScreenshotsRef.current;
         pendingScreenshotsRef.current = [];
@@ -2052,8 +2084,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
 
   // Stop the capture engine without tearing the session down, then send what
   // was collected. Used by the spacebar / Stop button in Manual and
-  // "Auto · On questions", and by the deferred in-flight stop. It never closes
-  // the popover and never clears the conversation — that full teardown is
+  // "Auto Â· On questions", and by the deferred in-flight stop. It never closes
+  // the popover and never clears the conversation â€” that full teardown is
   // `stopCapture`, which belongs to Auto's Stop button.
   const stopAndSend = useCallback(
     async (text: string, source: TranscriptSource) => {
@@ -2066,8 +2098,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       }
       resetSystemStreamState();
       // Round model: the triggering utterance folds into ITS channel's
-      // accumulator, and ONE trip carries both blocks — `System: <room>` and
-      // `User: <user>` — however long the pause between them was. A block is
+      // accumulator, and ONE trip carries both blocks â€” `System: <room>` and
+      // `User: <user>` â€” however long the pause between them was. A block is
       // omitted when its channel said nothing this round.
       if (source === "system") {
         pendingSystemRef.current = pendingSystemRef.current
@@ -2079,7 +2111,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           : text.trim();
       }
       // Streaming mode: the WS teardown at engine-stop means the provider's
-      // final for the unfinalized tail will never arrive — fold the live
+      // final for the unfinalized tail will never arrive â€” fold the live
       // tail (room audio) into the system block instead of losing it.
       if (streamingActiveRef.current) {
         const tail = partialTrackerRef.current.current().trim();
@@ -2094,7 +2126,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       pendingSystemRef.current = "";
       pendingUserRef.current = "";
       if (!systemText && !userText) {
-        // Nothing was said in this round — still stop the engine cleanly.
+        // Nothing was said in this round â€” still stop the engine cleanly.
         await stopReferenceTap();
         try {
           await invoke<string>("stop_system_audio_capture");
@@ -2157,7 +2189,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       );
 
       // ROUND MODEL: one trip carries both blocks, each with its own channel
-      // label — never one label for a mixed blob. The stored message is the
+      // label â€” never one label for a mixed blob. The stored message is the
       // same composite (verbatim), so the model's history keeps the identity
       // of both channels for every later turn.
       await processWithAI(
@@ -2179,7 +2211,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   //
   // This used to be `pushUserSegment` on its own, which only appended the label
   // to the transcript. The mic audio was captured, transcribed and displayed,
-  // but never reached the model — and because the transcript is React state that
+  // but never reached the model â€” and because the transcript is React state that
   // is not persisted, the words vanished when capture stopped.
   //
   // Declared after `processWithAI` and `stopAndSend` on purpose: the dependency
@@ -2191,8 +2223,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       if (!transcript) return;
 
       // SUB-SEGMENT ECHO CANCELLATION (user spec): the mic always hears some
-      // room audio, so its transcript is stripped against the room's words —
-      // finals AND the live partial — BEFORE anything is displayed. The
+      // room audio, so its transcript is stripped against the room's words â€”
+      // finals AND the live partial â€” BEFORE anything is displayed. The
       // shared `ingestMicTranscript` is the ONE implementation (the WS final
       // path uses it too), preserving casing and recording the mic-confirm
       // retag when the match was the room's live partial.
@@ -2200,8 +2232,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       if (!kept) return;
 
       // D1 Gap 2: the microphone path. Passing `source: "microphone"` is
-      // what keeps "Auto · On questions" from answering the user's own
-      // words — the gate holds every mic utterance regardless of shape.
+      // what keeps "Auto Â· On questions" from answering the user's own
+      // words â€” the gate holds every mic utterance regardless of shape.
       const plan = planUtterance(
         captureBehaviorRef.current,
         kept,
@@ -2352,7 +2384,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // Start the VAD engine inside a session that is already on screen: no
   // conversation reset, no transcript wipe, no stop-then-start. Called only
   // from explicit gestures: the Start button, the spacebar in Manual /
-  // "Auto · On questions", and the global hotkey.
+  // "Auto Â· On questions", and the global hotkey.
   const startSessionCapture = useCallback(async () => {
     if (startingRef.current || capturingRef.current) return;
     startingRef.current = true;
@@ -2372,7 +2404,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       livePartialRef.current = "";
       resetSystemStreamState();
       sessionStartRef.current = Date.now();
-      // ROUND BOUNDARY: Stop → Start begins a new round. The previous turn's
+      // ROUND BOUNDARY: Stop â†’ Start begins a new round. The previous turn's
       // blocks stay on screen (frozen); everything captured from here stacks
       // into the next pair.
       roundRef.current += 1;
@@ -2478,12 +2510,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     }
   }, [stopReferenceTap]);
 
-  // Spacebar / Stop in Manual and "Auto · On questions".
+  // Spacebar / Stop in Manual and "Auto Â· On questions".
   //
   // The engine now FLUSHES an in-flight utterance when it is stopped (the
   // Rust VAD emits the buffered speech as a final instead of dropping it),
   // so the stop sequence is: freeze partials, request the stop, stop the
-  // engine, and let the flushed final ride the normal queue — the deferred
+  // engine, and let the flushed final ride the normal queue â€” the deferred
   // stop policy sends held text + flushed text exactly once. The fallback
   // covers the case where the VAD was NOT mid-utterance: no flush will ever
   // arrive, so the held text is sent directly instead of stranding.
@@ -2526,7 +2558,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       // Stop the engine IMMEDIATELY in both cases. When a final is mid-STT we
       // still release the backend capture here; the deferred send waits for
       // that final (stopDeferredForSttRef) instead of leaving the backend
-      // capturing while the UI already shows stopped — the old desync that
+      // capturing while the UI already shows stopped â€” the old desync that
       // made the next Start fail with "Capture already running".
       await stopReferenceTap();
       try {
@@ -2582,7 +2614,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     }
   }, [startCapture]);
 
-  // The panel is always expanded, so "popover open" is only a UI hint now —
+  // The panel is always expanded, so "popover open" is only a UI hint now â€”
   // it drives the answer/error sections, never the window geometry. The
   // auto-resize that used to live here is gone: the footer's size presets are
   // the single authority over window size.
@@ -2593,7 +2625,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   }, [capturing, setupRequired, isAIProcessing, lastAIResponse, error]);
 
   // The global hotkey is the same Start/Stop toggle as the button and the
-  // spacebar — the non-wiping start and the stop-and-send — so the hotkey no
+  // spacebar â€” the non-wiping start and the stop-and-send â€” so the hotkey no
   // longer throws away the conversation on screen. The full reset stays behind
   // the separately labelled "New" button. Reading `capturingRef` instead of
   // the closed-over `capturing` is what keeps a start from being unreachable
@@ -2659,7 +2691,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     setIsAIProcessing(false);
     setIsPopoverOpen(false);
     setLivePartial("");    setSuggestedFollowUps([]);
-    // D1b: a new conversation starts from an empty thread — the same wipe
+    // D1b: a new conversation starts from an empty thread â€” the same wipe
     // `startCapture` performs. Without this the previous transcript stayed on
     // screen behind the new conversation.
     setTranscriptSegments([]);
@@ -2698,7 +2730,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   const updateVadConfiguration = useCallback(async (config: VadConfig) => {
     try {
       setVadConfig(config);
-      // Writes the Rust settings store and the Rust engine together — see the
+      // Writes the Rust settings store and the Rust engine together â€” see the
       // module for why both are needed.
       await persistVadConfig(config);
     } catch (error) {
@@ -2709,8 +2741,8 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // The listening bar's three-way mode. The capture engine is deliberately
   // never touched here: a session that is already capturing keeps capturing,
   // uninterrupted, and the mode only changes how its utterances reach the AI.
-  // Whether Auto should be listening is decided in one place — the autostart
-  // effect below — so an idle switch into Auto is not a special case.
+  // Whether Auto should be listening is decided in one place â€” the autostart
+  // effect below â€” so an idle switch into Auto is not a special case.
   const setCaptureBehavior = useCallback(
     (behavior: CaptureBehavior) => {
       setCaptureBehaviorState(behavior);
@@ -2723,7 +2755,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
   // Capture never starts on its own (Phase 4 R7, owner decision 2026-09-30,
   // issue #12). This used to be an Auto-mode autostart effect; the owner chose
   // the explicit model, so Listen runs only from the Start button, the
-  // spacebar (Manual / "Auto · On questions"), the global hotkey, or
+  // spacebar (Manual / "Auto Â· On questions"), the global hotkey, or
   // push-to-talk. `scripts/mic-consent-check.ts` fails if an autostart effect
   // returns here.
 
@@ -2753,11 +2785,11 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPopoverOpen]);
 
-  // Spacebar owns capture start/stop in Manual and "Auto · On questions".
+  // Spacebar owns capture start/stop in Manual and "Auto Â· On questions".
   //
-  // Registered in the capture phase on purpose: a focused button — the mode
+  // Registered in the capture phase on purpose: a focused button â€” the mode
   // trigger in the listening bar, the history button, the quick-action chips,
-  // the size and hide controls — activates on Space natively, and no bubble
+  // the size and hide controls â€” activates on Space natively, and no bubble
   // phase React handler can pre-empt that. Swallowing the key here stops it
   // doubling as a click without taking any of those controls out of the tab
   // order. Typing is untouched: text fields return before the event is
@@ -2835,7 +2867,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
       },
       onAecActiveChange: (active: boolean) => {
         if (active) {
-          // GTCRN confirmed healthy again (e.g. the next mic session) —
+          // GTCRN confirmed healthy again (e.g. the next mic session) â€”
           // resume streaming if the mic is on and a provider supports it.
           if (
             micWithSystemRef.current &&
@@ -2846,7 +2878,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
           }
         } else if (micStreamingActiveRef.current) {
           // OPTION A: GTCRN is gone. Suspend the mic stream; do not upload the
-          // utterance anywhere else — streaming providers have no batch path.
+          // utterance anywhere else â€” streaming providers have no batch path.
           console.warn("[listen] GTCRN inactive; suspending mic streaming");
           teardownMicStream();
         }
@@ -2883,7 +2915,7 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     updateVadConfiguration,
     // Continuous recording
     manualStopAndSend,
-    // Screenshot captured in the listen panel — sent with the next AI call
+    // Screenshot captured in the listen panel â€” sent with the next AI call
     pendingScreenshots,
     setPendingScreenshots,
     // Live running transcript shown while audio is still being captured
@@ -2891,12 +2923,12 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     transcriptSegments,
     listenMode,
     setListenMode: setListenModeValue,
-    // Listening-bar behavior (Auto / Manual / Auto · On questions)
+    // Listening-bar behavior (Auto / Manual / Auto Â· On questions)
     captureBehavior,
     setCaptureBehavior,
     // AI-generated follow-ups for the latest answer
     suggestedFollowUps,
-    // Library knowledge (folder → file → prompt context)
+    // Library knowledge (folder â†’ file â†’ prompt context)
     knowledgeFolderName,
     knowledgeFolderFiles,
     knowledgeFile,
@@ -2914,11 +2946,16 @@ export function useSystemAudio({ active = true }: { active?: boolean } = {}) {
     // ListenUserMic writes these; the transcript thread only reads the partial.
     userMicPartial,
     setUserMicPartial,
-    // Listen's "Mic + system audio" toggle — see the state declaration.
+    // Listen's "Mic + system audio" toggle â€” see the state declaration.
     micWithSystem,
     setMicWithSystem,
     setError,
     // Scroll area ref for keyboard navigation
     scrollAreaRef,
+    // OCR text attached as screen_ocr.txt - sent with the next AI call
+    ocrPendingText: pendingScreenOcr,
+    setOcrPendingText: setPendingScreenOcr,
+    runOverlayOcr,
+    isScreenOcrBusy,
   };
 }

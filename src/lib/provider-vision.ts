@@ -22,8 +22,9 @@ export const providerModelValue = (
 
 /**
  * Resolve whether the selected provider/model accepts image input:
- *   1. an explicit provider-level capability (custom/provider records),
- *   2. a saved per-model override from the dashboard vision check,
+ *   1. a saved per-model override from the dashboard vision check (an actual
+ *      probe result for this provider+model beats a stale capability flag),
+ *   2. an explicit provider-level capability (custom/provider records),
  *   3. the request template's `{{IMAGE}}` slot.
  */
 export const resolveProviderVisionSupport = (
@@ -32,15 +33,15 @@ export const resolveProviderVisionSupport = (
   overrides: VisionOverrides = {}
 ): boolean => {
   if (!provider) return true;
-  if (typeof provider.supportsImages === "boolean") {
-    return provider.supportsImages;
-  }
   if (provider.id) {
     const key = visionOverrideKey(
       provider.id,
       providerModelValue(provider, variables)
     );
     if (typeof overrides[key] === "boolean") return overrides[key];
+  }
+  if (typeof provider.supportsImages === "boolean") {
+    return provider.supportsImages;
   }
   return provider.curl?.includes("{{IMAGE}}") ?? false;
 };

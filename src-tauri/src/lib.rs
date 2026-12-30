@@ -478,6 +478,7 @@ pub fn run() {
             external_url::open_external_url,
             capture::capture_to_base64,
             ocr_commands::ocr_scan_screen,
+            ocr_commands::ocr_scan_image,
             capture::start_screen_capture,
             capture::capture_selected_area,
             capture::close_overlay_window,

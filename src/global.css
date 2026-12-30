@@ -1220,6 +1220,20 @@ html:not(.dark) .hyperly-wing-bubble {
   color: var(--hyperly-text-muted);
 }
 
+/* Non-image attachments (e.g. the screen_ocr.txt from the OCR button). */
+.hyperly-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--hyperly-line);
+  border-radius: 6px;
+  font-size: 10px;
+  color: var(--hyperly-text);
+  background: rgb(from var(--hyperly-surface) r g b / 0.6);
+}
+
 .hyperly-followup-input {
   height: 22px;
   padding: 0 8px;
@@ -1664,4 +1678,11 @@ html:not(.dark) .hyperly-aurora::before {
   color: var(--hyperly-live);
   font-style: italic;
   opacity: 0.85;
+}
+
+/* Hide the WebView2/Edge-native password reveal ("eye") and clear buttons so
+   only our own ApiKeyInput eye/copy controls render inside password inputs. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
 }

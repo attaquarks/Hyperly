@@ -38,12 +38,29 @@ export interface CustomProvider {
 }
 
 export type ScreenshotMode = "auto" | "manual";
+export type OcrCaptureMode = "full" | "selection";
+
+// Screen OCR configuration (persisted inside screenshot_config.ocr; the Rust
+// settings validator only validates known screenshot_config fields and ignores
+// unknown nested ones, so no separate settings key/migration is needed).
+export interface OcrConfig {
+  captureMode: OcrCaptureMode;
+  mode: ScreenshotMode;
+  autoPrompt: string;
+}
+
+export const DEFAULT_OCR_CONFIG: OcrConfig = {
+  captureMode: "full",
+  mode: "manual",
+  autoPrompt: "Analyze this from screen",
+};
 
 // Screenshot configuration types
 export interface ScreenshotConfig {
   mode: ScreenshotMode;
   autoPrompt: string;
   enabled: boolean;
+  ocr?: OcrConfig;
 }
 
 // Speech-to-Text provider types

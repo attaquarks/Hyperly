@@ -1,4 +1,4 @@
-//! Thin Tauri command adapters over `hyperly_core::db`.
+﻿//! Thin Tauri command adapters over `hyperly_core::db`.
 //!
 //! Every command borrows the pool tauri-plugin-sql already opened for
 //! `sqlite:hyperly.db` (never a second connection), then delegates to the
@@ -9,7 +9,6 @@ use hyperly_core::db::settings::{
     self, LegacyImportReport as SettingsLegacyImportReport, LegacyStateImport, SettingsSnapshot,
 };
 use hyperly_core::providers::legacy::{self, LegacyAiImport, LegacyAiReport};
-use hyperly_core::secrets::{Clipboard, KeyringSecretStore};
 
 use hyperly_core::db::{
     self, AddDeadLetterInput, AddTranscriptEventInput, Conversation, DeadLetterAudio,

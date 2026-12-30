@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Config-time conversion between legacy `curl` strings and the structured
  * Rust `ProviderTemplate` used by the provider store / AI gateway.
  *
@@ -281,6 +281,21 @@ export const templateFromCurl = (
       body = parsed.data as JsonValue;
     }
   }
+  // Older `curlFromTemplate` output emitted `-d "{\"model\":...}"` (a
+  // JSON-encoded string in double quotes). `@bany/curl-to-json` mis-parses
+  // that into an object with a single key (the escaped JSON) whose value is
+  // undefined/empty — recover the real body straight from the raw curl so a
+  // re-save never persists `{}` and breaks the provider.
+  const brokenBodyShape =
+    body !== null &&
+    typeof body === "object" &&
+    !Array.isArray(body) &&
+    Object.keys(body).length === 1 &&
+    (Object.values(body as Record<string, unknown>)[0] === undefined ||
+      Object.values(body as Record<string, unknown>)[0] === "");
+  if (brokenBodyShape) {
+    body = recoverEscapedDoubleQuotedBody(curl) ?? body;
+  }
   if (options.scrubSecrets && body) {
     if (typeof body === "string") {
       body = scrubRawBodySecrets(body, tokens);
@@ -302,6 +317,26 @@ export const templateFromCurl = (
   };
 };
 
+/**
+ * Recover a JSON body written as a double-quoted shell string with escaped
+ * quotes (`-d "{\"model\":\"x\"}"`), the shape older `curlFromTemplate`
+ * produced. `@bany/curl-to-json` parses that into an empty object; parsing the
+ * raw quoted literal ourselves restores the body.
+ */
+const recoverEscapedDoubleQuotedBody = (curl: string): JsonValue | null => {
+  const match = curl.match(
+    /(?:^|\s)(?:-d|--data|--data-raw|--data-binary|--data-ascii)\s+"((?:[^"\\]|\\.)*)"/s
+  );
+  if (!match) return null;
+  try {
+    const raw = match[1];
+    const unescaped = JSON.parse(`"${raw}"`) as string;
+    return JSON.parse(unescaped) as JsonValue;
+  } catch {
+    return null;
+  }
+};
+
 export const curlFromTemplate = (template: ProviderTemplate): string => {
   const method = (template.method || "POST").toUpperCase();
   const lines = [`curl -X ${method} ${JSON.stringify(template.url)}`];
@@ -309,7 +344,14 @@ export const curlFromTemplate = (template: ProviderTemplate): string => {
     lines.push(`  -H ${JSON.stringify(`${name}: ${value}`)}`);
   }
   if (template.body !== undefined && template.body !== null) {
-    lines.push(`  -d ${JSON.stringify(JSON.stringify(template.body))}`);
+    // Emit the body as a single-quoted JSON string (the same shape the
+    // built-in and custom providers use). JSON.stringify(body) cast to double
+    // quotes is NOT parseable by @bany/curl-to-json, which silently turns the
+    // roundtrip into an empty `{}` body and breaks the provider on save.
+    // A literal `'` inside the JSON is escaped as \u0027, which is valid JSON
+    // and keeps the shell single-quoted literal closed.
+    const json = JSON.stringify(template.body).replace(/'/g, "\\u0027");
+    lines.push(`  -d '${json}'`);
   }
   return lines.join(" \\\n");
 };
