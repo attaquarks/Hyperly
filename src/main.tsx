@@ -10,6 +10,15 @@ import { HistoryWing } from "./pages/HistoryWing";
 import { LibraryWing } from "./pages/LibraryWing";
 import { MicConsentDialog } from "./components/mic-consent/MicConsentDialog";
 import { syncMicConsent, bootstrapSettings } from "./lib/rust/settings";
+import {
+  applyLiquidGlassVars,
+  subscribe,
+} from "./lib/liquid-glass";
+
+// Apply the Liquid Glass CSS variable contract before first paint in every
+// window, then keep it live across windows via the storage event.
+applyLiquidGlassVars();
+subscribe(applyLiquidGlassVars);
 
 const logFrontend = (level: string, message: string) => {
   console.log(`[hyperly] ${level}: ${message}`);
