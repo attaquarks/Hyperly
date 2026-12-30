@@ -1,8 +1,8 @@
-name: Desktop E2E
+﻿name: Desktop E2E
 
 # The real Windows desktop application test: build the Tauri binary, launch
 # it through WebDriver, and assert the actual interface renders, responds,
-# and navigates — with screenshots and diagnostics as artifacts on every run.
+# and navigates â€” with screenshots and diagnostics as artifacts on every run.
 #
 # This is the workflow that catches what static checks cannot: startup hangs,
 # boot-failure paints, blank shells, broken navigation, and post-init freezes.
@@ -76,7 +76,7 @@ jobs:
 
       # The streaming-STT engine is a Tauri-free workspace crate: its
       # integration tests drive the REAL WebSocket path (local mock server)
-      # without linking WebView2 — the tauri-linked test binary cannot always
+      # without linking WebView2 â€” the tauri-linked test binary cannot always
       # load on Windows runners (STATUS_ENTRYPOINT_NOT_FOUND, the known
       # WebView2Loader trap), so the streaming verification runs HERE.
       - name: Run streaming-STT engine tests (WebView2-free crate)
@@ -92,7 +92,7 @@ jobs:
       # must be built before the binary. `custom-protocol` makes the binary
       # serve the embedded bundle instead of the dev-server URL. The `wdio`
       # feature embeds the WebDriver server in the app (test-only; production
-      # builds never enable it) — the external msedgedriver attach flow
+      # builds never enable it) â€” the external msedgedriver attach flow
       # failed on CI runners with "DevToolsActivePort file doesn't exist".
       - name: Build Windows application (debug, embedded frontend + WDIO)
         run: cargo build --manifest-path src-tauri/Cargo.toml --locked --features wdio,tauri/custom-protocol
@@ -125,7 +125,7 @@ jobs:
   # Vite on :1420, loaded by a binary built WITHOUT `tauri/custom-protocol`.
   # That is a different serving path from the embedded bundle above (dev
   # module transforms, HMR client, public-asset middlewares), so it gets its
-  # own job running the same suite — including the history-wing test that
+  # own job running the same suite â€” including the history-wing test that
   # caught the Windows window-creation deadlock.
   windows-dev-mode-e2e:
     name: Windows dev-server mode (tauri dev parity)
@@ -149,7 +149,7 @@ jobs:
 
       # The dev-mode binary loads Vite's dev server rather than this bundle,
       # but `aec-production-bundle-check.ts` (part of the guard net below)
-      # inspects the emitted dist/, so build first — same build-then-guards
+      # inspects the emitted dist/, so build first â€” same build-then-guards
       # order as ci.yml and the embedded-bundle job.
       - name: Build frontend bundle
         run: npm run build
@@ -170,7 +170,7 @@ jobs:
 
       # The streaming-STT engine is a Tauri-free workspace crate: its
       # integration tests drive the REAL WebSocket path (local mock server)
-      # without linking WebView2 — the tauri-linked test binary cannot always
+      # without linking WebView2 â€” the tauri-linked test binary cannot always
       # load on Windows runners (STATUS_ENTRYPOINT_NOT_FOUND, the known
       # WebView2Loader trap), so the streaming verification runs HERE.
       - name: Run streaming-STT engine tests (WebView2-free crate)
@@ -192,7 +192,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       # Windows runners tear down a step's entire process tree when the step
-      # ends — a dev server started in an earlier step is DEAD (connection
+      # ends â€” a dev server started in an earlier step is DEAD (connection
       # refused) by the time a later step runs. So Vite is started, polled
       # until ready, and used all within THIS step.
       - name: Start Vite and run the E2E suite against the dev server
@@ -244,7 +244,7 @@ jobs:
   # on CI runners.
   live-provider-e2e:
     name: Live AI/STT providers (real runner, repo secrets)
-    if: ${{ github.event_name == 'workflow_dispatch' && secrets.TOKENHARBOR_API_KEY != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -254,35 +254,62 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      # `secrets` is not allowed in job-level `if`, so the secret gate is a
+      # step-level env check. When TOKENHARBOR_API_KEY is missing the run stops
+      # here (the Desktop E2E jobs already cover the non-live suite).
+      - name: Check live secrets are configured
+        shell: pwsh
+        env:
+          LIVE_TOKENHARBOR_KEY: ${{ secrets.TOKENHARBOR_API_KEY }}
+        run: |
+          if (-not $env:LIVE_TOKENHARBOR_KEY -or $env:LIVE_TOKENHARBOR_KEY.Trim() -eq "") {
+            Write-Host "::warning::TOKENHARBOR_API_KEY secret is not configured; skipping live provider E2E."
+            "LIVE_SKIP=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            "LIVE_SKIP=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Skip remaining live steps when unconfigured
+        if: ${{ env.LIVE_SKIP == 'false' }}
+        run: Write-Host "Live secrets configured; running live provider E2E."
+
       - name: Set up Node.js
+        if: ${{ env.LIVE_SKIP == 'false' }}
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install frontend dependencies
+        if: ${{ env.LIVE_SKIP == 'false' }}
         run: npm ci --ignore-scripts
 
       - name: Build frontend bundle
+        if: ${{ env.LIVE_SKIP == 'false' }}
         run: npm run build
 
       - name: Set up Rust
+        if: ${{ env.LIVE_SKIP == 'false' }}
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build
+        if: ${{ env.LIVE_SKIP == 'false' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           shared-key: hyperly-windows
 
       - name: Build Windows application (debug, embedded frontend + WDIO)
+        if: ${{ env.LIVE_SKIP == 'false' }}
         run: cargo build --manifest-path src-tauri/Cargo.toml --locked --features wdio,tauri/custom-protocol
 
       - name: Install E2E dependencies
+        if: ${{ env.LIVE_SKIP == 'false' }}
         working-directory: e2e
         run: npm ci --ignore-scripts
 
       - name: Download public Urdu+English speech sample
+        if: ${{ env.LIVE_SKIP == 'false' }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "e2e/fixtures" | Out-Null
@@ -322,7 +349,7 @@ jobs:
 
       - name: Run live provider E2E
         working-directory: e2e
-        if: ${{ hashFiles('e2e/test/live-providers.spec.ts') != '' }}
+        if: ${{ env.LIVE_SKIP == 'false' && hashFiles('e2e/test/live-providers.spec.ts') != '' }}
         env:
           HYPERLY_BIN: ${{ github.workspace }}\src-tauri\target\debug\hyperly.exe
           E2E_ARTIFACTS_DIR: ${{ github.workspace }}\e2e\artifacts-live
