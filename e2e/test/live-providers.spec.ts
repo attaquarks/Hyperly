@@ -40,7 +40,7 @@ import {
 import {
   configureSttStreaming,
   sttProviderSave,
-  sttTestBatchSaved,
+  sttTranscribeBatch,
   type SttResult,
 } from "../helpers/rust-stt.ts";
 import {
@@ -108,7 +108,10 @@ const STT_PROVIDERS = [
   },
 ] as const;
 
-const liveAiTemplate = (baseUrl: string): ProviderTemplate => ({
+const liveAiTemplate = (
+  baseUrl: string,
+  streaming: boolean
+): ProviderTemplate => ({
   method: "POST",
   url: `${baseUrl}/chat/completions`,
   headers: {
@@ -117,13 +120,17 @@ const liveAiTemplate = (baseUrl: string): ProviderTemplate => ({
   },
   body: {
     model: "{{MODEL}}",
+    // OpenAI-compatible providers only return SSE when the body asks for it;
+    // without this a real provider returns plain JSON and the gateway's
+    // streaming reader sees no events.
+    ...(streaming ? { stream: true } : {}),
     messages: [
       { role: "system", content: "{{SYSTEM_PROMPT}}" },
       { role: "user", content: "{{TEXT}}" },
     ],
   },
   responseContentPath: "choices[0].message.content",
-  streaming: true,
+  streaming,
 });
 
 const chatDeltas = (events: ChatEvent[]) =>
@@ -157,14 +164,18 @@ const installStreamListener = async (channel: string): Promise<void> => {
     };
     if (!w.__hyperlyLiveStreamEvents) w.__hyperlyLiveStreamEvents = {};
     if (!w.__hyperlyLiveStreamReady) w.__hyperlyLiveStreamReady = {};
-    if (w.__hyperlyLiveStreamReady[ch]) return;
+    // Reset the per-channel buffer for each provider run; listeners are
+    // registered once and keep appending into the current buffer.
     w.__hyperlyLiveStreamEvents[ch] = [];
+    if (w.__hyperlyLiveStreamReady[ch]) return;
     const record = (kind: string, raw: unknown) => {
       const payload = ((raw && typeof raw === "object" && "payload" in raw
         ? (raw as { payload?: unknown }).payload
         : raw) ?? {}) as { text?: string; channel?: string };
       if (payload.channel && payload.channel !== ch) return;
-      w.__hyperlyLiveStreamEvents![ch]!.push({
+      const list = w.__hyperlyLiveStreamEvents![ch];
+      if (!list) return;
+      list.push({
         kind,
         text: typeof payload.text === "string" ? payload.text : "",
       });
@@ -308,7 +319,7 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
         id: providerId,
         kind: "ai",
         name: "Live Tokenharbor",
-        template: liveAiTemplate(TOKENHARBOR_BASE),
+        template: liveAiTemplate(TOKENHARBOR_BASE, true),
         variables: { MODEL: TOKENHARBOR_MODEL },
         supportsImages: false,
         streaming: true,
@@ -364,7 +375,18 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
         await pollSession.dispose();
       }
 
-      // Non-streaming: full completion latency.
+      // Non-streaming: full completion latency. The template body must NOT
+      // ask for stream:true, so save the non-streaming template first.
+      await providerSave({
+        id: providerId,
+        kind: "ai",
+        name: "Live Tokenharbor",
+        template: liveAiTemplate(TOKENHARBOR_BASE, false),
+        variables: { MODEL: TOKENHARBOR_MODEL },
+        supportsImages: false,
+        streaming: false,
+        apiKey: tokenharborKey,
+      });
       const nonStreamStarted = now();
       const nonStreamSession = await chatStart({
         providerId,
@@ -414,6 +436,9 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
     // The built-in groq provider is saved through the real save command with
     // the same batch profile shape the dashboard builds (buildBuiltinBatchProfile),
     // so the secret is bound to the provider (keychain), not passed in plaintext.
+    // responseTextPath must be empty: the request uses response_format=text so
+    // Groq returns a plain-text body, and a non-empty text path would make the
+    // Rust client JSON-parse it ("STT provider returned invalid JSON").
     await sttProviderSave({
       id: providerId,
       name: "Groq Whisper",
@@ -428,7 +453,7 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
         audioField: "file",
         extraFields: "model={{MODEL}}; response_format=text; temperature=0",
         responseType: "text",
-        responseTextPath: "text",
+        responseTextPath: "",
       },
       autoDetectLanguage: true,
     });
@@ -443,15 +468,25 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
     expect(savedDetail?.hasSecret).toBe(true);
     expect(JSON.stringify(savedDetail)).not.toContain(groqKey);
 
+    // Built-in transcription path exactly like the dashboard uses
+    // (stt_transcribe_batch with providerId/version variables; Rust injects
+    // the keychain secret and builds the multipart request).
     const started = now();
-    const outcome = await sttTestBatchSaved(providerId, sampleB64, "urdu-english-sample.wav");
+    const result = (await sttTranscribeBatch({
+      requestId: uniqueId("live-groq"),
+      providerId,
+      variables: {
+        model: "whisper-large-v3-turbo",
+        stt_language_mode: "auto",
+      },
+      audioBase64: sampleB64,
+      fileName: "urdu-english-sample.wav",
+    })) as SttResult;
     const roundTripMs = now() - started;
-    const result = outcome.result as SttResult;
     if (result.status === "ok") {
       (report.stt as Record<string, unknown>).groq = {
         status: result.status,
         text: result.text,
-        rustLatencyMs: outcome.latencyMs,
         roundTripMs,
         audioSeconds,
       };
@@ -459,7 +494,6 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
       (report.stt as Record<string, unknown>).groq = {
         status: result.status,
         outcome: result,
-        rustLatencyMs: outcome.latencyMs,
         roundTripMs,
       };
     }
@@ -479,7 +513,10 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
         results[provider.id] = { skipped: `${provider.secretEnv} not set` };
         continue;
       }
-      const channel = `live-${provider.id}`;
+      // The Rust streaming commands accept only the two production channels;
+      // each provider is exercised sequentially on "microphone" and the
+      // recorded event buffer is reset before every run.
+      const channel = "microphone";
       try {
         await focusMainWindow();
         await sttProviderSave({
@@ -530,6 +567,9 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
           variables: null,
           draft: null,
         });
+        // Give the provider WebSocket a moment to complete its handshake/session
+        // open before pushing audio.
+        await sleep(600);
         await feedStreamingAudio(channel, pcmB64);
         await invoke("commit_stt_streaming", { channel });
 
@@ -607,10 +647,12 @@ const LIVE = liveSecretsPresent() && Boolean(audioSamplePath());
     await focusMainWindow();
     const idA = uniqueId("live-key-a");
     const idB = uniqueId("live-key-b");
-    const keyA = `live-secret-a-${Date.now().toString(36)}`;
-    const keyB = `live-secret-b-${Date.now().toString(36)}`;
+    // Distinct suffixes so the masked last-4 secret tails differ.
+    const stamp = uniqueId("k");
+    const keyA = `live-secret-a-${stamp}-aaaa`;
+    const keyB = `live-secret-b-${stamp}-bbbb`;
     try {
-      const tpl = liveAiTemplate(TOKENHARBOR_BASE);
+      const tpl = liveAiTemplate(TOKENHARBOR_BASE, false);
       await providerSave({
         id: idA,
         kind: "ai",
