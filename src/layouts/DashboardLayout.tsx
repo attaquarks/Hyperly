@@ -14,7 +14,7 @@ export const DashboardLayout = () => {
         console.log("Reset");
       }}
     >
-      <div className="relative flex h-screen w-screen overflow-hidden">
+      <div className="relative flex h-screen w-screen overflow-hidden bg-background text-foreground">
         {/* Draggable region */}
         <div
           className="absolute left-0 right-0 top-0 z-50 h-10 select-none"
