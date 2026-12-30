@@ -561,7 +561,9 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.dataShape === "card" &&
         s.htmlClass.includes("dark") &&
         Math.abs(s.innerWidth - 760) <= 2 &&
-        Math.abs(s.innerHeight - 560) <= 2,
+        Math.abs(s.innerHeight - 560) <= 2 &&
+        parseFloat(s.shellRadius) > 0 &&
+        s.sceneHeight > 500,
       "Card shape did not size the overlay to 760x560"
     );
     expect(parseFloat(card.shellRadius)).toBeGreaterThan(0);
@@ -576,14 +578,17 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.dataShape === "pill" &&
         s.htmlClass.includes("dark") &&
         Math.abs(s.innerWidth - 520) <= 2 &&
-        Math.abs(s.innerHeight - 760) <= 2,
+        Math.abs(s.innerHeight - 760) <= 2 &&
+        parseFloat(s.shellRadius) > parseFloat(card.shellRadius) &&
+        s.sceneWidth > 0 &&
+        s.sceneHeight > 700,
       "Pill shape did not size the overlay to 520x760"
     );
     expect(parseFloat(pillDark.shellRadius)).toBeGreaterThan(
       parseFloat(card.shellRadius)
     );
     expect(pillDark.sceneWidth).toBeGreaterThan(0);
-    expect(pillDark.sceneHeight).toBeGreaterThan(0);
+    expect(pillDark.sceneHeight).toBeGreaterThan(700);
     await shot("liquid-pill-dark");
 
     await setStorageBoth({ theme: "light" });
@@ -592,7 +597,9 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.dataShape === "pill" &&
         s.htmlClass.includes("light") &&
         Math.abs(s.innerWidth - 520) <= 2 &&
-        Math.abs(s.innerHeight - 760) <= 2,
+        Math.abs(s.innerHeight - 760) <= 2 &&
+        parseFloat(s.shellRadius) > parseFloat(card.shellRadius) &&
+        s.shellBgColor !== pillDark.shellBgColor,
       "Pill shape did not follow the light theme"
     );
     expect(pillLight.sceneBgImage).toContain("gradient");
@@ -608,7 +615,9 @@ describe("Overlay Liquid Glass (U03)", () => {
         s.dataShape === "card" &&
         s.htmlClass.includes("light") &&
         Math.abs(s.innerWidth - 760) <= 2 &&
-        Math.abs(s.innerHeight - 560) <= 2,
+        Math.abs(s.innerHeight - 560) <= 2 &&
+        parseFloat(s.shellRadius) < parseFloat(pillDark.shellRadius) &&
+        s.sceneHeight < 600,
       "Card shape did not return after switching back from Pill"
     );
     expect(parseFloat(cardLight.shellRadius)).toBeLessThan(
@@ -638,7 +647,9 @@ describe("Overlay Liquid Glass (U03)", () => {
       (s) =>
         s.dataEnabled === "false" &&
         s.vars.enabled === "0" &&
-        s.sceneOpacity === "0",
+        s.sceneOpacity === "0" &&
+        parseRgba(s.shellBgColor).a >= 0.9 &&
+        parseRgba(s.surfaceBgColor).a >= 0.9,
       "master-off solid fallback did not settle"
     );
     expect(off.sceneOpacity).toBe("0");
