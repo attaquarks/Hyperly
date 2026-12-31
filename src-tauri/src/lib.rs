@@ -1,4 +1,5 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod backdrop;
 mod capture;
 mod command_auth;
 mod db;
@@ -482,6 +483,8 @@ pub fn run() {
             capture::start_screen_capture,
             capture::capture_selected_area,
             capture::close_overlay_window,
+            backdrop::start_overlay_backdrop,
+            backdrop::stop_overlay_backdrop,
             shortcuts::check_shortcuts_registered,
             shortcuts::get_registered_shortcuts,
             shortcuts::update_shortcuts,

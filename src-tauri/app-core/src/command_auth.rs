@@ -162,6 +162,13 @@ pub const CAPTURE_OVERLAY_PREFIX: &str = "capture-overlay-";
 /// Capture lifecycle commands: main/dashboard and any capture-overlay window.
 pub const CAPTURE_OVERLAY_COMMANDS: [&str; 2] = ["capture_selected_area", "close_overlay_window"];
 
+/// Live backdrop capture commands: the three glass windows only (not dashboard).
+pub const OVERLAY_BACKDROP_COMMANDS: [&str; 2] = [
+    "start_overlay_backdrop",
+    "stop_overlay_backdrop",
+];
+const OVERLAY_GLASS_WINDOWS: [&str; 3] = ["main", "history-wing", "library-wing"];
+
 /// Commands explicitly exempt from sender-window policy (pure/utility/logging
 /// only â€” they touch no secrets, DB, files or network).
 pub const PUBLIC_COMMANDS: [&str; 5] = [
@@ -198,6 +205,9 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
     }
     if LIBRARY_WING_COMMANDS.contains(&command) {
         return Some(&LIBRARY_WING_WINDOWS);
+    }
+    if OVERLAY_BACKDROP_COMMANDS.contains(&command) {
+        return Some(&OVERLAY_GLASS_WINDOWS);
     }
     if SYSTEM_PROMPT_COMMANDS.contains(&command)
         || CONVERSATION_COMMANDS.contains(&command)
@@ -254,6 +264,7 @@ mod tests {
             .chain(NET_COMMANDS.iter())
             .chain(UI_COMMANDS.iter())
             .chain(CAPTURE_OVERLAY_COMMANDS.iter())
+            .chain(OVERLAY_BACKDROP_COMMANDS.iter())
             .copied()
             .chain(std::iter::once(OPEN_EXTERNAL_URL_COMMAND))
             .collect()
@@ -263,10 +274,30 @@ mod tests {
     fn main_and_dashboard_may_invoke_every_protected_command() {
         for command in all_protected_commands() {
             for label in APP_WINDOW_LABELS {
+                if label == "dashboard" && OVERLAY_BACKDROP_COMMANDS.contains(&command) {
+                    assert!(
+                        !is_command_allowed_for_window(label, command),
+                        "expected dashboard -> {command} denied"
+                    );
+                    continue;
+                }
                 assert!(
                     is_command_allowed_for_window(label, command),
                     "expected {label} -> {command} allowed"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn overlay_backdrop_commands_allow_main_and_both_wings_only() {
+        for command in OVERLAY_BACKDROP_COMMANDS {
+            assert_eq!(allowed_windows_for_command(command), Some(&["main", "history-wing", "library-wing"][..]));
+            for label in ["main", "history-wing", "library-wing"] {
+                assert!(is_command_allowed_for_window(label, command));
+            }
+            for label in ["dashboard", "capture-overlay-0", "unknown-window", ""] {
+                assert!(!is_command_allowed_for_window(label, command));
             }
         }
     }
@@ -278,7 +309,7 @@ mod tests {
             "conversations_list"
         ));
         for command in all_protected_commands() {
-            if command == "conversations_list" {
+            if command == "conversations_list" || OVERLAY_BACKDROP_COMMANDS.contains(&command) {
                 continue;
             }
             assert!(
@@ -301,7 +332,9 @@ mod tests {
             for command in all_protected_commands() {
                 let own_overlay = label.starts_with(CAPTURE_OVERLAY_PREFIX)
                     && CAPTURE_OVERLAY_COMMANDS.contains(&command);
-                if own_overlay {
+                let own_backdrop =
+                    label == LIBRARY_WING_LABEL && OVERLAY_BACKDROP_COMMANDS.contains(&command);
+                if own_overlay || own_backdrop {
                     assert!(
                         is_command_allowed_for_window(label, command),
                         "expected {label} -> {command} allowed"
