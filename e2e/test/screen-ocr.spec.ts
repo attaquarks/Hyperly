@@ -34,12 +34,14 @@ import {
   providerDelete,
   providerSave,
   settingsGetAll,
+  settingsReset,
   settingsSet,
 } from "../helpers/rust.ts";
 
 const PROVIDER_KEY = "curl_custom_ai_providers";
 const SELECTED_KEY = "curl_selected_ai_provider";
 const VARIABLES_KEY = "ai_provider_variables";
+const SCREENSHOT_CONFIG_KEY = "screenshot_config";
 
 const installOcrMock = async (mock: Record<string, unknown>): Promise<void> => {
   await browser.execute((value) => {
@@ -116,7 +118,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     // F07 moved selected AI provider + non-secret variables to the Rust settings
     // store; localStorage seeding for these two keys is no longer read.
     const snapshot = await settingsGetAll();
-    for (const key of [SELECTED_KEY, VARIABLES_KEY]) {
+    for (const key of [SELECTED_KEY, VARIABLES_KEY, SCREENSHOT_CONFIG_KEY]) {
       originalSettings[key] = snapshot.values[key];
     }
 
@@ -160,13 +162,12 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
         if (originals[key] === null) await lsRemove(key);
         else await lsSet(key, originals[key] as string);
       }
-      for (const key of [SELECTED_KEY, VARIABLES_KEY]) {
+      for (const key of [SELECTED_KEY, VARIABLES_KEY, SCREENSHOT_CONFIG_KEY]) {
         const value = originalSettings[key];
         if (value === undefined) {
-          await settingsSet(
-            key,
-            key === SELECTED_KEY ? "" : {}
-          );
+          if (key === SELECTED_KEY) await settingsSet(key, "");
+          else if (key === VARIABLES_KEY) await settingsSet(key, {});
+          else await settingsReset(key);
         } else {
           await settingsSet(key, value);
         }
@@ -256,6 +257,51 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
         engine: "mock-ocr",
       },
     });
+    // The Ask room OCR button follows screenshot_config.ocr; default is
+    // manual (attach only), so set auto mode and wait for main to apply the
+    // settings-changed refresh before clicking.
+    const currentConfig = (
+      (await settingsGetAll()).values[SCREENSHOT_CONFIG_KEY] ?? {}
+    ) as Record<string, unknown>;
+    await focusMainWindow();
+    await browser.execute((configKey: string) => {
+      const w = window as unknown as {
+        __ocrSettingsSynced?: string | null;
+        __ocrSettingsListener?: (event: Event) => void;
+      };
+      w.__ocrSettingsSynced = null;
+      if (!w.__ocrSettingsListener) {
+        const listener = (event: Event) => {
+          const detail = (event as CustomEvent<{ key?: string }>).detail;
+          if (detail?.key === configKey || detail?.key === "*") {
+            w.__ocrSettingsSynced = detail.key;
+          }
+        };
+        window.addEventListener("rust-settings-changed", listener);
+        w.__ocrSettingsListener = listener;
+      }
+    }, SCREENSHOT_CONFIG_KEY);
+    await settingsSet(SCREENSHOT_CONFIG_KEY, {
+      ...currentConfig,
+      ocr: {
+        captureMode: "full",
+        mode: "auto",
+        autoPrompt: "Analyze this from screen",
+      },
+    });
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () =>
+            (window as unknown as { __ocrSettingsSynced?: string | null })
+              .__ocrSettingsSynced
+        )) === SCREENSHOT_CONFIG_KEY,
+      {
+        timeout: 10_000,
+        timeoutMsg: "main window did not apply screenshot_config settings-changed",
+      }
+    );
+    await browser.pause(150);
     server.reset();
 
     const button = await $('[data-testid="ask-ocr-button"]');

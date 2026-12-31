@@ -100,6 +100,15 @@ export const focusMainWindow = async (): Promise<void> => {
  */
 export const focusDashboardWindow = async (): Promise<void> => {
   const browser = getBrowser();
+  // A wing window (history-wing/library-wing) denies open_dashboard, and wing
+  // webviews persist hidden after close, so the driver may still be focused on
+  // one from the previous spec. Switch to an allowed window first.
+  const handles = (await browser.getWindowHandles()) as string[];
+  if (handles.includes("main")) {
+    await browser.switchToWindow("main");
+  } else if (handles.includes("dashboard")) {
+    await browser.switchToWindow("dashboard");
+  }
   await invoke("open_dashboard");
   try {
     await browser.waitUntil(

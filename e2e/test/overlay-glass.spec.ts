@@ -248,8 +248,16 @@ const nudgeSlider = async (
 ): Promise<void> => {
   const thumb = await $(`[data-testid="${testId}"] [role="slider"]`);
   await thumb.waitForExist({ timeout: 15_000 });
-  await thumb.click();
   const before = Number(await thumb.getAttribute("aria-valuenow"));
+  // WebView2 does not reliably focus the Radix thumb from click(); focus it
+  // explicitly so the keyboard events reach the slider.
+  await browser.execute((id: string) => {
+    const slider = document.querySelector(
+      `[data-testid="${id}"] [role="slider"]`
+    ) as HTMLElement | null;
+    slider?.focus();
+  }, testId);
+  await browser.pause(100);
   for (let i = 0; i < times; i += 1) await browser.keys([key]);
   await browser.waitUntil(waitForChange, {
     timeout: 10_000,
@@ -324,6 +332,7 @@ describe("Overlay clear-glass v2", () => {
         timeoutMsg: "dashboard did not return to /chats after overlay glass",
       }
     );
+    await focusMainWindow();
   });
 
   it("renders the shared clear-glass layer and applies opacity/blur/brightness live", async () => {
