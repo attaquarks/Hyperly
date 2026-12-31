@@ -6,7 +6,6 @@ import { MicDriver } from "./MicDriver";
 import { Answer } from "./Answer";
 import { ActionRow } from "./ActionRow";
 import { AskPushToTalkKey } from "./AskPushToTalkKey";
-import { LiquidSurface } from "../LiquidSurface";
 
 // The Ask room: a FIXED composer (text + send arrow) and action row that
 // never scroll away, then the content lane — live voice transcript,
@@ -36,15 +35,10 @@ export const Completion = ({
         setEnableVAD={completion.setEnableVAD}
       />
 
-      <LiquidSurface
-        as="div"
-        surface="control"
-        className="hyperly-composer lg-surface lg-surface--input lg-hero"
-        tier2ClassName="focus-within:[outline:2px_solid_rgb(110_231_183)] focus-within:[outline-offset:2px]"
-      >
+      <div className="hyperly-composer">
         <Input {...completion} isHidden={isHidden} />
         <SendButton {...completion} />
-      </LiquidSurface>
+      </div>
 
       <ActionRow {...completion} />
 

@@ -42,7 +42,7 @@ export const ResultsSection = ({
 
   return (
     <section
-      className="hyperly-section hyperly-answer-section lg-surface lg-surface--card"
+      className="hyperly-section hyperly-answer-section"
       aria-label="Suggested answer"
     >
       <div className="hyperly-section-heading">

@@ -8,6 +8,7 @@ import {
   type LibraryEntry,
 } from "@/hooks/useKnowledge";
 import type { KnowledgeFile } from "@/types/system-audio";
+import { OverlayGlass } from "./app/components/OverlayGlass";
 
 /**
  * The Listen knowledge Library as a wing window: the history wing's LEFT-side
@@ -68,6 +69,7 @@ export const LibraryWing = () => {
 
   return (
     <div className="hyperly-wing-shell">
+      <OverlayGlass cornerRadius={22} />
       <div className="hyperly-wing-bubble" data-tauri-drag-region={true}>
         <header
           className="hyperly-wing-header"

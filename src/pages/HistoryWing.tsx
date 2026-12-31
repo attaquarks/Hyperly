@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { XIcon } from "lucide-react";
 import { ConversationHistory } from "./app/components/speech/ConversationHistory";
+import { OverlayGlass } from "./app/components/OverlayGlass";
 
 /**
  * The Listen history "wing": a separate always-on-top bubble window docked to
@@ -13,6 +14,7 @@ import { ConversationHistory } from "./app/components/speech/ConversationHistory
 export const HistoryWing = () => {
   return (
     <div className="hyperly-wing-shell">
+      <OverlayGlass cornerRadius={22} />
       <div className="hyperly-wing-bubble" data-tauri-drag-region={true}>
         <header
           className="hyperly-wing-header"
