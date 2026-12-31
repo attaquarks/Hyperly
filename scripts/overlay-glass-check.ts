@@ -609,6 +609,8 @@ for (const shotName of [
   "glass-pill",
   "glass-opacity-zero",
   "glass-wing",
+  "glass-wing-library",
+  "dashboard-overlay-glass-settings",
 ]) {
   expect(
     overlaySpec.includes(`shot("${shotName}")`),

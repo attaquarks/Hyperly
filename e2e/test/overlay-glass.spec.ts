@@ -427,6 +427,23 @@ describe("Overlay clear-glass v2", () => {
     ).toBe("true");
     expect(await (await $("#liquid-glass-settings")).isExisting()).toBe(false);
     expect(await (await $("#theme [role='slider']")).isExisting()).toBe(false);
+    await browser.execute(() => {
+      document
+        .querySelector("#overlay-glass-settings")
+        ?.scrollIntoView({ block: "center", inline: "nearest" });
+    });
+    await browser.pause(150);
+    const panelText = await browser.execute(
+      () =>
+        document.querySelector("#overlay-glass-settings")?.textContent ?? ""
+    );
+    expect(panelText).toContain("Overlay Glass");
+    expect(panelText).toContain("Opacity");
+    expect(panelText).toContain("Blur");
+    expect(panelText).toContain("Brightness");
+    expect(panelText).toContain("Reset");
+    expect(panelText).not.toContain("Window Transparency");
+    await shot("dashboard-overlay-glass-settings");
 
     // Opacity 0 => injected glass canvas is fully transparent; text remains.
     await setSliderByDomKeys("og-opacity", ["Home"], 0, 100, 0, async () => {
@@ -642,6 +659,7 @@ describe("Overlay clear-glass v2", () => {
     );
     expect(library.wingBubble).toBe(true);
     expect(library.alphaMax).toBeGreaterThan(0);
+    await shot("glass-wing-library");
     await (await $(".hyperly-wing-close")).click();
     await focusMainWindow();
   });
