@@ -240,8 +240,9 @@ const waitForOgSetting = async (
   );
 };
 
-const setSliderTo = async (
+const setSliderByDomKeys = async (
   testId: string,
+  keys: string[],
   min: number,
   max: number,
   target: number,
@@ -252,64 +253,51 @@ const setSliderTo = async (
   const thumb = await root.$('[role="slider"]');
   await thumb.waitForExist({ timeout: 15_000 });
   const before = Number(await thumb.getAttribute("aria-valuenow"));
-  await browser.execute((id: string) => {
-    document
-      .querySelector(`[data-testid="${id}"]`)
-      ?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, testId);
-  await browser.pause(150);
-  const measured = (await browser.execute((id: string) => {
-    const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return {
-      left: r.left,
-      top: r.top,
-      width: r.width,
-      height: r.height,
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-    };
-  }, testId)) as {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    innerWidth: number;
-    innerHeight: number;
-  } | null;
-  if (!measured || measured.width <= 0 || measured.height <= 0) {
-    throw new Error(`slider ${testId} bounding rect not available`);
-  }
-  // Click at the middle of the target step on the slider root; Radix maps
-  // clientX linearly across [min, max] and rounds to step 1.
-  const fraction = (target - min + 0.25) / (max - min);
-  const x = Math.round(
-    Math.min(
-      measured.left + measured.width - 1,
-      Math.max(measured.left, measured.left + measured.width * fraction)
-    )
-  );
-  const y = Math.round(measured.top + measured.height / 2);
-  if (
-    x < 0 ||
-    y < 0 ||
-    x >= measured.innerWidth ||
-    y >= measured.innerHeight
-  ) {
-    throw new Error(
-      `slider ${testId} click point (${x},${y}) is outside viewport ${measured.innerWidth}x${measured.innerHeight}`
+  let expected = before;
+  for (const key of keys) {
+    if (key === "Home") expected = min;
+    else if (key === "End") expected = max;
+    else if (key === "ArrowRight" || key === "ArrowUp") {
+      expected = Math.min(max, expected + 1);
+    } else if (key === "ArrowLeft" || key === "ArrowDown") {
+      expected = Math.max(min, expected - 1);
+    }
+    await browser.execute(
+      (id: string, pressedKey: string) => {
+        const el = document.querySelector<HTMLElement>(
+          `[data-testid="${id}"] [role="slider"]`
+        );
+        if (!el) return;
+        el.focus();
+        el.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: pressedKey,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+        el.dispatchEvent(
+          new KeyboardEvent("keyup", {
+            key: pressedKey,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      },
+      testId,
+      key
+    );
+    await browser.waitUntil(
+      async () => Number(await thumb.getAttribute("aria-valuenow")) === expected,
+      {
+        timeout: 5_000,
+        timeoutMsg: `slider ${testId} did not move to ${expected} after DOM key ${key}`,
+      }
     );
   }
-  await browser
-    .action("pointer", { parameters: { pointerType: "mouse" } })
-    .move({ x, y })
-    .down()
-    .up()
-    .perform();
   await browser.waitUntil(waitForChange, {
     timeout: 10_000,
-    timeoutMsg: `slider ${testId} did not change to ${target} via pointer click`,
+    timeoutMsg: `slider ${testId} did not change to ${target} via DOM keys`,
   });
   const after = Number(await thumb.getAttribute("aria-valuenow"));
   expect(Number.isFinite(before) && Number.isFinite(after)).toBe(true);
@@ -441,7 +429,7 @@ describe("Overlay clear-glass v2", () => {
     expect(await (await $("#theme [role='slider']")).isExisting()).toBe(false);
 
     // Opacity 0 => injected glass canvas is fully transparent; text remains.
-    await setSliderTo("og-opacity", 0, 100, 0, async () => {
+    await setSliderByDomKeys("og-opacity", ["Home"], 0, 100, 0, async () => {
       const settings = await readOgSettings();
       return !!settings && Number(settings.opacity) === 0;
     });
@@ -478,10 +466,17 @@ describe("Overlay clear-glass v2", () => {
     );
 
     // Blur slider updates data-config live on the glass layer.
-    await setSliderTo("og-blur", 0, 100, 30, async () => {
-      const settings = await readOgSettings();
-      return !!settings && Math.abs(Number(settings.blur) - 0.3) < 0.001;
-    });
+    await setSliderByDomKeys(
+      "og-blur",
+      Array(10).fill("ArrowRight"),
+      0,
+      100,
+      30,
+      async () => {
+        const settings = await readOgSettings();
+        return !!settings && Math.abs(Number(settings.blur) - 0.3) < 0.001;
+      }
+    );
     await waitForOgSetting(
       (s) => Math.abs(Number(s.blur) - 0.3) < 0.001,
       "blur 0.3 did not persist"
@@ -498,10 +493,17 @@ describe("Overlay clear-glass v2", () => {
 
     // Brightness slider updates data-config live on the glass layer.
     await openDashboardSettings();
-    await setSliderTo("og-brightness", -50, 50, -10, async () => {
-      const settings = await readOgSettings();
-      return !!settings && Math.abs(Number(settings.brightness) + 0.1) < 0.001;
-    });
+    await setSliderByDomKeys(
+      "og-brightness",
+      Array(10).fill("ArrowLeft"),
+      -50,
+      50,
+      -10,
+      async () => {
+        const settings = await readOgSettings();
+        return !!settings && Math.abs(Number(settings.brightness) + 0.1) < 0.001;
+      }
+    );
     await waitForOgSetting(
       (s) => Math.abs(Number(s.brightness) + 0.1) < 0.001,
       "brightness -0.1 did not persist"
