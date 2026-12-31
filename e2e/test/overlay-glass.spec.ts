@@ -240,31 +240,55 @@ const waitForOgSetting = async (
   );
 };
 
-const nudgeSlider = async (
+const setSliderTo = async (
   testId: string,
-  key: string,
-  times: number,
+  min: number,
+  max: number,
+  target: number,
   waitForChange: () => Promise<boolean>
 ): Promise<void> => {
-  const thumb = await $(`[data-testid="${testId}"] [role="slider"]`);
+  const root = await $(`[data-testid="${testId}"]`);
+  await root.waitForExist({ timeout: 15_000 });
+  const thumb = await root.$('[role="slider"]');
   await thumb.waitForExist({ timeout: 15_000 });
   const before = Number(await thumb.getAttribute("aria-valuenow"));
-  // WebView2 does not reliably focus the Radix thumb from click(); focus it
-  // explicitly so the keyboard events reach the slider.
-  await browser.execute((id: string) => {
-    const slider = document.querySelector(
-      `[data-testid="${id}"] [role="slider"]`
-    ) as HTMLElement | null;
-    slider?.focus();
-  }, testId);
-  await browser.pause(100);
-  for (let i = 0; i < times; i += 1) await browser.keys([key]);
+  const rect = (await browser.execute((id: string) => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  }, testId)) as {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null;
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    throw new Error(`slider ${testId} bounding rect not available`);
+  }
+  // Click at the middle of the target step on the slider root; Radix maps
+  // clientX linearly across [min, max] and rounds to step 1.
+  const fraction = (target - min + 0.25) / (max - min);
+  const x = Math.round(
+    Math.min(
+      rect.left + rect.width - 1,
+      Math.max(rect.left, rect.left + rect.width * fraction)
+    )
+  );
+  const y = Math.round(rect.top + rect.height / 2);
+  await browser
+    .action("pointer", { parameters: { pointerType: "mouse" } })
+    .move({ x, y })
+    .down()
+    .up()
+    .perform();
   await browser.waitUntil(waitForChange, {
     timeout: 10_000,
-    timeoutMsg: `slider ${testId} did not change via ${key}`,
+    timeoutMsg: `slider ${testId} did not change to ${target} via pointer click`,
   });
   const after = Number(await thumb.getAttribute("aria-valuenow"));
   expect(Number.isFinite(before) && Number.isFinite(after)).toBe(true);
+  expect(after).toBe(target);
   expect(after).not.toBe(before);
 };
 
@@ -392,7 +416,7 @@ describe("Overlay clear-glass v2", () => {
     expect(await (await $("#theme [role='slider']")).isExisting()).toBe(false);
 
     // Opacity 0 => injected glass canvas is fully transparent; text remains.
-    await nudgeSlider("og-opacity", "Home", 1, async () => {
+    await setSliderTo("og-opacity", 0, 100, 0, async () => {
       const settings = await readOgSettings();
       return !!settings && Number(settings.opacity) === 0;
     });
@@ -429,7 +453,7 @@ describe("Overlay clear-glass v2", () => {
     );
 
     // Blur slider updates data-config live on the glass layer.
-    await nudgeSlider("og-blur", "ArrowRight", 10, async () => {
+    await setSliderTo("og-blur", 0, 100, 30, async () => {
       const settings = await readOgSettings();
       return !!settings && Math.abs(Number(settings.blur) - 0.3) < 0.001;
     });
@@ -449,7 +473,7 @@ describe("Overlay clear-glass v2", () => {
 
     // Brightness slider updates data-config live on the glass layer.
     await openDashboardSettings();
-    await nudgeSlider("og-brightness", "ArrowLeft", 10, async () => {
+    await setSliderTo("og-brightness", -50, 50, -10, async () => {
       const settings = await readOgSettings();
       return !!settings && Math.abs(Number(settings.brightness) + 0.1) < 0.001;
     });
