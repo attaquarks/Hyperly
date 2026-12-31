@@ -1,5 +1,5 @@
 import { useTheme } from "@/contexts";
-import { Header, Label, Slider, Button } from "@/components";
+import { Header, Label, Button } from "@/components";
 import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import {
   DropdownMenu,
@@ -9,14 +9,13 @@ import {
 } from "@/components";
 
 export const Theme = () => {
-  const { theme, transparency, setTheme, onSetTransparency } = useTheme();
-  // License removed: theme/transparency are always available.
+  const { theme, setTheme } = useTheme();
 
   return (
     <div id="theme" className="relative space-y-3">
       <Header
         title="Theme Customization"
-        description="Personalize your experience with custom theme and transparency settings"
+        description="Personalize your experience with a custom theme"
         isMainTitle
       />
 
@@ -75,31 +74,6 @@ export const Theme = () => {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-      </div>
-
-      {/* Transparency Slider */}
-      <div className="space-y-2">
-        <Header
-          title="Window Transparency"
-          description="Adjust the transparency level of the application window"
-        />
-        <div className="space-y-3">
-          <div className="flex items-center gap-4 mt-4">
-            <Slider
-              value={[transparency]}
-              onValueChange={(value: number[]) => onSetTransparency(value[0])}
-              min={0}
-              max={100}
-              step={1}
-              className="flex-1"
-            />
-          </div>
-
-          <p className="text-xs text-muted-foreground/70">
-            💡 Tip: Higher transparency lets you see through the window, perfect
-            for dark overlay. Changes apply immediately.
-          </p>
         </div>
       </div>
     </div>

@@ -12,15 +12,11 @@ type ThemeProviderProps = {
 type ThemeProviderState = {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  transparency: number;
-  onSetTransparency: (transparency: number) => void;
 };
 
 const initialState: ThemeProviderState = {
   theme: "system",
   setTheme: () => null,
-  transparency: 10,
-  onSetTransparency: () => null,
 };
 
 const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
@@ -34,19 +30,12 @@ export function ThemeProvider({
   const [theme, setTheme] = useState<Theme>(
     () => (localStorage.getItem(storageKey) as Theme) || defaultTheme
   );
-  const [transparency, setTransparency] = useState<number>(() => {
-    const stored = localStorage.getItem(STORAGE_KEYS.TRANSPARENCY);
-    return stored ? parseInt(stored, 10) : 10;
-  });
 
   const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const isSystemThemeDark = mediaQuery.matches;
 
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.TRANSPARENCY && e.newValue) {
-        setTransparency(parseInt(e.newValue, 10));
-      }
       if (e.key === storageKey && e.newValue) {
         setTheme(e.newValue as Theme);
       }
@@ -89,20 +78,6 @@ export function ThemeProvider({
     };
   }, [theme]);
 
-  // Apply transparency globally
-  useEffect(() => {
-    const root = window.document.documentElement;
-    const opacity = (100 - transparency) / 100;
-
-    // Apply opacity to CSS variables
-    root.style.setProperty("--opacity", opacity.toString());
-  }, [transparency]);
-
-  const onSetTransparency = (transparency: number) => {
-    localStorage.setItem(STORAGE_KEYS.TRANSPARENCY, transparency.toString());
-    setTransparency(transparency);
-  };
-
   const value = {
     theme,
     setTheme: (newTheme: Theme) => {
@@ -110,8 +85,6 @@ export function ThemeProvider({
       setTheme(newTheme);
     },
     isSystemThemeDark,
-    transparency,
-    onSetTransparency,
   };
 
   return (
