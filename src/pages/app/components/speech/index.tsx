@@ -242,7 +242,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
         </Suspense>
       </ErrorBoundary>
       {setupRequired ? (
-        <div className="hyperly-section hyperly-zone-setup lg-surface lg-surface--card">
+        <div className="hyperly-section hyperly-zone-setup">
           <PermissionFlow
             onPermissionGranted={() => {
               startCapture();

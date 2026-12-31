@@ -32,7 +32,6 @@ const App = () => {
   const isWindows = platform === "windows";
   // D10: supplies the screenshot-panel routing getter (see the effect below).
   const globalShortcuts = useGlobalShortcuts();
-  const [isScreenOcrBusy, setIsScreenOcrBusy] = useState(false);
   const screenOcrBusyRef = useRef(false);
 
   // Mode is user-controlled via the header tabs. The only automatic switch is
@@ -74,7 +73,6 @@ const App = () => {
   const handleScreenOcr = useCallback(async () => {
     if (!isWindows || screenOcrBusyRef.current) return;
     screenOcrBusyRef.current = true;
-    setIsScreenOcrBusy(true);
     const scanMode = modeRef.current;
     const dispatch = (detail: ScreenOcrEventDetail) => {
       window.dispatchEvent(
@@ -93,7 +91,6 @@ const App = () => {
       dispatch({ mode: scanMode, error: screenOcrErrorMessage(error) });
     } finally {
       screenOcrBusyRef.current = false;
-      setIsScreenOcrBusy(false);
     }
   }, [isWindows]);
 
@@ -182,13 +179,10 @@ const App = () => {
           isHidden ? "hidden pointer-events-none" : ""
         }`}
       >
-        <div className="hyperly-overlay-root w-full max-h-screen overflow-hidden flex flex-col">
+        <div className="w-full h-full max-h-screen overflow-hidden flex flex-col">
           <OverlayChrome
             mode={mode}
             onModeChange={setMode}
-            showScreenOcr={isWindows}
-            isScreenOcrBusy={isScreenOcrBusy}
-            onScreenOcr={() => void handleScreenOcr()}
             status={
               systemAudio?.isAIProcessing
                 ? "Answering..."

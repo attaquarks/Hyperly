@@ -37,7 +37,7 @@ export const FollowUps = ({
 
   return (
     <section
-      className="hyperly-section hyperly-followups-section lg-surface lg-surface--soft"
+      className="hyperly-section hyperly-followups-section"
       aria-label="Follow-ups"
     >
       <div className="hyperly-section-heading">

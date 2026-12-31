@@ -18,7 +18,7 @@ const modes: Array<[ListenMode, string]> = [
 export const ListenControls = ({ mode, onModeChange }: Props) => (
   <div className="hyperly-listen-controls">
     <div
-      className="hyperly-mode-row lg-surface lg-surface--segmented"
+      className="hyperly-mode-row"
       role="tablist"
       aria-label="Listen mode"
     >

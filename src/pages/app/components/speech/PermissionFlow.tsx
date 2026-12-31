@@ -115,7 +115,7 @@ export const PermissionFlow = ({
   return (
     <div
       className={cn(
-        "hyperly-permission-card lg-surface lg-surface--notice",
+        "hyperly-permission-card",
         `hyperly-permission-card--${config.tone}`
       )}
     >

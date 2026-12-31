@@ -11,7 +11,7 @@ export const ListenFooter = () => {
   };
 
   return (
-    <div className="hyperly-overlay-footer lg-surface lg-surface--footer">
+    <div className="hyperly-overlay-footer">
       <span className="hyperly-footer-mark" aria-hidden="true">
         Hyperly
       </span>

@@ -2,7 +2,6 @@ import { Loader2, XIcon } from "lucide-react";
 import { Button, Markdown, Switch, CopyButton } from "@/components";
 import { UseCompletionReturn } from "@/types";
 import { FollowUpChips } from "./FollowUpChips";
-import { LiquidSurface } from "../LiquidSurface";
 
 // The Ask answer, rendered inline in the panel body. Visible whenever there
 // is something to show (loading, response, error, or an engaged conversation)
@@ -33,12 +32,7 @@ export const Answer = ({
   const modKey = isMac ? "⌘" : "Ctrl";
 
   return (
-    <LiquidSurface
-      as="section"
-      surface="card"
-      className="hyperly-answer lg-surface lg-surface--answer lg-hero"
-      aria-label="AI response"
-    >
+    <section className="hyperly-answer" aria-label="AI response">
       <div className="hyperly-answer-header">
         <span className="hyperly-answer-title">
           {keepEngaged ? "Conversation" : "Hyperly"}
@@ -119,7 +113,7 @@ export const Answer = ({
                 return (
                   <div
                     key={message.id}
-                    className={`p-3 rounded-lg text-sm lg-surface lg-surface--inset ${
+                    className={`p-3 rounded-lg text-sm ${
                       message.role === "user"
                         ? "bg-primary/10 border border-primary/20"
                         : "bg-muted/50"
@@ -147,6 +141,6 @@ export const Answer = ({
       {response && !isLoading && (
         <FollowUpChips submit={submit} isLoading={isLoading} />
       )}
-    </LiquidSurface>
+    </section>
   );
 };
