@@ -252,18 +252,33 @@ const setSliderTo = async (
   const thumb = await root.$('[role="slider"]');
   await thumb.waitForExist({ timeout: 15_000 });
   const before = Number(await thumb.getAttribute("aria-valuenow"));
-  const rect = (await browser.execute((id: string) => {
+  await browser.execute((id: string) => {
+    document
+      .querySelector(`[data-testid="${id}"]`)
+      ?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, testId);
+  await browser.pause(150);
+  const measured = (await browser.execute((id: string) => {
     const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return {
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+    };
   }, testId)) as {
     left: number;
     top: number;
     width: number;
     height: number;
+    innerWidth: number;
+    innerHeight: number;
   } | null;
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
+  if (!measured || measured.width <= 0 || measured.height <= 0) {
     throw new Error(`slider ${testId} bounding rect not available`);
   }
   // Click at the middle of the target step on the slider root; Radix maps
@@ -271,11 +286,21 @@ const setSliderTo = async (
   const fraction = (target - min + 0.25) / (max - min);
   const x = Math.round(
     Math.min(
-      rect.left + rect.width - 1,
-      Math.max(rect.left, rect.left + rect.width * fraction)
+      measured.left + measured.width - 1,
+      Math.max(measured.left, measured.left + measured.width * fraction)
     )
   );
-  const y = Math.round(rect.top + rect.height / 2);
+  const y = Math.round(measured.top + measured.height / 2);
+  if (
+    x < 0 ||
+    y < 0 ||
+    x >= measured.innerWidth ||
+    y >= measured.innerHeight
+  ) {
+    throw new Error(
+      `slider ${testId} click point (${x},${y}) is outside viewport ${measured.innerWidth}x${measured.innerHeight}`
+    );
+  }
   await browser
     .action("pointer", { parameters: { pointerType: "mouse" } })
     .move({ x, y })
