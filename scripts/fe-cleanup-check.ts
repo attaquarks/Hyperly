@@ -12,7 +12,9 @@
 //   * the legacy `SYSTEM_AUDIO_CONTEXT` override, its `useSystemPrompt` /
 //     `contextContent` state and the unimported `SettingsPanel.tsx` stay gone;
 //   * the AEC preference key lives in the central STORAGE_KEYS constant;
-//   * overlay glass stays documented as CSS-only (no OS acrylic claims);
+//   * overlay glass stays documented as the clear-glass v2 system (vendored
+//     @ybouane/liquidglass + live desktop backdrop capture, no quickLiquid /
+//     CSS-only claims, no OS acrylic claims);
 //   * no TypeScript caller invokes the dead `manual_stop_continuous` command
 //     (Rust removal is tracked separately in Q05).
 //
@@ -157,7 +159,7 @@ expect(
   "the AEC storage key must come from the named STORAGE_KEYS.AEC_ENABLED constant"
 );
 
-// ---- 8. overlay-glass docs stay CSS-only ------------------------------------
+// ---- 8. overlay glass docs match the clear-glass v2 architecture -----------
 const glassSensitive = [
   "src/lib/storage/customizable.storage.ts",
   "src/types/context.type.ts",
@@ -174,6 +176,43 @@ for (const [index, text] of glassSensitive.entries()) {
       "context.type.ts",
       "global.css",
     ][index]}`
+  );
+}
+expect(
+  exists("src/vendor/liquidglass/index.js") &&
+    exists("src/vendor/liquidglass/index.d.ts") &&
+    exists("src/vendor/liquidglass/README.md") &&
+    exists("src/vendor/liquidglass/LICENSE"),
+  "overlay glass vendor",
+  "vendored @ybouane/liquidglass (index.js/index.d.ts/README/LICENSE) must be present"
+);
+const packageJsonText = readRel("package.json");
+const packageLockText = readRel("package-lock.json");
+expect(
+  !packageJsonText.includes("quick-liquid") &&
+    !packageLockText.includes("quick-liquid"),
+  "overlay glass deps",
+  "quick-liquid must stay removed from package.json and package-lock.json"
+);
+for (const docPath of [
+  "README.md",
+  "SECURITY.md",
+  "docs/decisions/0008-liquid-glass-overlay-architecture.md",
+]) {
+  const doc = readRel(docPath);
+  expect(
+    doc.includes("@ybouane/liquidglass") && /backdrop/i.test(doc),
+    docPath,
+    "overlay glass docs must describe vendored @ybouane/liquidglass + live desktop backdrop capture"
+  );
+  expect(
+    !/Tier-1|Tier-2|LiquidSurface|CSS-only|quick-liquid@|hyperly-liquid-scene|liquid-glass-check|liquid-glass-tier2/i.test(
+      doc
+    ) &&
+      (!/quick-liquid|quickLiquid/i.test(doc) ||
+        /removed|gone|no\s+`?quick-liquid/i.test(doc)),
+    docPath,
+    "overlay glass docs must not keep old quickLiquid / CSS-only overlay claims"
   );
 }
 

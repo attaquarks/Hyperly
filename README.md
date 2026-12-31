@@ -219,20 +219,23 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   registered commands are policed or explicitly public, and
   `scripts/command-authz-drift-check.ts` fails CI on drift. See
   [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
-- **Liquid Glass UI (landed, overlay-only)** —
-  overlay glass settings live at `hyperly.liquid-glass` in
-  `src/lib/liquid-glass` and the dashboard Settings panel
-  `#liquid-glass-settings` (master toggle, material, Card/Pill shape, optics,
-  advanced controls). The dashboard stays minimal shadcn UI with no
-  liquid-glass reskin. Tier-1 CSS liquid glass (painted
-  `.hyperly-liquid-scene` + `--lg-*` tokens) is the base; real quickLiquid SVG
-  refraction (`quick-liquid@0.2.0`) is opt-in only (`trueRefraction` defaults
-  to `false`, quality `medium`, `respectPreferences` true, cursor/parallax
-  off) and reserved for at most four hero overlay surfaces (composer, answer,
-  mode pill). Card/Pill shapes are chosen only in dashboard Settings; turning
-  Liquid Glass off or preferring reduced transparency falls back to an opaque
-  solid shell with no blur. The old ambient-glass overlay and dashboard legacy
-  glass classes/tokens are removed. See
+- **Overlay clear glass (landed)** —
+  the overlay windows (main, history wing, library wing) each render one shared
+  `OverlayGlass` WebGL layer powered by the vendored
+  `@ybouane/liquidglass@1.0.3` (MIT, `src/vendor/liquidglass/`, no npm
+  dependency) over a live, memory-only desktop backdrop capture from Rust
+  (`src-tauri/src/backdrop.rs`: GDI BitBlt ~10 fps JPEG frames emitted as
+  `overlay-backdrop-frame`; non-Windows is a text-only transparent fallback).
+  UI above the glass is transparent with white hairlines and white text; there
+  is no painted scene, aurora or overlay theme variant. The dashboard stays
+  minimal shadcn UI and hosts the `#overlay-glass-settings` panel
+  (`og-opacity`, `og-blur`, `og-brightness`, Card/Pill shape, `og-reset`) storing
+  local preferences at `hyperly.overlay-glass` (opacity 0.8, blur 0.2,
+  brightness 0, shape Card/Pill; first read carries over only a valid shape from
+  `hyperly.liquid-glass` without touching old keys). Refraction/optics presets,
+  the Window Transparency slider, the duplicate header OCR button and the
+  previous overlay glass dependency (`quick-liquid`) were removed; the `quickLiquid`
+  renderer and old `src/lib/liquid-glass` module are gone. See
   [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 - **Verification** — `npm run guards` auto-discovers every
   `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.

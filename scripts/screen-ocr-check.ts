@@ -3,8 +3,9 @@
 // WHY THIS EXISTS
 // ---------------
 // Screen OCR touches screen pixels and model context. This guard pins:
-//   1. the two triggers (Ctrl+Shift+O shortcut + overlay header button) share
-//      ONE handler and ONE `ocr_scan_screen` invocation;
+//   1. the two triggers (Ctrl+Shift+O shortcut + per-room OCR buttons
+//      ask-ocr-button / listen-ocr-button) share ONE handler and ONE
+//      `ocr_scan_screen` invocation; the old duplicate header button is gone;
 //   2. the capture/OCR path is memory-only and non-interfering: no file/temp
 //      write, no clipboard write, no focus/show/hide/extra window, local-only;
 //   3. the overlay window label ("main") is covered by OCR_COMMANDS policy;
@@ -18,7 +19,11 @@
 //
 // Run with:  node --experimental-strip-types scripts/screen-ocr-check.ts
 
-import { readFileSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -144,6 +149,12 @@ const appIndex = stripComments(read("src/pages/app/index.tsx"));
 const chrome = stripComments(
   read("src/pages/app/components/OverlayChrome.tsx")
 );
+const actionRow = stripComments(
+  read("src/pages/app/components/completion/ActionRow.tsx")
+);
+const listeningBar = stripComments(
+  read("src/pages/app/components/speech/ListeningBar.tsx")
+);
 const ocrCommands = stripComments(read("src-tauri/src/ocr_commands.rs"));
 const captureRust = stripComments(read("src-tauri/src/capture.rs"));
 const authRust = stripComments(read("src-tauri/app-core/src/command_auth.rs"));
@@ -182,11 +193,9 @@ expect(
 expect(
   (appIndex.match(/handleScreenOcr/g) ?? []).length >= 3 &&
     appIndex.includes("registerScreenOcrCallback(handleScreenOcr)") &&
-    appIndex.includes("onScreenOcr={() => void handleScreenOcr()}") &&
-    appIndex.includes("showScreenOcr={isWindows}") &&
     appIndex.includes("const isWindows = platform === \"windows\""),
   "app/index.tsx",
-  "shortcut callback and overlay button call the same shared handleScreenOcr"
+  "global shortcut callback calls the shared handleScreenOcr"
 );
 expect(
   (appIndex.match(/\bocrScanScreen\(\)/g) ?? []).length === 1 &&
@@ -196,13 +205,58 @@ expect(
   "only the shared handler invokes the Rust OCR command once"
 );
 expect(
-  chrome.includes('data-testid="screen-ocr-button"') &&
-    chrome.includes("onClick={onScreenOcr}") &&
-    chrome.includes("showScreenOcr") &&
-    chrome.includes("isScreenOcrBusy"),
-  "OverlayChrome.tsx",
-  "small overlay button is wired to the shared handler and Windows-only prop"
+  actionRow.includes('data-testid="ask-ocr-button"') &&
+    actionRow.includes("runOverlayOcr()"),
+  "ActionRow.tsx",
+  "Ask OCR button (ask-ocr-button) must be wired to the shared runOverlayOcr handler"
 );
+expect(
+  listeningBar.includes('data-testid="listen-ocr-button"') &&
+    listeningBar.includes("onOcr?.()"),
+  "ListeningBar.tsx",
+  "Listen OCR button (listen-ocr-button) must be wired to the shared onOcr handler"
+);
+expect(
+  !chrome.includes('data-testid="screen-ocr-button"') &&
+    !chrome.includes("onScreenOcr") &&
+    !chrome.includes("showScreenOcr") &&
+    !chrome.includes("isScreenOcrBusy") &&
+    !chrome.includes("ScanTextIcon"),
+  "OverlayChrome.tsx",
+  "duplicate overlay header OCR button (screen-ocr-button) and its props must stay removed"
+);
+
+// No heading-duplicate OCR leftover in product code, tests, or docs.
+const walkOcrFiles = (relDir: string, skip: (rel: string) => boolean): string[] => {
+  const out: string[] = [];
+  const visit = (rel: string): void => {
+    for (const entry of readdirSync(join(ROOT, rel))) {
+      const child = `${rel}/${entry}`;
+      if (skip(child)) continue;
+      if (statSync(join(ROOT, child)).isDirectory()) visit(child);
+      else if (/\.(ts|tsx|md|json|css)$/.test(entry)) out.push(child);
+    }
+  };
+  visit(relDir);
+  return out;
+};
+const ocrLeftoverFiles = [
+  ...walkOcrFiles("src", () => false),
+  ...walkOcrFiles("e2e", (rel) =>
+    /node_modules|artifacts|^e2e\/test\/screen-ocr\.spec\.ts$/.test(rel)
+  ),
+  ...walkOcrFiles("docs", () => false),
+  "README.md",
+  "SECURITY.md",
+];
+for (const file of ocrLeftoverFiles) {
+  const source = read(file);
+  expect(
+    !source.includes("screen-ocr-button"),
+    file,
+    "screen-ocr-button leftover remains (header OCR duplicate must be gone)"
+  );
+}
 
 // Capture/OCR privacy and non-interference (memory only).
 expect(

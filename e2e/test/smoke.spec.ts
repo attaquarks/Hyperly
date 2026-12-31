@@ -44,9 +44,9 @@ describe("Hyperly startup health", () => {
     // The overlay chrome is the app's root component. If the WebView booted
     // but React crashed, main.tsx paints "Hyperly failed to start" instead —
     // both conditions must be distinguishable.
-    const shell = await $(".hyperly-overlay-shell");
+    const shell = await $(".hyperly-overlay-root");
     await shell.waitForExist({ timeout: 60_000, timeoutMsg:
-      "the overlay shell never rendered — startup hang, crash, or boot-failure paint" });
+      "the overlay root never rendered — startup hang, crash, or boot-failure paint" });
 
     const pageSource = await browser.execute(() => document.documentElement.outerHTML);
     if (/Hyperly failed to start/.test(pageSource)) {

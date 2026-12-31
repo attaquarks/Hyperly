@@ -2,7 +2,9 @@
  * OCR01 slice 2 — overlay screen OCR UI/wiring real-app E2E.
  *
  * Covers:
- *   - global Ctrl+Shift+O registration + overlay header button;
+ *   - global Ctrl+Shift+O registration + the per-room OCR buttons
+ *     (ask-ocr-button / listen-ocr-button), with the old header duplicate
+ *     (screen-ocr-button) absent;
  *   - one shared handler invoking `ocr_scan_screen` once, with mocked OCR text
  *     for deterministic Ask/Listen request assertions;
  *   - real command call leaves overlay visibility/focus/window handles intact
@@ -194,11 +196,13 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     }
   });
 
-  it("registers Ctrl+Shift+O, shows the overlay button, and keeps overlay focus/visibility/windows unchanged on a real OCR call", async () => {
+  it("registers Ctrl+Shift+O, shows the room OCR buttons, and keeps overlay focus/visibility/windows unchanged on a real OCR call", async () => {
     await focusMainWindow();
 
-    const button = await $('[data-testid="screen-ocr-button"]');
-    await button.waitForExist({ timeout: 30_000 });
+    const headerButton = await $('[data-testid="screen-ocr-button"]');
+    expect(await headerButton.isExisting()).toBe(false);
+    const askButton = await $('[data-testid="ask-ocr-button"]');
+    await askButton.waitForExist({ timeout: 30_000 });
 
     await browser.waitUntil(
       async () => {
@@ -229,6 +233,15 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     expect(afterSurface.visible).toBe(beforeSurface.visible);
     expect(afterSurface.focused).toBe(beforeSurface.focused);
     expect((await browser.getWindowHandles()).length).toBe(beforeHandles);
+
+    // Listen room carries its own OCR button; header duplicate stays gone.
+    await $(".hyperly-tab:nth-child(2)").click();
+    await $(".hyperly-listen-body").waitForExist({ timeout: 20_000 });
+    const listenButton = await $('[data-testid="listen-ocr-button"]');
+    await listenButton.waitForExist({ timeout: 20_000 });
+    expect(await headerButton.isExisting()).toBe(false);
+    await $(".hyperly-tab:first-child").click();
+    await $(".hyperly-overlay-content").waitForExist({ timeout: 10_000 });
   });
 
   it("Ask sends OCR text in the system prompt with the exact instruction and handles OCR failure cleanly", async () => {
@@ -245,7 +258,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     });
     server.reset();
 
-    const button = await $('[data-testid="screen-ocr-button"]');
+    const button = await $('[data-testid="ask-ocr-button"]');
     await button.waitForExist({ timeout: 20_000 });
     await button.click();
 
@@ -313,7 +326,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     });
     server.reset();
 
-    const button = await $('[data-testid="screen-ocr-button"]');
+    const button = await $('[data-testid="listen-ocr-button"]');
     await button.waitForExist({ timeout: 20_000 });
     const callsBefore = await browser.execute(
       () =>
@@ -332,7 +345,7 @@ describe("Overlay screen OCR UI/wiring (OCR01 slice 2)", () => {
     );
     await browser.waitUntil(async () => button.isEnabled(), {
       timeout: 10_000,
-      timeoutMsg: "screen OCR button stayed busy after mock result",
+      timeoutMsg: "Listen OCR button stayed busy after mock result",
     });
 
     await quickAction.click();
