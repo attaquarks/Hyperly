@@ -1,147 +1,123 @@
-# 0008 - Liquid Glass overlay architecture
+# 0008 - Overlay clear-glass architecture
 
-- **Status:** Accepted — landed end-to-end on `migration/rust-native`
-  (U01 `73a816f`; U02 `b454243`; U02b `2c2ff80`; U03 `7fdcfcb`; U04 phases
-  `627142d` / `b29b223` / `039e322`; U06 `2154d87`)
-- **Date:** 2026-12-30
-- **Scope:** `package.json`, `package-lock.json`,
-  `src/lib/liquid-glass/index.ts`,
-  `src/pages/settings/components/LiquidGlassSettings.tsx`,
-  `src/pages/settings/index.tsx`, `src/main.tsx`,
-  `scripts/liquid-glass-check.ts`, `scripts/overlay-glass-check.ts`,
-  `e2e/test/overlay-glass.spec.ts`, `src/global.css`,
-  `src/pages/app/` overlay and `src/pages/app/components/speech/ListenFooter.tsx`
+- **Status:** Accepted — clear-glass v2 landed on `migration/rust-native`
+  (Task A `ddf5668` backdrop capture; Task B `092524a` settings module +
+  minimal dashboard; Task C `a144379` shared `OverlayGlass`, overlay/wings CSS
+  and vendored library; Task E tests/guards/docs)
+- **Date:** 2026-12-31
+- **Scope:** `src/vendor/liquidglass/`, `src/lib/overlay-glass.ts`,
+  `src/pages/app/components/OverlayGlass.tsx`,
+  `src/pages/app/components/OverlayChrome.tsx`, `src/pages/HistoryWing.tsx`,
+  `src/pages/LibraryWing.tsx`, `src/global.css`,
+  `src/pages/settings/components/{LiquidGlassSettings.tsx,Theme.tsx}`,
+  `src/contexts/theme.context.tsx`, `src/config/constants.ts`, `src/main.tsx`,
+  `src-tauri/src/backdrop.rs`, `src-tauri/src/lib.rs`,
+  `src-tauri/app-core/src/command_auth.rs`, `package.json`,
+  `package-lock.json`, `scripts/overlay-glass-check.ts`,
+  `e2e/test/overlay-glass.spec.ts`
 - **Reference:** `docs/rust-native-migration/TASKS.md` and
   `docs/rust-native-migration/PROGRESS.md` (the migration ledger owns task
   status; this ADR records the binding UI architecture decision).
 
 ## Context
 
-The overlay used a hand-rolled "ambient glass" CSS system
-(`.glass-ambient`, `.hyperly-ambient-layer`) with a dashboard
-`GlassToggle` switch and an older `overlay_size` size picker inside the
-overlay ListenFooter. The UI redesign replaces that with a single
-liquid-glass system based on quickLiquid (`quick-liquid@0.2.0`, MIT), while
-keeping the dashboard minimal and keeping the app fast on low-end PCs without
-a discrete GPU.
+The earlier overlay glass systems layered painted scenes, multiple sub-surface
+glass blocks, CSS variables, preset optics and an opt-in refraction engine over
+the window. That produced visual noise, per-theme variants and a heavy settings
+surface. The product now wants one clear, minimal glass panel per overlay
+window that looks like the live desktop behind it, with only opacity, blur,
+brightness and Card/Pill geometry configurable.
 
 ## Decision
 
-> Decision wording below is the original accepted record; the landed state and
-> verification are captured in **Consequences / status** and
-> **Verification / open items**.
-
-1. **One system, quickLiquid dependency.** `quick-liquid@0.2.0` is the only
-   added dependency. Shared settings, presets, shapes, persistence and config
-   resolution live in `src/lib/liquid-glass/index.ts`; the dashboard panel is
-   `src/pages/settings/components/LiquidGlassSettings.tsx` replacing the old
-   `GlassToggle` UI.
-2. **Two rendering tiers.**
-   - **Tier-1 (always on):** CSS liquid-glass look (frost, tint, rim, sheen,
-     grain, scene backdrop) driven by the `--lg-*` custom properties.
-   - **Tier-2 (opt-in only):** real quickLiquid SVG refraction on hero
-     overlay surfaces. `trueRefraction` defaults to `false`, `quality`
-     defaults to `medium`, `refractionMode` defaults to `auto`,
-     `magnification` defaults to `1`, `respectPreferences` defaults to `true`,
-     and `cursorTracking`, `hoverLighting` and `parallax` default to `false`.
-     At most four hero surfaces may use Tier-2, and it is never enabled by
-     default or on low-end machines without an explicit user opt-in.
-3. **Resolver contract.** `resolveGlassConfig(surface)` returns an
-   empty partial unless `enabled` and `trueRefraction` are both true; otherwise
-   it returns the verified quickLiquid config with the selected quality,
-   `refractionMode: "auto"`, `magnification: 1`, `respectPreferences` and the
-   per-surface shell/card/control radius.
-4. **Two shapes only.** Overlay geometry is `card` (wide horizontal
-   760x560, label `Card`) or `pill` (vertical tall 520x760, label `Pill`),
-   exported as `SHAPES`. The shape control lives ONLY in dashboard Settings
-   (`#liquid-glass-settings`); the overlay ListenFooter size/shape dropdown is
-   removed in U03 and must never return.
-5. **Dashboard stays minimal.** Dashboard pages use plain minimal shadcn UI
-   (flat/subtle surfaces, clean borders, no aurora or glass reskin); the
-   dashboard hosts the Liquid Glass settings panel but is not itself
-   reskinned. Phase 2 dashboard cleanup and removal of orphaned legacy glass
-   classes/tokens follows after U02 lands.
-6. **Single overlay system; legacy ambient-glass retired.** The old
-   `.glass-ambient` / `.hyperly-ambient-layer` overlay layers, aurora overlay
-   CSS and "Ambient Glass" settings UI are retired; there is no parallel
-   ambient-glass system once U02 lands. U01 keeps a temporary
-   `toggleOverlayGlass(checked)` bridge in `LiquidGlassSettings` solely so the
-   existing overlay and E2E stay live until U02 removes it together with the
-   old ambient system and spec.
-7. **Persistence and legacy migration.** Settings are stored locally at
-   `hyperly.liquid-glass` and synced across windows through the `storage`
-   event (`getLiquidGlassSettings`, `setLiquidGlassSettings`,
-   `useLiquidGlassSettings`, `subscribe`). When the new key is absent, one-time
-   migration maps old `customizable.glass.overlay === false` to
-   `enabled: false`, old `overlay_size: "wide"` to `shape: "card"` and
-   `"tall"` to `shape: "pill"`; other `overlay_size` values are ignored and an
-   existing new key always wins.
-8. **CSS variable and DOM contract (U01 merged).** `applyLiquidGlassVars`
-   writes 25 custom properties on `document.documentElement`:
-   `--lg-enabled`, `--lg-appearance`, `--lg-material`, `--lg-shape`,
-   `--lg-blur`, `--lg-saturation`, `--lg-tint`, `--lg-tint-opacity`,
-   `--lg-refraction`, `--lg-bezel`, `--lg-thickness`, `--lg-ior`,
-   `--lg-dispersion`, `--lg-dispersion-mode`, `--lg-light-angle`,
-   `--lg-edge-highlight`, `--lg-specular`, `--lg-fresnel`, `--lg-elevation`,
-   `--lg-noise-opacity`, `--lg-noise-scale`, `--lg-radius-shell`,
-   `--lg-radius-card`, `--lg-radius-control`, `--lg-true-refraction`.
-   Boot applies these before first paint in every window and subscribes for
-   cross-window changes (`src/main.tsx`). The settings panel is
-   `#liquid-glass-settings` with `data-testid="lg-*"` controls. The overlay DOM
-   contract pending U02 is the shell classes
-   `hyperly-overlay-shell liquid-glass-shell` with
-   `data-liquid-glass="card|pill"`, the `.hyperly-liquid-scene` backdrop layer
-   and `.lg-surface*` surface classes.
+1. **One WebGL shader, vendored.** `@ybouane/liquidglass@1.0.3` (MIT) is
+   vendored at `src/vendor/liquidglass/` (`index.js` exact build copy,
+   `index.d.ts`, `README.md`, `LICENSE`). No npm dependency is added; the
+   previous overlay shader dependency (`quick-liquid`) was removed from
+   `package.json`/`package-lock.json`, and `src/lib/liquid-glass/` was deleted.
+2. **Live desktop backdrop capture (Rust, memory-only).**
+   `src-tauri/src/backdrop.rs` exposes `start_overlay_backdrop` and
+   `stop_overlay_backdrop`. The first start spawns one background thread that
+   captures each active glass window's screen region (Windows GDI BitBlt, ~10
+   fps, JPEG quality 75), skips unchanged frames via a subsampled checksum and
+   emits the base64 JPEG over `overlay-backdrop-frame` to that window only.
+   Frames stay in memory — never written to disk, logs, DB or network. The
+   thread exits when the active-window registry empties. Non-Windows builds
+   compile to a stub that emits no frames, leaving a transparent text-only
+   fallback. `OVERLAY_BACKDROP_COMMANDS` authorizes both commands for exactly
+   `main`, `history-wing` and `library-wing` (not `dashboard`).
+3. **One shared glass component for all overlay windows.**
+   `src/pages/app/components/OverlayGlass.tsx` renders the library root
+   (`.hyperly-glass-root[data-glass-ready]`), the hidden JPEG source canvas
+   (`.hyperly-glass-source`) and the single glass layer
+   (`.hyperly-glass-layer`). It listens for `overlay-backdrop-frame`, decodes
+   with `createImageBitmap`, drops intermediate frames while a decode is in
+   flight, draws the latest frame, lazily initialises `LiquidGlass` on the
+   first frame, calls `markChanged(source)` after each frame and writes
+   `toLiquidGlassConfig(settings, cornerRadius)` to `data-config` live.
+   `OverlayChrome` (main overlay, radius 28/36) and `HistoryWing` /
+   `LibraryWing` (radius 22) all mount this same component; there is no
+   sub-surface glass component, painted scene, aurora, `lg-*` surface,
+   `--lg-*` variable or `backdrop-filter` layer.
+4. **Hairline-only neutral UI.** The overlay UI sits above the glass in
+   `.hyperly-overlay-ui` with white text, subtle text-shadow, transparent
+   backgrounds and white hairline borders (`rgb(255 255 255 / 0.18)`, hover
+   `0.42`, active `0.55`). The overlay has no dark/light theme variants and no
+   theme toggle; theme is dashboard-only. Pill shape keeps compact rules via
+   `.hyperly-overlay-root[data-liquid-glass="pill"]`. Wings use the same
+   transparent bubble (`.hyperly-wing-shell` / `.hyperly-wing-bubble`,
+   22 px radius).
+5. **Minimal dashboard settings.** `src/lib/overlay-glass.ts` owns
+   `hyperly.overlay-glass`: `{ opacity, blur, brightness, shape }` with
+   defaults `{ opacity: 0.8, blur: 0.2, brightness: 0, shape: "card" }`.
+   `normalizeOverlayGlassSettings` clamps opacity 0..1, blur 0..1 and
+   brightness -0.5..0.5, validates the shape enum and never throws. Shapes are
+   Card `760x560` (radius 28) and Pill `520x760` (radius 36). On first read
+   with the new key absent, only a valid `shape` is carried over from the old
+   `hyperly.liquid-glass` value; old keys are never written or deleted. The
+   dashboard panel `#overlay-glass-settings` (`og-settings`) exposes only
+   `og-opacity` (0..100 %, stored /100), `og-blur` (0..100 %, stored /100),
+   `og-brightness` (-50..50 signed %, stored /100), `og-shape` with
+   `og-shape-card`/`og-shape-pill`, and `og-reset`, and applies live across
+   windows via the storage event.
+6. **Neutral shader config, no optics controls.**
+   `toLiquidGlassConfig(settings, cornerRadius)` emits the user's opacity,
+   `blurAmount = blur`, brightness and corner radius with fixed neutral
+   constants: refraction 0, chromAberration 0, distortion 0, specular 0,
+   saturation 0, tintStrength 0, edgeHighlight 0.05, fresnel 1, shadowOpacity/
+   Spread/OffsetY 0, zRadius 40, floating/button false. Refraction, chromatic
+   aberration, enable/disable, appearance, material presets, quality and
+   advanced controls are gone from the UI and config.
+7. **Removed legacies.** The separate Window Transparency slider and its
+   `TRANSPARENCY` storage key / `--opacity` CSS variable are removed; opacity
+   is the only transparency control. The duplicate overlay header OCR button is
+   removed; the per-room OCR buttons (`ask-ocr-button`, `listen-ocr-button`) and
+   the shared Ctrl+Shift+O handler remain. The dashboard stays minimal shadcn UI
+   with no glass reskin.
 
 ## Consequences / status
 
-Final landed state (`migration/rust-native` @ `2154d87`):
-
-- **U01 (`73a816f`):** dependency pin; `src/lib/liquid-glass` schema,
-  defaults, `MATERIAL_PRESETS`, `SHAPES`, migration, validation, hook,
-  subscription, `resolveGlassConfig`, `applyLiquidGlassVars`; dashboard
-  `LiquidGlassSettings` panel (simple + advanced + reset); `GlassToggle`
-  removed; boot variable sync; `scripts/liquid-glass-check.ts`.
-- **U02 (`b454243`) + U02b (`2c2ff80`):** old ambient-glass overlay removal and
-  full overlay re-skin (`.hyperly-liquid-scene`, `liquid-glass-shell`,
-  `.lg-surface*`, Tier-2 `LiquidSurface` on the composer/answer/nav pill only
-  when `trueRefraction` is on, ListenFooter shape picker removed, settings
-  bridge removed); U05 audit fixes make `MATERIAL_PRESETS` authoritative
-  (forward only differing overrides + material sync), resolve
-  `appearance: "auto"` from the app theme, and keep the Tier-2 composer focus
-  ring (`scripts/liquid-glass-tier2-check.ts`).
-- **U03 (`7fdcfcb`):** Card `760x560` / Pill `520x760` window + shell-radius
-  switch, unitless `--lg-radius-*` `calc(... * 1px)` usage, reduced-transparency
-  and master-off solid fallbacks, rewritten overlay E2E (card/pill dark+light
-  and optics-on screenshots, engine/blob/console assertions) and
-  `scripts/overlay-glass-check.ts`.
-- **U04 (`627142d`, `b29b223`, `039e322`):** ADR-0008; minimal dashboard
-  sidebar and aurora canvas removal; legacy dashboard glass classes/tokens and
-  `GlassBackdrop` removed with flattened card/dialog/dropdown/popover
-  primitives; dashboard remains minimal shadcn UI.
-- **U06 (`2154d87`):** master-off fallback active tab is opaque/solid in dark
-  and light (no translucent gradient), descendant action/error blur removed,
-  light fallback E2E and active-tab background alpha/contrast asserts + guard
-  lock.
+- Main overlay and history/library wings each render one shared
+  `OverlayGlass` layer; settings changes update `.hyperly-glass-layer`
+  `data-config` without reloading; `data-glass-ready="true"` once a backdrop
+  frame is drawn and the shader instance exists.
+- `opacity: 0` drives shader output alpha to 0, so the injected glass canvas is
+  transparent while text/buttons remain; `opacity > 0` renders visible glass.
+- `npx tsc --noEmit`, `npm run build`, `node --experimental-strip-types
+  --check scripts/overlay-glass-check.ts`, `node scripts/run-guards.mjs` and the
+  strict E2E TypeScript check are green on Task E.
 
 ## Verification / open items
 
-- `scripts/liquid-glass-check.ts` pins schema/defaults/validation, presets,
-  shapes, Tier-2 defaults and opt-in behavior, storage key + legacy migration,
-  cross-window storage sync, the 25 CSS variable names, settings UI ids/copy
-  and removal of the old `GlassToggle`/ambient-only settings remnants.
-- `scripts/liquid-glass-tier2-check.ts` pins preset-authoritative forwarding,
-  material sync and app-theme appearance resolution;
-  `scripts/overlay-glass-check.ts` pins the overlay scene/surfaces, shapes,
-  reduced-transparency and master-off fallbacks, opt-in Tier-2 caps, legacy
-  glass removal and the required E2E screenshots/controls.
-- On merged `2154d87`: `npx tsc --noEmit`, `npm run build` and `npm run guards`
-  (57 guards) are green; integration Desktop E2E CI run `52846446637` passed all
-  three jobs (Windows app build + UI smoke, Windows dev-server mode, Live
-  AI/STT providers).
-- Residual evidence note (U07): the CI artifacts for `52846446637` include
-  `liquid-card-dark`, `liquid-card-light`, `liquid-pill-dark`,
-  `liquid-pill-light`, `liquid-optics-on-card-dark` and the Listen room; the
-  master-off dark/light fallback is covered by computed E2E assertions
-  (opaque shell/surface/active-tab alpha + contrast) but is not captured as a
-  screenshot in that run. No functional Liquid Glass gaps remain.
+- `scripts/overlay-glass-check.ts` is the single guard: it imports
+  `src/lib/overlay-glass.ts` for real storage/migration/clamp/config
+  assertions, checks the vendored library and absence of the old dependency, the
+  three `OverlayGlass` hosts, single glass CSS contract, minimal `og-*`
+  dashboard panel, removed transparency/header-OCR/old glass code, Rust
+  backdrop commands + `command-authz-drift-check`, and the required E2E
+  screenshots (`glass-card`, `glass-pill`, `glass-opacity-zero`, `glass-wing`).
+- `e2e/test/overlay-glass.spec.ts` drives the real app: dashboard sliders
+  persist to `hyperly.overlay-glass` and update live `data-config`, opacity 0
+  clears injected canvas alpha while text remains, Card/Pill resize to
+  `760x560`/`520x760` with cornerRadius 28/36, and both wings reach
+  `data-glass-ready="true"` with radius 22.

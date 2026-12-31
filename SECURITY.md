@@ -169,21 +169,24 @@ verify-before-delete on the same keychain contract as AI. See
   typed TS wrapper, shortcut/overlay wiring and Ask/Listen parity are present
   (`src/lib/screen-ocr.ts`, `e2e/test/screen-ocr.spec.ts`); the binding contract
   is [ADR-0005](./docs/decisions/0005-ocr01-screen-ocr-privacy-contract.md).
-- **Liquid Glass UI settings:** the overlay-only liquid-glass system stores
-  its preferences locally at `hyperly.liquid-glass` (with one-time migration
-  from legacy `customizable.glass.overlay` and `overlay_size`) and exposes
-  them in the dashboard Settings panel; these are local UI preferences, not
-  secrets or network state. The dashboard remains minimal shadcn UI with no
-  glass reskin. Tier-1 CSS liquid glass over a painted in-window scene is the
-  base; Tier-2 real SVG refraction via `quick-liquid@0.2.0` is opt-in only
-  (`trueRefraction` default `false`, quality default `medium`, <=4 hero overlay
-  surfaces, `refractionMode: "auto"`, `respectPreferences: true`,
-  `cursorTracking`/`parallax` default `false`) for low-end-PC performance.
-  Turning Liquid Glass off or preferring reduced transparency falls back to an
-  opaque solid shell (including a solid active tab) with no blur; no OS
-  acrylic or desktop blur is used. The old ambient-glass overlay and legacy
-  dashboard glass code are removed. See
-  [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
+- **Overlay clear glass:** overlay preferences are local UI settings stored at
+  `hyperly.overlay-glass` (`{ opacity, blur, brightness, shape }` with clamps;
+  first read carries over only a valid `shape` from the old
+  `hyperly.liquid-glass` key, and old keys are never written or deleted). They
+  are not secrets or network state. The dashboard stays minimal shadcn UI and
+  exposes only opacity/blur/brightness, Card/Pill shape and reset; the Window
+  Transparency slider and its storage key are removed. The overlay renders the
+  vendored `@ybouane/liquidglass@1.0.3` (MIT) WebGL shader over a live desktop
+  backdrop captured by Rust (`start_overlay_backdrop`/`stop_overlay_backdrop`,
+  GDI BitBlt, JPEG frames emitted as `overlay-backdrop-frame`). The capture is
+  memory-only: frames are never written to disk, logs, the database or the
+  network, are emitted only to the requesting `main`/`history-wing`/
+  `library-wing` window, and both commands are restricted to those three window
+  labels by `OVERLAY_BACKDROP_COMMANDS`. Non-Windows builds emit no frames and
+  fall back to transparent text-only UI. No OS acrylic, desktop blur or
+  `quick-liquid` dependency is used; no refraction, aurora, painted scene,
+  optics presets, overlay theme variants or duplicate header OCR button remain.
+  See [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 
 ### CSP and Tauri capabilities (locked-down state)
 

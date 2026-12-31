@@ -30,7 +30,7 @@ Environment overrides (set by CI, optional locally):
 A spawned process proves nothing. The spec asserts the real readiness
 condition:
 
-1. The overlay shell (`.hyperly-overlay-shell`) renders within 60 s.
+1. The overlay root (`.hyperly-overlay-root`) renders within 60 s.
 2. The boot-failure paint ("Hyperly failed to start") is **absent**.
 3. The shell occupies non-zero space (not a blank screen).
 4. The WebView's JS event loop is advancing (two `performance.now()` probes).
