@@ -9,7 +9,7 @@ export const AIProviders = (settings: UseSettingsReturn) => {
   const [editing, setEditing] = useState<TYPE_PROVIDER | null>(null);
   return (
     <div id="ai-providers" className="space-y-3">
-      <Card className="p-4 space-y-4 border-input/50 !bg-transparent">
+      <Card className="p-4 space-y-4">
         <Header
           title="Choose your AI provider"
           description="Pick a provider, add its key and model."

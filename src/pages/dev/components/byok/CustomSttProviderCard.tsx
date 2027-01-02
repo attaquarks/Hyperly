@@ -304,7 +304,7 @@ const CustomSttForm = ({
   };
 
   return (
-    <Card className="p-3 border !bg-transparent border-input/50 space-y-3">
+    <Card className="p-3 space-y-3">
       <Header
         title={editing ? "Edit custom STT provider" : "Bring your own key"}
         description="Configure a streaming WebSocket and/or an HTTP batch endpoint."
@@ -352,7 +352,7 @@ const CustomSttForm = ({
       </div>
 
       {streamingEnabled && (
-        <div className="space-y-3 rounded-xl border border-input/40 p-3">
+        <div className="glass-control-soft space-y-3 rounded-xl p-3">
           <Header title="Streaming" description="" />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             <Field label="WebSocket URL">
@@ -627,7 +627,7 @@ const CustomSttForm = ({
       )}
 
       {batchEnabled && (
-        <div className="space-y-3 rounded-xl border border-input/40 p-3">
+        <div className="glass-control-soft space-y-3 rounded-xl p-3">
           <Header title="Batch" description="" />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             <Field label="Endpoint URL">

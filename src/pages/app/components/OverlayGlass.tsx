@@ -1,179 +1,89 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type Event } from "@tauri-apps/api/event";
 import {
-  toLiquidGlassConfig,
+  tintAlphaForOpacity,
   useOverlayGlassSettings,
-  type OverlayGlassSettings,
 } from "@/lib/overlay-glass";
-import { LiquidGlass } from "@/vendor/liquidglass";
 
-const decodeJpegFrame = async (payload: string): Promise<ImageBitmap> => {
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+type BackdropCapabilities = {
+  blur: boolean;
+  material: string;
 };
 
-// StrictMode double-mounts need start -> stop -> start to reach Rust in order;
-// otherwise a late stop can empty the backdrop registry after the second start.
-let backdropOp: Promise<unknown> = Promise.resolve();
-const enqueueBackdropOp = (op: () => Promise<unknown>): Promise<unknown> => {
-  backdropOp = backdropOp.then(op, op);
-  return backdropOp;
+type OverlayGlassProps = {
+  cornerRadius: number;
+  /** Main overlay passes its shape size so the resize happens before the
+   * native backdrop/region is applied. Wings leave it undefined. */
+  size?: { width: number; height: number };
 };
 
-export const OverlayGlass = ({ cornerRadius }: { cornerRadius: number }) => {
+/**
+ * Shared overlay glass surface. The tint/gradients/rim are pure CSS; the OS
+ * blurs the real desktop behind the transparent window (no capture, no WebGL).
+ */
+export const OverlayGlass = ({ cornerRadius, size }: OverlayGlassProps) => {
   const { settings } = useOverlayGlassSettings();
   const rootRef = useRef<HTMLDivElement>(null);
-  const sourceRef = useRef<HTMLCanvasElement>(null);
-  const glassRef = useRef<HTMLDivElement>(null);
-  const instanceRef = useRef<LiquidGlass | null>(null);
-  const settingsRef = useRef<OverlayGlassSettings>(settings);
-  const radiusRef = useRef(cornerRadius);
-  const frameDrawnRef = useRef(false);
-  const decodingRef = useRef(false);
-  const pendingRef = useRef<string | null>(null);
-  const initAttemptedRef = useRef(false);
-
-  useEffect(() => {
-    settingsRef.current = settings;
-    radiusRef.current = cornerRadius;
-    const layer = glassRef.current;
-    if (layer) {
-      layer.dataset.config = JSON.stringify(
-        toLiquidGlassConfig(settings, cornerRadius)
-      );
-    }
-  }, [settings, cornerRadius]);
+  const appliedSizeRef = useRef<string | null>(null);
+  const tintAlpha = tintAlphaForOpacity(settings.opacity);
 
   useEffect(() => {
     let cancelled = false;
 
-    const processFrames = async (first: string): Promise<void> => {
-      if (cancelled) return;
-      decodingRef.current = true;
-      let payload: string | null = first;
+    const apply = async () => {
       try {
-        while (payload !== null && !cancelled) {
-          pendingRef.current = null;
-          const bitmap = await decodeJpegFrame(payload);
-          if (cancelled) {
-            bitmap.close();
-            break;
+        if (size) {
+          const sizeKey = `${size.width}x${size.height}`;
+          // Only resize/re-center when the shape actually changes, never on a
+          // blur toggle (which must not move a window the user positioned).
+          if (appliedSizeRef.current !== sizeKey) {
+            await invoke("set_window_size", {
+              width: size.width,
+              height: size.height,
+            });
+            appliedSizeRef.current = sizeKey;
           }
-          const canvas = sourceRef.current;
-          const ctx = canvas?.getContext("2d");
-          if (!canvas || !ctx) {
-            bitmap.close();
-            break;
-          }
-          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-            canvas.width = bitmap.width;
-            canvas.height = bitmap.height;
-          }
-          ctx.drawImage(bitmap, 0, 0);
-          bitmap.close();
-          frameDrawnRef.current = true;
-
-          if (!instanceRef.current && !initAttemptedRef.current) {
-            initAttemptedRef.current = true;
-            const root = rootRef.current;
-            const layer = glassRef.current;
-            if (root && layer) {
-              try {
-                const instance = await LiquidGlass.init({
-                  root,
-                  glassElements: [layer],
-                  defaults: toLiquidGlassConfig(
-                    settingsRef.current,
-                    radiusRef.current
-                  ),
-                });
-                if (cancelled) {
-                  instance.destroy();
-                  break;
-                }
-                instanceRef.current = instance;
-              } catch (error) {
-                console.error("OverlayGlass: Liquid Glass init failed", error);
-              }
-            }
-          }
-
-          const instance = instanceRef.current;
-          if (instance && sourceRef.current && !cancelled) {
-            instance.markChanged(sourceRef.current);
-            if (rootRef.current) {
-              rootRef.current.dataset.glassReady = "true";
-            }
-          }
-          payload = pendingRef.current;
         }
+        if (cancelled) return;
+        const caps = await invoke<BackdropCapabilities>(
+          "set_overlay_backdrop",
+          { blur: settings.blur, radius: cornerRadius }
+        );
+        if (cancelled || !rootRef.current) return;
+        const supported = !!caps?.blur;
+        const applied = supported && settings.blur;
+        rootRef.current.dataset.blurSupported = String(supported);
+        rootRef.current.dataset.blurApplied = String(applied);
+        rootRef.current.dataset.material = caps?.material ?? "none";
       } catch (error) {
         if (!cancelled) {
-          console.error("OverlayGlass: failed to draw backdrop frame", error);
+          console.error("OverlayGlass: failed to apply backdrop", error);
         }
-      } finally {
-        if (!cancelled) decodingRef.current = false;
       }
     };
 
-    const handleFrame = (event: Event<string>) => {
-      if (cancelled || !event.payload) return;
-      if (decodingRef.current) {
-        pendingRef.current = event.payload;
-        return;
-      }
-      void processFrames(event.payload);
-    };
-
-    let unlisten: (() => void) | null = null;
-    void listen<string>("overlay-backdrop-frame", handleFrame).then((off) => {
-      if (cancelled) {
-        off();
-        return;
-      }
-      unlisten = off;
-    });
-    void enqueueBackdropOp(() =>
-      invoke("start_overlay_backdrop").catch((error) => {
-        console.error("OverlayGlass: failed to start backdrop capture", error);
-      })
-    );
-
+    void apply();
     return () => {
       cancelled = true;
-      unlisten?.();
-      unlisten = null;
-      instanceRef.current?.destroy();
-      instanceRef.current = null;
-      initAttemptedRef.current = false;
-      frameDrawnRef.current = false;
-      decodingRef.current = false;
-      pendingRef.current = null;
-      if (rootRef.current) {
-        rootRef.current.dataset.glassReady = "false";
-      }
-      void enqueueBackdropOp(() =>
-        invoke("stop_overlay_backdrop").catch(() => {})
-      );
     };
-    // Mount-only lifecycle: settings/radius are read through refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [settings.blur, cornerRadius, size?.width, size?.height]);
+
+  const style = {
+    "--og-radius": `${cornerRadius}px`,
+    "--og-tint-alpha": String(tintAlpha),
+  } as CSSProperties;
 
   return (
     <div
-      className="hyperly-glass-root"
-      data-glass-ready="false"
       ref={rootRef}
+      className="hyperly-glass-root"
+      data-glass-ready="true"
+      data-blur={settings.blur ? "on" : "off"}
+      data-opacity={Math.round(settings.opacity * 100)}
+      style={style}
       aria-hidden="true"
     >
-      <canvas className="hyperly-glass-source" ref={sourceRef} />
-      <div className="hyperly-glass-layer" ref={glassRef} />
+      <div className="hyperly-glass-layer" />
     </div>
   );
 };

@@ -2493,7 +2493,9 @@ dependencies = [
  "tracing",
  "wasapi",
  "webview2-com",
+ "window-vibrancy",
  "windows 0.61.3",
+ "windows-version",
  "winreg",
  "xcap",
 ]

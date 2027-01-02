@@ -43,7 +43,7 @@ export const VoiceSensitivity = () => {
         description="How quiet speech can be and still be detected — it applies to your microphone and to system-audio capture. Raise it to catch softer speech, lower it when background noise keeps triggering."
       />
 
-      <div className="rounded-md border border-input/50 p-4 space-y-3">
+      <div className="glass-panel rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium">Sensitivity</span>
           <span className="text-xs tabular-nums text-muted-foreground">

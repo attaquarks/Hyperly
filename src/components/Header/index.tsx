@@ -34,7 +34,7 @@ export const Header = ({
           rightSlot ? "flex-row justify-between items-center" : "flex-col"
         } ${
           isMainTitle && (showBorder || !rightSlot)
-            ? "border-b border-input/50 pb-2"
+            ? "header-rule pb-3"
             : ""
         }`,
         className
@@ -43,16 +43,16 @@ export const Header = ({
       <div className="flex items-center gap-2">
         {allowBackButton && (
           <Button size="icon" variant="outline" onClick={() => navigate(-1)}>
-            <ArrowLeftIcon className="size-3 lg:size-4 transition-all duration-300" />
+            <ArrowLeftIcon className="size-3 transition-all duration-300 lg:size-4" />
           </Button>
         )}
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-1">
           <Label
             className={`${cn(
               "font-semibold line-clamp-1",
               isMainTitle
-                ? "text-md lg:text-lg"
-                : "text-xs lg:text-sm transition-all duration-300"
+                ? "dashboard-title text-base lg:text-lg"
+                : "text-xs transition-all duration-300 lg:text-sm"
             )} ${titleClassName}`}
           >
             {title}
@@ -61,8 +61,8 @@ export const Header = ({
             className={cn(
               `select-none text-muted-foreground leading-relaxed ${
                 isMainTitle
-                  ? "text-xs lg:text-sm"
-                  : "text-[10px] lg:text-xs transition-all duration-300"
+                  ? "text-xs lg:text-[13px]"
+                  : "text-[10px] transition-all duration-300 lg:text-xs"
               } ${descriptionClassName}`
             )}
           >

@@ -50,7 +50,7 @@ const Audio = () => {
 
       <DeadLetterAudio />
 
-      <div className="text-xs text-amber-600 bg-amber-500/10 p-3 rounded-md mb-4 space-y-2">
+      <div className="glass-control-soft space-y-2 rounded-2xl border-amber-400/25 p-4 text-xs leading-relaxed text-amber-700 dark:text-amber-200">
         <p>
           <strong>⚠️ If selected devices don't work:</strong> Please verify your
           default system audio settings. Go to{" "}
@@ -59,7 +59,7 @@ const Audio = () => {
           Ensure the correct devices are set as default in your operating
           system.
         </p>
-        <p className="text-amber-600/80">
+        <p className="text-amber-700/80 dark:text-amber-200/75">
           <strong>Note:</strong> If the selected device fails or is unavailable,
           Hyperly will automatically fall back to your system's default audio
           devices.

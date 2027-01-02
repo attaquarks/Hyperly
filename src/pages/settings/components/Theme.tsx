@@ -12,7 +12,7 @@ export const Theme = () => {
   const { theme, setTheme } = useTheme();
 
   return (
-    <div id="theme" className="relative space-y-3">
+    <div id="theme" className="glass-panel relative space-y-3 p-5">
       <Header
         title="Theme Customization"
         description="Personalize your experience with a custom theme"

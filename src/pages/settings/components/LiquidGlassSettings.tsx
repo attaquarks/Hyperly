@@ -1,50 +1,17 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { RotateCcwIcon } from "lucide-react";
-import { Button, Header, Label, Slider } from "@/components";
+import { Button, Header, Label, Slider, Switch } from "@/components";
 import {
   SHAPES,
   useOverlayGlassSettings,
   type OverlayGlassShape,
 } from "@/lib/overlay-glass";
 
-interface SliderRowProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  testId: string;
-  onChange: (value: number) => void;
-  format: (value: number) => string;
-}
-
-const SliderRow = ({
-  label,
-  value,
-  min,
-  max,
-  step,
-  testId,
-  onChange,
-  format,
-}: SliderRowProps) => (
-  <div className="space-y-1.5">
-    <div className="flex items-center justify-between gap-2">
-      <Label className="text-xs font-medium">{label}</Label>
-      <span className="text-[11px] tabular-nums text-muted-foreground">
-        {format(value)}
-      </span>
-    </div>
-    <Slider
-      aria-label={label}
-      data-testid={testId}
-      value={[value]}
-      min={min}
-      max={max}
-      step={step}
-      onValueChange={(next: number[]) => onChange(next[0])}
-    />
-  </div>
-);
+type BackdropCapabilities = {
+  blur: boolean;
+  material: string;
+};
 
 export const LiquidGlassSettings = ({
   className,
@@ -52,49 +19,75 @@ export const LiquidGlassSettings = ({
   className?: string;
 }) => {
   const { settings, updateSettings, resetSettings } = useOverlayGlassSettings();
+  const [backdrop, setBackdrop] = useState<BackdropCapabilities | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<BackdropCapabilities>("get_overlay_backdrop_capabilities")
+      .then((caps) => {
+        if (!cancelled) setBackdrop(caps);
+      })
+      .catch(() => {
+        // The overlay still works without native blur; leave the toggle usable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const blurUnsupported = backdrop?.blur === false;
 
   return (
     <div
       id="overlay-glass-settings"
       data-testid="og-settings"
-      className={`space-y-4 ${className ?? ""}`}
+      className={`glass-panel space-y-4 p-5 ${className ?? ""}`}
     >
       <Header
         title="Overlay Glass"
-        description="Clear glass for the overlay windows."
+        description="See-through tint and native desktop blur for the overlay windows."
         isMainTitle
       />
 
-      <SliderRow
-        label="Opacity"
-        value={Math.round(settings.opacity * 100)}
-        min={0}
-        max={100}
-        step={1}
-        testId="og-opacity"
-        onChange={(value) => updateSettings({ opacity: value / 100 })}
-        format={(value) => `${value}%`}
-      />
-      <SliderRow
-        label="Blur"
-        value={Math.round(settings.blur * 100)}
-        min={0}
-        max={100}
-        step={1}
-        testId="og-blur"
-        onChange={(value) => updateSettings({ blur: value / 100 })}
-        format={(value) => `${value}%`}
-      />
-      <SliderRow
-        label="Brightness"
-        value={Math.round(settings.brightness * 100)}
-        min={-50}
-        max={50}
-        step={1}
-        testId="og-brightness"
-        onChange={(value) => updateSettings({ brightness: value / 100 })}
-        format={(value) => `${value > 0 ? "+" : ""}${value}%`}
-      />
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-medium">Opacity</Label>
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {Math.round(settings.opacity * 100)}%
+          </span>
+        </div>
+        <Slider
+          aria-label="Opacity"
+          data-testid="og-opacity"
+          value={[Math.round(settings.opacity * 100)]}
+          min={0}
+          max={100}
+          step={1}
+          onValueChange={(next: number[]) =>
+            updateSettings({ opacity: next[0] / 100 })
+          }
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col">
+          <Label className="text-xs font-medium">Blur</Label>
+          <span className="text-[10px] text-muted-foreground">
+            {blurUnsupported
+              ? "Native blur is unavailable on this platform"
+              : settings.blur
+                ? "Native desktop blur on"
+                : "Native desktop blur off"}
+          </span>
+        </div>
+        <Switch
+          aria-label="Blur"
+          data-testid="og-blur"
+          checked={settings.blur && !blurUnsupported}
+          disabled={blurUnsupported}
+          onCheckedChange={(checked) => updateSettings({ blur: checked })}
+        />
+      </div>
 
       <div className="space-y-2">
         <Label className="text-xs font-medium">Shape</Label>

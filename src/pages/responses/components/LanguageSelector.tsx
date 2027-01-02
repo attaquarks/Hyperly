@@ -26,7 +26,7 @@ export const LanguageSelector = () => {
   }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="glass-panel space-y-4 p-5">
       <Header
         title="Response Language"
         description="Select the language for AI responses. Setting applies globally to all providers and conversations. Language support may vary depending on your selected LLM provider"

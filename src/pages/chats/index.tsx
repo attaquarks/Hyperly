@@ -41,12 +41,12 @@ const Dashboard = () => {
           />
         ) : (
           <div className="flex flex-col gap-6 pb-8">
-            <div className="relative mb-4 w-1/3">
+            <div className="relative w-full max-w-sm">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
                 placeholder="Search conversations..."
-                className="pl-9 focus-visible:ring-0 focus-visible:ring-offset-0"
+                className="pl-9"
                 value={conversations.search}
                 onChange={(e) => conversations.setSearch(e.target.value)}
               />
@@ -63,25 +63,26 @@ const Dashboard = () => {
               )
               .map((dateKey) => (
                 <div key={dateKey} className="flex flex-col gap-3">
-                  <p className="text-xs text-muted-foreground select-none font-medium">
+                  <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground select-none">
+                    <span className="size-1.5 rounded-full bg-brand-2" />
                     {moment(dateKey).format("ddd, MMM D")}
                   </p>
                   <div className="grid grid-cols-1 gap-3">
                     {groupedConversations[dateKey].map((doc) => (
                       <Card
                         key={doc.id}
-                        className="shadow-none select-none p-4 gap-0 group relative transition-all !bg-black/5 dark:!bg-white/5 hover:!border-primary/50 cursor-pointer"
+                        className="glass-card glass-card-interactive group relative cursor-pointer select-none p-4 gap-0"
                         onClick={() => navigate(`/chats/view/${doc.id}`)}
                       >
-                        <div className="flex items-center justify-between">
-                          <p className="line-clamp-1 text-sm mr-8">
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="line-clamp-1 text-sm font-medium mr-4">
                             {doc.title}
                           </p>
-                          <div className="flex items-center gap-1">
-                            <Badge variant="outline" className="text-xs">
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Badge variant="outline" className="text-[11px]">
                               {doc.messages.length} messages
                             </Badge>
-                            <Badge variant="outline" className="text-xs">
+                            <Badge variant="outline" className="text-[11px]">
                               {moment(doc.updatedAt).format("hh:mm A")}
                             </Badge>
                           </div>

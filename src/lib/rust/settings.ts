@@ -2,7 +2,7 @@
  * Typed Tauri-command wrappers for the Rust settings store (F06/F07).
  *
  * All migrated non-secret settings live in `app_settings` on the Rust side;
- * cosmetic preferences (theme, transparency, overlay size, cursor) stay in
+ * cosmetic preferences (theme, cursor, overlay glass and overlay size) stay in
  * localStorage. `settings_set` returns the full snapshot and emits
  * `settings-changed { key }` to every window.
  */
