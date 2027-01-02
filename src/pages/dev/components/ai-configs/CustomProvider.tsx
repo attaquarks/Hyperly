@@ -34,7 +34,7 @@ export const CustomProviders = ({ allAiProviders }: UseSettingsReturn) => {
                 return (
                   <Card
                     key={provider?.id}
-                    className="p-3 border !bg-transparent border-input/50"
+                    className="p-3"
                   >
                     <div className="flex items-center justify-between">
                       <div>
@@ -90,8 +90,8 @@ export const CustomProviders = ({ allAiProviders }: UseSettingsReturn) => {
 
       {/* Delete Confirmation Dialog */}
       {deleteConfirm && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-background border rounded-lg p-6 max-w-md mx-4">
+        <div className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center">
+          <div className="glass-elevated mx-4 max-w-md p-6">
             <h3 className="text-lg font-semibold mb-2">
               Delete Custom Provider
             </h3>

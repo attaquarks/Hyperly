@@ -17,14 +17,14 @@ export const AutoScrollToggle = () => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="glass-panel space-y-4 p-5">
       <Header
         title="Auto-Scroll Behavior"
         description="Control whether responses automatically scroll to the bottom. This setting applies immediately and controls whether responses automatically scroll to the latest content as it streams"
         isMainTitle
       />
 
-      <div className="flex items-center justify-between p-4 border rounded-xl">
+      <div className="glass-control-soft flex items-center justify-between rounded-2xl p-4">
         <div className="flex items-center space-x-3">
           <div>
             <Label className="text-sm font-medium">

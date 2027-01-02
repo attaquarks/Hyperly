@@ -7,16 +7,19 @@ const LEGACY_STORAGE_KEY = "hyperly.liquid-glass";
 export type OverlayGlassShape = "card" | "pill";
 
 export interface OverlayGlassSettings {
+  /** Strength of the glass tint: 0 = no tint (clear), 1 = maximum tint. */
   opacity: number;
-  blur: number;
-  brightness: number;
+  /** Native OS backdrop blur (fixed platform strength). */
+  blur: boolean;
   shape: OverlayGlassShape;
 }
 
+/** Tint alpha at opacity 1. Kept below 1 so the glass stays see-through. */
+export const OVERLAY_TINT_MAX_ALPHA = 0.68;
+
 export const DEFAULT_OVERLAY_GLASS_SETTINGS: OverlayGlassSettings = {
-  opacity: 0.8,
-  blur: 0.2,
-  brightness: 0,
+  opacity: 0.5,
+  blur: true,
   shape: "card",
 };
 
@@ -68,10 +71,16 @@ export const normalizeOverlayGlassSettings = (
       ? (input as Record<string, unknown>)
       : {};
   const d = DEFAULT_OVERLAY_GLASS_SETTINGS;
+  // Legacy stored blur was a 0..1 intensity; keep it as a boolean toggle.
+  const blur =
+    typeof raw.blur === "boolean"
+      ? raw.blur
+      : typeof raw.blur === "number" && Number.isFinite(raw.blur)
+        ? raw.blur > 0
+        : d.blur;
   return {
     opacity: clamp(raw.opacity, d.opacity, 0, 1),
-    blur: clamp(raw.blur, d.blur, 0, 1),
-    brightness: clamp(raw.brightness, d.brightness, -0.5, 0.5),
+    blur,
     shape:
       typeof raw.shape === "string" &&
       (SHAPE_KEYS as readonly string[]).includes(raw.shape)
@@ -207,26 +216,9 @@ export const useOverlayGlassSettings = () => {
   return { settings, updateSettings, setSettings, resetSettings };
 };
 
-export const toLiquidGlassConfig = (
-  settings: OverlayGlassSettings,
-  cornerRadius: number
-) => ({
-  opacity: settings.opacity,
-  blurAmount: settings.blur,
-  brightness: settings.brightness,
-  refraction: 0,
-  chromAberration: 0,
-  distortion: 0,
-  specular: 0,
-  saturation: 0,
-  tintStrength: 0,
-  edgeHighlight: 0.05,
-  fresnel: 1,
-  shadowOpacity: 0,
-  shadowSpread: 0,
-  shadowOffsetY: 0,
-  cornerRadius,
-  zRadius: 40,
-  floating: false,
-  button: false,
-});
+export const tintAlphaForOpacity = (opacity: number): number =>
+  Math.round(
+    clamp(opacity, DEFAULT_OVERLAY_GLASS_SETTINGS.opacity, 0, 1) *
+      OVERLAY_TINT_MAX_ALPHA *
+      1000
+  ) / 1000;

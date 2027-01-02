@@ -38,7 +38,7 @@ export type IContextType = {
   customizable: CustomizableState;
   toggleAppIconVisibility: (isVisible: boolean) => Promise<void>;
   toggleAlwaysOnTop: (isEnabled: boolean) => Promise<void>;
-  /** Persist the pref; the overlay flips its CSS material live from storage. */
+  /** Persist the pref; the overlay flips its CSS glass live from storage. */
   loadData: () => void;
   selectedAudioDevices: {
     input: { id: string; name: string };

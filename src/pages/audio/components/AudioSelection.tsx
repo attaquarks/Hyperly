@@ -132,7 +132,7 @@ export const AudioSelection = () => {
   return (
     <div id="audio" className="space-y-1 flex flex-col gap-4">
       {/* Microphone Input Section */}
-      <div className="space-y-3">
+      <div className="glass-panel space-y-4 p-5">
         <Header
           title="Microphone"
           description="Select your microphone for voice input and speech-to-text. If issues occur, adjust your system's default microphone in OS settings."
@@ -228,7 +228,7 @@ export const AudioSelection = () => {
       </div>
 
       {/* System Audio Output Section */}
-      <div className="space-y-3">
+      <div className="glass-panel space-y-4 p-5">
         <Header
           title="System Audio"
           description="Select the output device to capture system sounds and application audio. If issues occur, set the correct default output in OS settings."

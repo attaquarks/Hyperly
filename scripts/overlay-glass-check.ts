@@ -1,22 +1,26 @@
-// Overlay clear-glass v2 guard.
+// Overlay native-glass + dashboard glass guard.
 //
 // WHY THIS EXISTS
 // ---------------
-// The overlay is ONE clear-glass WebGL layer per window (`OverlayGlass`) fed
-// by a live, memory-only Rust desktop backdrop capture and rendered by the
-// vendored `@ybouane/liquidglass@1.0.3` shader. This guard pins the whole
-// contract so the old ambient/quickLiquid/painted-scene/Tier-2 systems cannot
-// creep back:
-//   1. settings module (`src/lib/overlay-glass.ts`): storage key, defaults,
-//      clamps, shapes, shape-only legacy migration (old keys untouched) and the
-//      neutral glass config;
-//   2. vendored library present, quickLiquid absent, old liquid-glass dir gone;
-//   3. ONE shared `OverlayGlass` component used by OverlayChrome + HistoryWing
-//      + LibraryWing, single hairline-only overlay CSS, no old glass tokens;
-//   4. minimal dashboard panel (`og-*` ids only), Window Transparency gone;
+// The overlay is a shared CSS glass surface over the transparent window; the
+// OS blurs the real desktop through the Rust `overlay_backdrop` platform
+// adapter (no desktop capture, JPEG, IPC frames or WebGL). This guard pins the
+// contract so the removed capture/shader architecture and the old glass
+// settings cannot creep back:
+//   1. `src/lib/overlay-glass.ts`: storage key, defaults, clamps, shape-only
+//      legacy migration, boolean blur migration, tint alpha mapping;
+//   2. no vendored shader / quick-liquid / capture modules; background capture
+//      commands and IPC events gone;
+//   3. ONE shared CSS `OverlayGlass` used by OverlayChrome + HistoryWing +
+//      LibraryWing; single rounded tint layer; no canvas; hairline-only UI;
+//      no `backdrop-filter` claim on overlay/glass/wing selectors;
+//   4. minimal dashboard panel (`og-opacity`, `og-blur` switch, shape, reset),
+//      Brightness + Window Transparency gone;
 //   5. header OCR duplicate gone, room OCR buttons + shared handler intact;
-//   6. Rust backdrop capture commands + memory-only emit + command authz;
-//   7. E2E locks the required clear-glass screenshots.
+//   6. Rust `overlay_backdrop` platform adapter + commands + command authz;
+//   7. dashboard glass design system tokens/materials wired into layout,
+//      sidebar, primitives and pages;
+//   8. E2E screenshot locks.
 //
 // Run with:  node --experimental-strip-types scripts/overlay-glass-check.ts
 
@@ -90,9 +94,17 @@ expect(
 );
 expect(
   JSON.stringify(og.DEFAULT_OVERLAY_GLASS_SETTINGS) ===
-    JSON.stringify({ opacity: 0.8, blur: 0.2, brightness: 0, shape: "card" }),
+    JSON.stringify({ opacity: 0.5, blur: true, shape: "card" }),
   "src/lib/overlay-glass.ts",
-  "defaults must be { opacity: 0.8, blur: 0.2, brightness: 0, shape: 'card' }"
+  "defaults must be { opacity: 0.5, blur: true, shape: 'card' }"
+);
+expect(
+  og.OVERLAY_TINT_MAX_ALPHA === 0.68 &&
+    og.tintAlphaForOpacity(0) === 0 &&
+    og.tintAlphaForOpacity(1) === 0.68 &&
+    Math.abs(og.tintAlphaForOpacity(0.5) - 0.34) < 0.001,
+  "src/lib/overlay-glass.ts",
+  "opacity must map to tint alpha = opacity * 0.68 (0 => no tint)"
 );
 expect(
   og.SHAPES.card.width === 760 &&
@@ -108,21 +120,23 @@ expect(
   JSON.stringify(
     og.normalizeOverlayGlassSettings({
       opacity: 5,
-      blur: -2,
-      brightness: 9,
+      blur: 0,
+      brightness: 0.4,
       shape: "nope",
     })
-  ) === JSON.stringify({ opacity: 1, blur: 0, brightness: 0.5, shape: "card" }) &&
+  ) === JSON.stringify({ opacity: 1, blur: false, shape: "card" }) &&
     JSON.stringify(
       og.normalizeOverlayGlassSettings({
         opacity: -1,
-        blur: 7,
-        brightness: -9,
+        blur: 0.2,
         shape: "pill",
       })
-    ) === JSON.stringify({ opacity: 0, blur: 1, brightness: -0.5, shape: "pill" }),
+    ) === JSON.stringify({ opacity: 0, blur: true, shape: "pill" }) &&
+    JSON.stringify(
+      og.normalizeOverlayGlassSettings({ blur: "yes", shape: "pill" })
+    ) === JSON.stringify({ opacity: 0.5, blur: true, shape: "pill" }),
   "src/lib/overlay-glass.ts",
-  "normalize must clamp opacity 0..1, blur 0..1, brightness -0.5..0.5, shape enum"
+  "normalize must clamp opacity 0..1, convert legacy numeric blur to boolean, default blur and validate shape; brightness is dropped"
 );
 expect(
   JSON.stringify(og.normalizeOverlayGlassSettings(null)) ===
@@ -151,7 +165,7 @@ memoryStore.set("overlay_size", "wide");
 const migrated = og.getOverlayGlassSettings();
 expect(
   JSON.stringify(migrated) ===
-    JSON.stringify({ opacity: 0.8, blur: 0.2, brightness: 0, shape: "pill" }),
+    JSON.stringify({ opacity: 0.5, blur: true, shape: "pill" }),
   "src/lib/overlay-glass.ts",
   "migration must carry over ONLY a valid old shape and default the rest"
 );
@@ -169,16 +183,16 @@ expect(
   "src/lib/overlay-glass.ts",
   "migration should persist the migrated settings under the new key"
 );
-// Existing new key wins over the old shape.
+// Existing new key wins over the old shape; legacy numeric blur migrates.
 memoryStore.set(
   "hyperly.overlay-glass",
-  JSON.stringify({ opacity: 0.3, blur: 0.4, brightness: -0.2, shape: "card" })
+  JSON.stringify({ opacity: 0.3, blur: 0.4, shape: "card" })
 );
 expect(
   JSON.stringify(og.getOverlayGlassSettings()) ===
-    JSON.stringify({ opacity: 0.3, blur: 0.4, brightness: -0.2, shape: "card" }),
+    JSON.stringify({ opacity: 0.3, blur: true, shape: "card" }),
   "src/lib/overlay-glass.ts",
-  "existing hyperly.overlay-glass settings must win over legacy data"
+  "existing hyperly.overlay-glass settings must win and normalise old numeric blur"
 );
 // set clamps + persists, reset restores defaults, subscribers notify.
 const seen: unknown[] = [];
@@ -187,12 +201,11 @@ const unsubscribe = og.subscribeOverlayGlassSettings((value) =>
 );
 const setResult = og.setOverlayGlassSettings({
   opacity: 2,
-  blur: -1,
-  brightness: 1,
+  blur: false,
 });
 expect(
   JSON.stringify(setResult) ===
-    JSON.stringify({ opacity: 1, blur: 0, brightness: 0.5, shape: "card" }) &&
+    JSON.stringify({ opacity: 1, blur: false, shape: "card" }) &&
     JSON.parse(memoryStore.get("hyperly.overlay-glass") as string).opacity === 1 &&
     seen.length === 1,
   "src/lib/overlay-glass.ts",
@@ -221,88 +234,59 @@ expect(
   "src/lib/overlay-glass.ts",
   "resetOverlayGlassSettings must restore defaults"
 );
-const config = og.toLiquidGlassConfig(
-  { opacity: 0.4, blur: 0.1, brightness: -0.2, shape: "card" },
-  28
-);
-expect(
-  JSON.stringify(config) ===
-    JSON.stringify({
-      opacity: 0.4,
-      blurAmount: 0.1,
-      brightness: -0.2,
-      refraction: 0,
-      chromAberration: 0,
-      distortion: 0,
-      specular: 0,
-      saturation: 0,
-      tintStrength: 0,
-      edgeHighlight: 0.05,
-      fresnel: 1,
-      shadowOpacity: 0,
-      shadowSpread: 0,
-      shadowOffsetY: 0,
-      cornerRadius: 28,
-      zRadius: 40,
-      floating: false,
-      button: false,
-    }),
-  "src/lib/overlay-glass.ts",
-  "toLiquidGlassConfig must emit the exact neutral glass config"
-);
-expect(
-  typeof og.useOverlayGlassSettings === "function" &&
-    typeof og.getOverlayGlassSettings === "function",
-  "src/lib/overlay-glass.ts",
-  "hook and getter must be exported"
-);
 
 // ---------------------------------------------------------------------------
-// 2. Vendored library present; quickLiquid + old liquid-glass dir gone.
+// 2. Capture/WebGL architecture is gone; no new dependency snuck in.
 // ---------------------------------------------------------------------------
-for (const file of [
-  "src/vendor/liquidglass/index.js",
-  "src/vendor/liquidglass/index.d.ts",
-  "src/vendor/liquidglass/README.md",
-  "src/vendor/liquidglass/LICENSE",
-]) {
-  expect(exists(file), file, "vendored @ybouane/liquidglass file missing");
-}
 expect(
-  /@ybouane\/liquidglass@1\.0\.3/.test(read("src/vendor/liquidglass/README.md")) &&
-    /MIT/i.test(read("src/vendor/liquidglass/LICENSE")),
-  "src/vendor/liquidglass",
-  "vendor README must pin @ybouane/liquidglass@1.0.3 MIT"
+  !exists("src-tauri/src/backdrop.rs") &&
+    !exists("src/vendor/liquidglass/index.js") &&
+    !exists("src/vendor/liquidglass") &&
+    !exists("src/lib/liquid-glass") &&
+    !exists("src/lib/liquid-glass.ts"),
+  "src",
+  "backdrop capture module and vendored liquidglass must be removed"
 );
 const packageJson = JSON.parse(read("package.json"));
 const packageLock = read("package-lock.json");
 expect(
   packageJson.dependencies?.["quick-liquid"] === undefined &&
-    !packageLock.includes("quick-liquid"),
+    !packageLock.includes("quick-liquid") &&
+    packageJson.dependencies?.["ybouane"] === undefined &&
+    packageJson.dependencies?.["liquidglass"] === undefined &&
+    packageJson.dependencies?.["window-vibrancy"] === undefined,
   "package.json / package-lock.json",
-  "quick-liquid must be removed from dependencies and lockfile"
+  "no quick-liquid / liquidglass npm dependency may return; native blur lives in Rust"
 );
-expect(
-  !exists("src/lib/liquid-glass") &&
-    !exists("src/lib/liquid-glass/index.ts") &&
-    exists("src/lib/overlay-glass.ts"),
-  "src/lib",
-  "old src/lib/liquid-glass must be gone; src/lib/overlay-glass.ts must exist"
-);
-const srcFiles = walkFiles("src", /\.(ts|tsx|css)$/).filter(
-  (file) => !file.startsWith("src/vendor/")
-);
+const srcFiles = walkFiles("src", /\.(ts|tsx|css)$/);
 for (const file of srcFiles) {
   const source = read(file);
   expect(
-    !/quick-liquid|quickLiquid/.test(source),
+    !/quick-liquid|quickLiquid|@ybouane\/liquidglass|src\/vendor\/liquidglass/.test(
+      source
+    ),
     file,
-    "quickLiquid must not remain in src"
+    "removed glass libraries must not remain in src"
+  );
+  expect(
+    !/overlay-backdrop-frame|start_overlay_backdrop|stop_overlay_backdrop/.test(
+      source
+    ),
+    file,
+    "desktop capture IPC commands/events must not remain in src"
   );
 }
+const normalizedCss = read("src/global.css");
+expect(
+  !/hyperly-liquid-scene|lg-surface|lg-tier2|ql-content|hyperly-ambient-layer|ambientGlass|--lg-/.test(
+    normalizedCss
+  ),
+  "src/global.css",
+  "old glass system remnants must not return"
+);
 
 // ---------------------------------------------------------------------------
-// 3. ONE shared glass component + clean single overlay CSS system.
+// 3. ONE shared CSS glass component + clean overlay CSS.
 // ---------------------------------------------------------------------------
 const chrome = code(read("src/pages/app/components/OverlayChrome.tsx"));
 const overlayGlass = code(
@@ -314,26 +298,29 @@ const css = read("src/global.css");
 const appIndex = code(read("src/pages/app/index.tsx"));
 
 expect(
-  /import \{ LiquidGlass \} from "@\/vendor\/liquidglass"/.test(overlayGlass) &&
-    /useOverlayGlassSettings\(\)/.test(overlayGlass) &&
-    /toLiquidGlassConfig\(/.test(overlayGlass) &&
-    /listen<string>\("overlay-backdrop-frame"/.test(overlayGlass) &&
-    /invoke\("start_overlay_backdrop"\)/.test(overlayGlass) &&
-    /invoke\("stop_overlay_backdrop"\)/.test(overlayGlass) &&
-    /LiquidGlass\.init\(/.test(overlayGlass) &&
-    /instance\.markChanged\(/.test(overlayGlass) &&
-    /dataset\.config = JSON\.stringify\(/.test(overlayGlass) &&
-    /dataset\.glassReady = "true"/.test(overlayGlass),
+  /useOverlayGlassSettings\(\)/.test(overlayGlass) &&
+    /tintAlphaForOpacity\(/.test(overlayGlass) &&
+    /invoke<BackdropCapabilities>\(\s*"set_overlay_backdrop"/.test(overlayGlass) &&
+    /invoke\("set_window_size"/.test(overlayGlass) &&
+    /"set_overlay_backdrop",\s*\{ blur: settings\.blur, radius: cornerRadius \}/.test(
+      overlayGlass
+    ) &&
+    /"--og-tint-alpha": String\(tintAlpha\)/.test(overlayGlass) &&
+    /"--og-radius": `\$\{cornerRadius\}px`/.test(overlayGlass) &&
+    !/LiquidGlass|createImageBitmap|\.getContext\(|markChanged|listen<|start_overlay_backdrop|stop_overlay_backdrop|canvas/.test(
+      overlayGlass
+    ),
   "OverlayGlass.tsx",
-  "OverlayGlass must run the vendored shader over live backdrop frames and sync data-config"
+  "OverlayGlass must be a CSS tint layer driving set_overlay_backdrop + set_window_size, with no canvas, listener or shader"
 );
 expect(
   /className="hyperly-glass-root"/.test(overlayGlass) &&
-    /data-glass-ready="false"/.test(overlayGlass) &&
-    /className="hyperly-glass-source"/.test(overlayGlass) &&
-    /className="hyperly-glass-layer"/.test(overlayGlass),
+    /data-glass-ready="true"/.test(overlayGlass) &&
+    /data-blur=\{settings\.blur \? "on" : "off"\}/.test(overlayGlass) &&
+    /className="hyperly-glass-layer"/.test(overlayGlass) &&
+    !/hyperly-glass-source/.test(overlayGlass),
   "OverlayGlass.tsx",
-  "OverlayGlass must render the shared glass root/source/layer DOM"
+  "OverlayGlass must render the shared glass root/layer DOM without a source canvas"
 );
 const glassHosts = srcFiles.filter((file) =>
   /from ["'][^"']*OverlayGlass["']/.test(read(file))
@@ -347,12 +334,14 @@ expect(
   `OverlayGlass must be imported by exactly OverlayChrome + HistoryWing + LibraryWing (found ${glassHosts.join(", ")})`
 );
 expect(
-  /<OverlayGlass cornerRadius=\{shapeSpec\.radius\} \/>/.test(chrome) &&
+  /<OverlayGlass\s+cornerRadius=\{shapeSpec\.radius\}\s+size=\{\{ width: shapeSpec\.width, height: shapeSpec\.height \}\}\s+\/>/.test(
+    chrome
+  ) &&
     /data-liquid-glass=\{shape\}/.test(chrome) &&
     /className="hyperly-overlay-root"/.test(chrome) &&
     /className="hyperly-overlay-ui"/.test(chrome),
   "OverlayChrome.tsx",
-  "OverlayChrome must render the shared glass inside .hyperly-overlay-root"
+  "OverlayChrome must render the shared glass with radius + size inside .hyperly-overlay-root"
 );
 expect(
   /<OverlayGlass cornerRadius=\{22\} \/>/.test(historyWing) &&
@@ -370,17 +359,6 @@ expect(
   "src",
   "old LiquidSurface component must stay deleted"
 );
-const oldGlassPattern =
-  /hyperly-liquid-scene|hyperly-overlay-shell|lg-surface|lg-tier2|lg-hero|lg-overlay-popover|ql-content|glass-ambient|hyperly-ambient-layer|ambientGlass|--lg-|--opacity/;
-for (const file of [...srcFiles, "src/global.css"]) {
-  const source = code(read(file));
-  const match = source.match(oldGlassPattern);
-  expect(
-    !match,
-    file,
-    `old glass system remnant remains: "${match ? match[0] : ""}"`
-  );
-}
 const glassRule = (selector: string): string => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
@@ -395,24 +373,37 @@ expect(
   "overlay root must be the full-window relative container"
 );
 expect(
-  /position:\s*absolute/.test(glassRule(".hyperly-glass-root")) &&
+  /--og-radius:\s*28px/.test(glassRule(".hyperly-glass-root")) &&
+    /--og-tint-alpha:\s*0\.34/.test(glassRule(".hyperly-glass-root")) &&
+    /position:\s*absolute/.test(glassRule(".hyperly-glass-root")) &&
     /inset:\s*0/.test(glassRule(".hyperly-glass-root")) &&
     /z-index:\s*0/.test(glassRule(".hyperly-glass-root")) &&
     /pointer-events:\s*none/.test(glassRule(".hyperly-glass-root")) &&
-    /overflow:\s*visible/.test(glassRule(".hyperly-glass-root")),
+    /border-radius:\s*var\(--og-radius\)/.test(glassRule(".hyperly-glass-root")) &&
+    /overflow:\s*hidden/.test(glassRule(".hyperly-glass-root")),
   "global.css .hyperly-glass-root",
-  "glass root must be a non-interactive absolute layer"
+  "glass root must be a non-interactive rounded absolute layer driven by --og-radius/--og-tint-alpha"
 );
+const layerRule = glassRule(".hyperly-glass-layer");
 expect(
-  /position:\s*absolute/.test(glassRule(".hyperly-glass-source")) &&
-    /visibility:\s*hidden/.test(glassRule(".hyperly-glass-source")) &&
-    /position:\s*absolute/.test(glassRule(".hyperly-glass-layer")) &&
-    /pointer-events:\s*none/.test(glassRule(".hyperly-glass-layer")) &&
-    /visibility:\s*hidden/.test(
-      glassRule('.hyperly-glass-root[data-glass-ready="false"] .hyperly-glass-layer')
-    ),
-  "global.css .hyperly-glass-source / .hyperly-glass-layer",
-  "source canvas hidden; glass layer hidden until data-glass-ready is true"
+  /position:\s*absolute/.test(layerRule) &&
+    /pointer-events:\s*none/.test(layerRule) &&
+    /border-radius:\s*inherit/.test(layerRule) &&
+    /var\(--og-tint-alpha\)/.test(layerRule) &&
+    /linear-gradient/.test(layerRule) &&
+    /box-shadow:/.test(layerRule) &&
+    /border-radius:\s*inherit/.test(layerRule),
+  "global.css .hyperly-glass-layer",
+  "glass layer must be a rounded tint/gradient/rim surface driven by --og-tint-alpha"
+);
+const overlayCssSelectors = css.match(
+  /\.hyperly-(?:overlay|glass|wing|wordmark|tab|status|header|listen|ask|answer|follow|transcript|composer|action|mode|zone|mic)[^{]*\{[^}]*\}/g
+) ?? [];
+expect(
+  !overlayCssSelectors.some((rule) => /backdrop-filter/.test(rule)) &&
+    !/html(?:\.dark|:not\(\.dark\))[^{]*\.hyperly-/.test(css),
+  "global.css",
+  "overlay/wings must not claim backdrop-filter desktop blur or have light/dark variants"
 );
 expect(
   /position:\s*relative/.test(glassRule(".hyperly-overlay-ui")) &&
@@ -420,7 +411,7 @@ expect(
     /color:\s*rgb\(255 255 255\)/.test(glassRule(".hyperly-overlay-ui")) &&
     /text-shadow:/.test(glassRule(".hyperly-overlay-ui")),
   "global.css .hyperly-overlay-ui",
-  "overlay UI layer must sit above the glass with white text + shadow"
+  "overlay UI layer must sit above the glass with opaque white text + shadow"
 );
 expect(
   /position:\s*relative/.test(glassRule(".hyperly-wing-shell")) &&
@@ -445,16 +436,6 @@ expect(
   "header/tabs must be transparent with hairline borders only"
 );
 expect(
-  !/backdrop-filter/.test(css) &&
-    !/-webkit-backdrop-filter/.test(css) &&
-    !/radial-gradient|conic-gradient/.test(css) &&
-    !/html(?:\.dark|:not\(\.dark\))[^{]*\.hyperly-(?:overlay|wing|glass)/.test(
-      css
-    ),
-  "global.css",
-  "overlay CSS must have no backdrop-filter, aurora gradients or dark/light variants"
-);
-expect(
   /\.hyperly-overlay-root\[data-liquid-glass="pill"\]/.test(css) &&
     /@media \(prefers-reduced-motion:\s*reduce\)/.test(css),
   "global.css",
@@ -462,15 +443,15 @@ expect(
 );
 
 // ---------------------------------------------------------------------------
-// 4. Minimal dashboard panel + transparency removal.
+// 4. Minimal dashboard panel: opacity + blur switch + shape + reset.
 // ---------------------------------------------------------------------------
 const settingsTsx = read("src/pages/settings/components/LiquidGlassSettings.tsx");
+const settingsCode = code(settingsTsx);
 for (const id of [
   'id="overlay-glass-settings"',
   'data-testid="og-settings"',
   '"og-opacity"',
   '"og-blur"',
-  '"og-brightness"',
   '"og-shape"',
   '`og-shape-${shape}`',
   '"og-reset"',
@@ -482,13 +463,24 @@ for (const id of [
   );
 }
 expect(
-  !/\blg-[a-z]/.test(settingsTsx) &&
-    !/Enable Liquid Glass|Appearance|Material preset|Advanced|Refraction|True refraction/i.test(
-      code(settingsTsx)
+  /get_overlay_backdrop_capabilities/.test(settingsCode) &&
+    /<Switch/.test(settingsCode) &&
+    /onCheckedChange=\{\(checked\) => updateSettings\(\{ blur: checked \}\)\}/.test(
+      settingsCode
     ) &&
-    /Overlay Glass/.test(settingsTsx),
+    /disabled=\{blurUnsupported\}/.test(settingsCode) &&
+    /Native blur is unavailable on this platform/.test(settingsCode) &&
+    !/og-brightness|Brightness/.test(settingsCode) &&
+    !/Refraction|Material preset|Appearance|Advanced/i.test(settingsCode) &&
+    /Overlay Glass/.test(settingsCode),
   "LiquidGlassSettings.tsx",
-  "panel must contain only Overlay Glass opacity/blur/brightness/shape/reset controls"
+  "panel must be only Overlay Glass opacity + native blur switch (capability-aware) + shape + reset; no brightness/optics"
+);
+expect(
+  !/toLiquidGlassConfig/.test(settingsCode) &&
+    !/toLiquidGlassConfig/.test(code(read("src/lib/overlay-glass.ts"))),
+  "overlay-glass",
+  "the old WebGL shader config mapper must be gone"
 );
 const themeTsx = read("src/pages/settings/components/Theme.tsx");
 const themeContext = code(read("src/contexts/theme.context.tsx"));
@@ -512,7 +504,7 @@ expect(
   "STORAGE_KEYS.TRANSPARENCY must be removed"
 );
 expect(
-  !/liquid-glass|applyLiquidGlassVars|subscribe\(/.test(mainTsx),
+  !/liquid-glass|applyLiquidGlassVars|subscribe\(/.test(code(mainTsx)),
   "src/main.tsx",
   "boot must not import or apply old liquid-glass CSS vars"
 );
@@ -546,45 +538,65 @@ expect(
 );
 
 // ---------------------------------------------------------------------------
-// 6. Rust live desktop backdrop capture.
+// 6. Rust native backdrop adapter (no capture pipeline).
 // ---------------------------------------------------------------------------
-const backdrop = read("src-tauri/src/backdrop.rs");
+const backdropRs = read("src-tauri/src/overlay_backdrop.rs");
 const commandAuth = read("src-tauri/app-core/src/command_auth.rs");
 const libRs = read("src-tauri/src/lib.rs");
+const cargoToml = read("src-tauri/Cargo.toml");
+const backdropCode = code(backdropRs);
 expect(
-  /pub fn start_overlay_backdrop/.test(backdrop) &&
-    /pub fn stop_overlay_backdrop/.test(backdrop) &&
-    /require_command_window\(&window, "start_overlay_backdrop"\)/.test(backdrop) &&
-    /require_command_window\(&window, "stop_overlay_backdrop"\)/.test(backdrop) &&
-    /app\.emit_to\(/.test(backdrop) &&
-    backdrop.includes('"overlay-backdrop-frame"'),
-  "src-tauri/src/backdrop.rs",
-  "backdrop.rs must define start/stop_overlay_backdrop and emit overlay-backdrop-frame"
+  /pub fn set_overlay_backdrop/.test(backdropRs) &&
+    /pub fn get_overlay_backdrop_capabilities/.test(backdropRs) &&
+    /require_command_window\(&window, "set_overlay_backdrop"\)/.test(backdropRs) &&
+    /require_command_window\(&window, "get_overlay_backdrop_capabilities"\)/.test(
+      backdropRs
+    ),
+  "src-tauri/src/overlay_backdrop.rs",
+  "overlay_backdrop.rs must define both commands with require_command_window"
 );
 expect(
-  !/std::fs|File::|OpenOptions|reqwest/.test(code(backdrop)) &&
-    /JPEG_QUALITY: u8 = 75/.test(backdrop) &&
-    /should_emit\(/.test(backdrop) &&
-    /#\[cfg\(not\(target_os = "windows"\)\)\]/.test(backdrop),
-  "src-tauri/src/backdrop.rs",
-  "backdrop capture must be memory-only JPEG with change-skip and a non-Windows stub"
+  !/BitBlt|CreateDIBSection|encode_jpeg|JpegEncoder|base64|app\.emit|overlay-backdrop-frame|std::thread|spawn\(/.test(
+    backdropCode
+  ) &&
+    /windows_backdrop_material/.test(backdropRs) &&
+    /Effect::Blur/.test(backdropRs) &&
+    /Effect::Acrylic/.test(backdropRs) &&
+    /apply_vibrancy/.test(backdropRs) &&
+    /clear_vibrancy/.test(backdropRs) &&
+    /CreateRoundRectRgn/.test(backdropRs) &&
+    /SetWindowRgn/.test(backdropRs) &&
+    /#\[cfg\(target_os = "windows"\)\]/.test(backdropRs) &&
+    /#\[cfg\(target_os = "macos"\)\]/.test(backdropRs),
+  "src-tauri/src/overlay_backdrop.rs",
+  "adapter must use native OS blur (Windows blur/acrylic + rounded region, macOS vibrancy) with no capture/JPEG/IPC/thread"
 );
 expect(
-  /OVERLAY_BACKDROP_COMMANDS: \[&str; 2\] = \[\s*"start_overlay_backdrop",\s*"stop_overlay_backdrop",?\s*\]/.test(
+  /"set_overlay_backdrop",\s*"get_overlay_backdrop_capabilities",/.test(
     commandAuth
   ) &&
     /OVERLAY_GLASS_WINDOWS: \[&str; 3\] = \["main", "history-wing", "library-wing"\]/.test(
       commandAuth
+    ) &&
+    /OVERLAY_BACKDROP_CAPABILITY_WINDOWS: \[&str; 4\] = \[[\s\S]*?"main",[\s\S]*?"dashboard",[\s\S]*?"history-wing",[\s\S]*?"library-wing"/.test(
+      commandAuth
     ),
   "command_auth.rs",
-  "backdrop commands must be allowed for main + history-wing + library-wing only"
+  "backdrop commands must be allowed for main + wings (capabilities also dashboard) only"
 );
 expect(
-  /mod backdrop;/.test(libRs) &&
-    /backdrop::start_overlay_backdrop/.test(libRs) &&
-    /backdrop::stop_overlay_backdrop/.test(libRs),
+  /mod overlay_backdrop;/.test(code(libRs)) &&
+    /overlay_backdrop::get_overlay_backdrop_capabilities/.test(code(libRs)) &&
+    /overlay_backdrop::set_overlay_backdrop/.test(code(libRs)) &&
+    !/\bmod backdrop;|\bbackdrop::/.test(code(libRs)),
   "src-tauri/src/lib.rs",
-  "backdrop module and both commands must be registered"
+  "overlay_backdrop module and both commands must be registered; backdrop capture gone"
+);
+expect(
+  /window-vibrancy = "0\.6"/.test(cargoToml) &&
+    /windows-version = "0\.1"/.test(cargoToml),
+  "src-tauri/Cargo.toml",
+  "Windows build detection + macOS vibrancy dependencies must be declared"
 );
 const drift = spawnSync(
   process.execPath,
@@ -601,7 +613,65 @@ expect(
 );
 
 // ---------------------------------------------------------------------------
-// 7. E2E screenshot locks for the new clear-glass system.
+// 7. Dashboard glass design system.
+// ---------------------------------------------------------------------------
+expect(
+  /--brand:\s*oklch/.test(css) &&
+    /--brand-2:\s*oklch/.test(css) &&
+    /--brand-3:\s*oklch/.test(css) &&
+    /--color-brand:\s*var\(--brand\)/.test(css) &&
+    /\.dashboard-shell\s*\{/.test(css) &&
+    /\.glass-panel\s*\{/.test(css) &&
+    /\.glass-card\s*\{/.test(css) &&
+    /\.glass-elevated\s*\{/.test(css) &&
+    /\.sidebar-glass\s*\{/.test(css) &&
+    /\.metric-card\s*\{/.test(css),
+  "global.css",
+  "dashboard design tokens and layered glass material classes must exist"
+);
+expect(
+  /dashboard-shell/.test(read("src/layouts/DashboardLayout.tsx")) &&
+    /sidebar-glass/.test(read("src/components/Sidebar.tsx")) &&
+    /sidebar-nav-item-active/.test(read("src/components/Sidebar.tsx")) &&
+    /glass-card/.test(read("src/components/ui/card.tsx")) &&
+    /btn-primary-glass/.test(read("src/components/ui/button.tsx")) &&
+    /glass-input/.test(read("src/components/ui/input.tsx")) &&
+    /glass-elevated/.test(read("src/components/ui/dialog.tsx")) &&
+    /glass-elevated/.test(read("src/components/ui/popover.tsx")) &&
+    /glass-elevated/.test(read("src/components/ui/select.tsx")) &&
+    /glass-elevated/.test(read("src/components/ui/dropdown-menu.tsx")) &&
+    /glass-control-soft/.test(read("src/components/ui/tabs.tsx")) &&
+    /dashboard-title/.test(read("src/components/Header/index.tsx")),
+  "src",
+  "layout, sidebar, header and UI primitives must consume the dashboard glass system"
+);
+const chatsPage = read("src/pages/chats/index.tsx");
+const dashboardPage = read("src/pages/dashboard/index.tsx");
+expect(
+  /metric-card/.test(dashboardPage) &&
+    /activity-bar/.test(dashboardPage) &&
+    /glass-card glass-card-interactive/.test(chatsPage) &&
+    !/!bg-black\/5|!bg-white\/5/.test(chatsPage),
+  "dashboard pages",
+  "dashboard landing and chats must use the glass material system (no old black/white card fills)"
+);
+expect(
+  !/transparency|blur|og-opacity|og-blur/i.test(
+    code(read("src/pages/dashboard/index.tsx"))
+  ),
+  "src/pages/dashboard/index.tsx",
+  "dashboard must not expose opacity/blur/transparency controls"
+);
+const dashboardCss = css.match(/@layer components \{([\s\S]*?)\n\}/);
+const dashboardLayer = dashboardCss ? dashboardCss[1] : "";
+expect(
+  (dashboardLayer.match(/^\s*backdrop-filter:/gm) ?? []).length <= 3,
+  "global.css dashboard layer",
+  "backdrop-filter must stay limited (sidebar + floating surfaces), not used on cards"
+);
+
+// ---------------------------------------------------------------------------
+// 8. E2E screenshot locks for the native-glass system.
 // ---------------------------------------------------------------------------
 const overlaySpec = read("e2e/test/overlay-glass.spec.ts");
 for (const shotName of [
@@ -618,6 +688,14 @@ for (const shotName of [
     `missing required screenshot ${shotName}`
   );
 }
+expect(
+  !/overlay-backdrop-frame|start_overlay_backdrop|stop_overlay_backdrop|getImageData|getContext\(/.test(
+    overlaySpec
+  ) &&
+    /set_overlay_backdrop|data-blur|og-blur/.test(overlaySpec),
+  "e2e/test/overlay-glass.spec.ts",
+  "overlay E2E must test the native backdrop API + opacity/blur switch, not the removed capture/shader"
+);
 const providersSpec = read("e2e/test/providers.spec.ts");
 expect(
   providersSpec.includes("dashboard-dark-minimal.png") &&
@@ -634,5 +712,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "overlay-glass-check: clear-glass settings, vendored shader, shared OverlayGlass, minimal panel, backdrop capture and E2E locks hold"
+  "overlay-glass-check: native OS backdrop, CSS overlay glass, minimal settings, dashboard glass system and E2E locks hold"
 );

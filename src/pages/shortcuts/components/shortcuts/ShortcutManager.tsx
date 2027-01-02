@@ -175,9 +175,7 @@ export const ShortcutManager = () => {
           return (
             <Card
               key={action.id}
-              className={`shadow-none p-4 border border-border/70 rounded-xl ${
-                !binding.enabled ? "opacity-50" : ""
-              }`}
+              className={`p-4 rounded-2xl ${!binding.enabled ? "opacity-50" : ""}`}
             >
               {isEditing ? (
                 // EDITING MODE - Show recorder immediately

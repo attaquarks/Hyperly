@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import {
   LayoutDashboardIcon,
   MinusIcon,
@@ -38,16 +37,6 @@ export const OverlayChrome = ({
   const shape = settings.shape;
   const shapeSpec = SHAPES[shape];
 
-  // The shape lives in dashboard Settings; mirror it onto the native window
-  // whenever it changes (or on mount) so the overlay has the geometry that
-  // matches its glass shape.
-  useEffect(() => {
-    void invoke("set_window_size", {
-      width: shapeSpec.width,
-      height: shapeSpec.height,
-    }).catch((error) => console.error("Failed to resize window:", error));
-  }, [shapeSpec.width, shapeSpec.height]);
-
   const openDashboard = () => {
     void invoke("open_dashboard").catch((error) =>
       console.error("Failed to open dashboard:", error)
@@ -74,7 +63,10 @@ export const OverlayChrome = ({
 
   return (
     <div className="hyperly-overlay-root" data-liquid-glass={shape}>
-      <OverlayGlass cornerRadius={shapeSpec.radius} />
+      <OverlayGlass
+        cornerRadius={shapeSpec.radius}
+        size={{ width: shapeSpec.width, height: shapeSpec.height }}
+      />
       <div className="hyperly-overlay-ui">
         <header
           className="hyperly-overlay-header"

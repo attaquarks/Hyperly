@@ -269,7 +269,7 @@ const ByokFormFields = ({
     editing?.secretMask || "**********";
 
   return (
-    <Card className="p-3 border !bg-transparent border-input/50 space-y-3">
+    <Card className="p-3 space-y-3">
       <Header
         title={editing ? "Edit provider" : "Bring your own key"}
         description=""

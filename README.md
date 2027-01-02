@@ -213,29 +213,37 @@ layer. The boundary keeps SQLite, secrets, policy and long-lived state in Rust.
   by exact window label: `main` and `dashboard` may invoke the full protected
   command set (database, settings, providers, AI/STT/streaming, network/consent,
   window/UI and external open); `history-wing` is limited to
-  `conversations_list` + `close_history_wing`; `library-wing` to
-  `close_library_wing`; `capture-overlay-*` to its capture/close lifecycle; and
-  an explicit five-command pure/public allowlist is the only exemption. All 94
-  registered commands are policed or explicitly public, and
-  `scripts/command-authz-drift-check.ts` fails CI on drift. See
+  `conversations_list`, `close_history_wing` and the two overlay-backdrop
+  commands (`set_overlay_backdrop`, `get_overlay_backdrop_capabilities`);
+  `library-wing` to `close_library_wing` plus those backdrop commands
+  (`dashboard` may query `get_overlay_backdrop_capabilities` only);
+  `capture-overlay-*` to its capture/close lifecycle; and an explicit
+  five-command pure/public allowlist is the only exemption. All 97 registered
+  commands are policed or explicitly public (92 window-policied + 5 public),
+  and `scripts/command-authz-drift-check.ts` fails CI on drift. See
   [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
-- **Overlay clear glass (landed)** —
-  the overlay windows (main, history wing, library wing) each render one shared
-  `OverlayGlass` WebGL layer powered by the vendored
-  `@ybouane/liquidglass@1.0.3` (MIT, `src/vendor/liquidglass/`, no npm
-  dependency) over a live, memory-only desktop backdrop capture from Rust
-  (`src-tauri/src/backdrop.rs`: GDI BitBlt ~10 fps JPEG frames emitted as
-  `overlay-backdrop-frame`; non-Windows is a text-only transparent fallback).
-  UI above the glass is transparent with white hairlines and white text; there
-  is no painted scene, aurora or overlay theme variant. The dashboard stays
-  minimal shadcn UI and hosts the `#overlay-glass-settings` panel
-  (`og-opacity`, `og-blur`, `og-brightness`, Card/Pill shape, `og-reset`) storing
-  local preferences at `hyperly.overlay-glass` (opacity 0.8, blur 0.2,
-  brightness 0, shape Card/Pill; first read carries over only a valid shape from
-  `hyperly.liquid-glass` without touching old keys). Refraction/optics presets,
-  the Window Transparency slider, the duplicate header OCR button and the
-  previous overlay glass dependency (`quick-liquid`) were removed; the `quickLiquid`
-  renderer and old `src/lib/liquid-glass` module are gone. See
+- **Overlay native glass + dashboard glass system (landed)** —
+  the overlay windows (main, history wing, library wing) share one lightweight
+  `OverlayGlass` CSS surface (tint driven by the Opacity setting, static rim,
+  gradients and specular sheen). Real desktop blur is done by the operating
+  system through the platform adapter `src-tauri/src/overlay_backdrop.rs`
+  (`set_overlay_backdrop` / `get_overlay_backdrop_capabilities`, allowed for the
+  overlay windows only; dashboard may query capabilities): Windows 10 uses
+  native blur-behind, Windows 11 22H2+ uses DWM Acrylic, macOS uses
+  `NSVisualEffectView` vibrancy, and unsupported platforms keep the transparent
+  glass without blur. There is no desktop capture, JPEG pipeline, IPC frame
+  stream or WebGL shader. The overlay UI stays transparent with white hairlines
+  and white text. The dashboard has its own fixed glass design system (see
+  `src/global.css`): atmospheric shell, layered glass cards/panels, smoked glass
+  sidebar, accent palette and refined controls — no user-facing opacity/blur
+  settings. The `#overlay-glass-settings` panel
+  (`og-opacity`, `og-blur` switch, Card/Pill shape, `og-reset`) stores local
+  preferences at `hyperly.overlay-glass` (`{ opacity, blur, shape }`; legacy
+  numeric blur migrates to boolean; first read carries over only a valid shape
+  from `hyperly.liquid-glass` without touching old keys). Refraction/optics
+  presets, the Window Transparency slider, the vendored `@ybouane/liquidglass`
+  library, the desktop capture pipeline, the duplicate header OCR button and
+  `quick-liquid` are gone. See
   [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 - **Verification** — `npm run guards` auto-discovers every
   `scripts/*-check.ts` guard (source invariants plus real-module fixtures, e.g.

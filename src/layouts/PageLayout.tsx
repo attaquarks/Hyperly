@@ -17,7 +17,7 @@ export const PageLayout = ({
 }) => {
   return (
     <div className="flex flex-1 flex-col">
-      <header className="pt-8">
+      <header className="pt-9">
         <Header
           isMainTitle={isMainTitle}
           showBorder={true}
@@ -29,7 +29,7 @@ export const PageLayout = ({
       </header>
 
       <ScrollArea className="h-[calc(100vh-5rem)] pr-6">
-        <div className="flex flex-col gap-6 pb-12 pt-4 px-1">{children}</div>
+        <div className="flex flex-col gap-5 pb-12 pt-5 px-1">{children}</div>
       </ScrollArea>
     </div>
   );

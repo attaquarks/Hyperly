@@ -9,7 +9,7 @@ export const STTProviders = (settings: UseSettingsReturn) => {
   const [editing, setEditing] = useState<TYPE_PROVIDER | null>(null);
   return (
     <div id="stt-providers" className="space-y-3">
-      <Card className="p-4 space-y-4 border-input/50 !bg-transparent">
+      <Card className="p-4 space-y-4">
         <Header
           title="Choose your STT Provider"
           description="Pick a provider, add its key, model and language."

@@ -180,7 +180,7 @@ const SystemPrompts = () => {
           <Input
             type="text"
             placeholder="Search system prompts..."
-            className="pl-9 focus-visible:ring-0 focus-visible:ring-offset-0"
+            className="pl-9"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -204,10 +204,8 @@ const SystemPrompts = () => {
             return (
               <Card
                 key={prompt.id}
-                className={`relative border  lg:border-2 shadow-none p-4 pb-10 gap-0 group cursor-pointer transition-all hover:shadow-sm ${
-                  isSelected
-                    ? "!bg-primary/5 dark:!bg-primary/10 border-primary"
-                    : "!bg-black/5 dark:!bg-white/5 border-transparent"
+                className={`glass-card glass-card-interactive relative p-4 pb-10 gap-0 group cursor-pointer ${
+                  isSelected ? "border-primary/70" : ""
                 }`}
                 onClick={() => handleCardClick(prompt.id)}
               >

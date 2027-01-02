@@ -82,14 +82,17 @@ verify-before-delete on the same keychain contract as AI. See
 - **Policy classes:** `main` and `dashboard` may invoke the full protected
   command set (database/settings/providers, AI gateway, STT batch/streaming/
   import, network/consent, window/UI/shortcut/audio, OCR and external open).
-  `history-wing` is limited to `conversations_list` and `close_history_wing`;
-  `library-wing` to `close_library_wing`; `capture-overlay-*` to its own
+  `history-wing` is limited to `conversations_list`, `close_history_wing` and
+  the two overlay-backdrop commands (`set_overlay_backdrop` and
+  `get_overlay_backdrop_capabilities`); `library-wing` to `close_library_wing`
+  plus those backdrop commands (`dashboard` may call
+  `get_overlay_backdrop_capabilities` only); `capture-overlay-*` to its own
   capture/close lifecycle commands. `PUBLIC_COMMANDS` is an explicit five-command
   pure/public allowlist (`get_app_version`, `log_frontend`,
   `stt_test_sample_base64`, `transliterate_hinglish`, `overlay_surface_state`).
   `set_mic_consent` is in `NET_COMMANDS` and restricted to `main`/`dashboard`.
-- **Coverage and drift guard:** all 94 registered `generate_handler![]`
-  commands are accounted for (89 window-policied + 5 public).
+- **Coverage and drift guard:** all 97 registered `generate_handler![]`
+  commands are accounted for (92 window-policied + 5 public).
   `scripts/command-authz-drift-check.ts` fails CI if a registered command has no
   policy/guard entry and is not public. See
   [ADR-0007](./docs/decisions/0007-window-command-authorization.md).
@@ -169,23 +172,23 @@ verify-before-delete on the same keychain contract as AI. See
   typed TS wrapper, shortcut/overlay wiring and Ask/Listen parity are present
   (`src/lib/screen-ocr.ts`, `e2e/test/screen-ocr.spec.ts`); the binding contract
   is [ADR-0005](./docs/decisions/0005-ocr01-screen-ocr-privacy-contract.md).
-- **Overlay clear glass:** overlay preferences are local UI settings stored at
-  `hyperly.overlay-glass` (`{ opacity, blur, brightness, shape }` with clamps;
-  first read carries over only a valid `shape` from the old
-  `hyperly.liquid-glass` key, and old keys are never written or deleted). They
-  are not secrets or network state. The dashboard stays minimal shadcn UI and
-  exposes only opacity/blur/brightness, Card/Pill shape and reset; the Window
-  Transparency slider and its storage key are removed. The overlay renders the
-  vendored `@ybouane/liquidglass@1.0.3` (MIT) WebGL shader over a live desktop
-  backdrop captured by Rust (`start_overlay_backdrop`/`stop_overlay_backdrop`,
-  GDI BitBlt, JPEG frames emitted as `overlay-backdrop-frame`). The capture is
-  memory-only: frames are never written to disk, logs, the database or the
-  network, are emitted only to the requesting `main`/`history-wing`/
-  `library-wing` window, and both commands are restricted to those three window
-  labels by `OVERLAY_BACKDROP_COMMANDS`. Non-Windows builds emit no frames and
-  fall back to transparent text-only UI. No OS acrylic, desktop blur or
-  `quick-liquid` dependency is used; no refraction, aurora, painted scene,
-  optics presets, overlay theme variants or duplicate header OCR button remain.
+- **Overlay native glass:** overlay preferences are local UI settings stored at
+  `hyperly.overlay-glass` (`{ opacity, blur, shape }`; numeric legacy blur is
+  normalised to boolean; first read carries over only a valid `shape` from the
+  old `hyperly.liquid-glass` key, and old keys are never written or deleted).
+  They are not secrets or network state. The overlay uses OS-level backdrop
+  blur only — no desktop screenshots are captured, encoded, transferred over
+  IPC or rendered in WebGL. Rust's `overlay_backdrop` module exposes
+  `set_overlay_backdrop` (restricted to `main`, `history-wing`, `library-wing`)
+  and `get_overlay_backdrop_capabilities` (those windows plus `dashboard`), and
+  only toggles the native OS effect (Windows blur-behind on Windows 10, DWM
+  Acrylic on Windows 11 22H2+, macOS vibrancy; unsupported platforms no-op).
+  Opacity only adjusts the CSS tint alpha of the glass background; the
+  foreground UI and window opacity are untouched. No capture pipeline, vendored
+  shader, `quick-liquid` dependency, refraction/aurora/optics presets, Window
+  Transparency slider or duplicate header OCR button remain. The dashboard's
+  glass design system is a fixed theme (no opacity/blur controls) built from
+  static CSS gradients, borders and shadows.
   See [ADR-0008](./docs/decisions/0008-liquid-glass-overlay-architecture.md).
 
 ### CSP and Tauri capabilities (locked-down state)

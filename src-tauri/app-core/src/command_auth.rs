@@ -4,9 +4,13 @@
 //!   * `APP_WINDOW_LABELS` (`main` overlay + `dashboard`): every protected
 //!     command group â€” DB, settings, providers, AI/STT, streaming session,
 //!     network/consent, window/UI, shortcuts, audio capture and the OS opener.
-//!   * `history-wing`: read-only conversation list (`conversations_list`) and
-//!     its own lifecycle command (`close_history_wing`).
-//!   * `library-wing`: its own lifecycle command (`close_library_wing`).
+//!   * `history-wing`: read-only conversation list (`conversations_list`), its
+//!     own lifecycle command (`close_history_wing`), and the two native
+//!     overlay-backdrop commands (`set_overlay_backdrop`,
+//!     `get_overlay_backdrop_capabilities`).
+//!   * `library-wing`: its own lifecycle command (`close_library_wing`) and the
+//!     same two overlay-backdrop commands; `dashboard` may call only
+//!     `get_overlay_backdrop_capabilities` for its settings toggle.
 //!   * `capture-overlay-*`: capture selection/closing lifecycle
 //!     (`capture_selected_area`, `close_overlay_window`) only, via the
 //!     `CAPTURE_OVERLAY_PREFIX` label prefix.
@@ -162,12 +166,19 @@ pub const CAPTURE_OVERLAY_PREFIX: &str = "capture-overlay-";
 /// Capture lifecycle commands: main/dashboard and any capture-overlay window.
 pub const CAPTURE_OVERLAY_COMMANDS: [&str; 2] = ["capture_selected_area", "close_overlay_window"];
 
-/// Live backdrop capture commands: the three glass windows only (not dashboard).
+/// Native overlay backdrop commands. Blur on/off is applied by the three glass
+/// windows; the dashboard may query capabilities to label its settings toggle.
 pub const OVERLAY_BACKDROP_COMMANDS: [&str; 2] = [
-    "start_overlay_backdrop",
-    "stop_overlay_backdrop",
+    "set_overlay_backdrop",
+    "get_overlay_backdrop_capabilities",
 ];
 const OVERLAY_GLASS_WINDOWS: [&str; 3] = ["main", "history-wing", "library-wing"];
+const OVERLAY_BACKDROP_CAPABILITY_WINDOWS: [&str; 4] = [
+    "main",
+    "dashboard",
+    "history-wing",
+    "library-wing",
+];
 
 /// Commands explicitly exempt from sender-window policy (pure/utility/logging
 /// only â€” they touch no secrets, DB, files or network).
@@ -206,8 +217,11 @@ pub fn allowed_windows_for_command(command: &str) -> Option<&'static [&'static s
     if LIBRARY_WING_COMMANDS.contains(&command) {
         return Some(&LIBRARY_WING_WINDOWS);
     }
-    if OVERLAY_BACKDROP_COMMANDS.contains(&command) {
+    if command == "set_overlay_backdrop" {
         return Some(&OVERLAY_GLASS_WINDOWS);
+    }
+    if command == "get_overlay_backdrop_capabilities" {
+        return Some(&OVERLAY_BACKDROP_CAPABILITY_WINDOWS);
     }
     if SYSTEM_PROMPT_COMMANDS.contains(&command)
         || CONVERSATION_COMMANDS.contains(&command)
@@ -274,7 +288,7 @@ mod tests {
     fn main_and_dashboard_may_invoke_every_protected_command() {
         for command in all_protected_commands() {
             for label in APP_WINDOW_LABELS {
-                if label == "dashboard" && OVERLAY_BACKDROP_COMMANDS.contains(&command) {
+                if label == "dashboard" && command == "set_overlay_backdrop" {
                     assert!(
                         !is_command_allowed_for_window(label, command),
                         "expected dashboard -> {command} denied"
@@ -292,14 +306,25 @@ mod tests {
     #[test]
     fn overlay_backdrop_commands_allow_main_and_both_wings_only() {
         for command in OVERLAY_BACKDROP_COMMANDS {
-            assert_eq!(allowed_windows_for_command(command), Some(&["main", "history-wing", "library-wing"][..]));
             for label in ["main", "history-wing", "library-wing"] {
                 assert!(is_command_allowed_for_window(label, command));
             }
-            for label in ["dashboard", "capture-overlay-0", "unknown-window", ""] {
+            for label in ["capture-overlay-0", "unknown-window", ""] {
                 assert!(!is_command_allowed_for_window(label, command));
             }
         }
+        assert_eq!(
+            allowed_windows_for_command("set_overlay_backdrop"),
+            Some(&["main", "history-wing", "library-wing"][..])
+        );
+        assert!(!is_command_allowed_for_window(
+            "dashboard",
+            "set_overlay_backdrop"
+        ));
+        assert!(is_command_allowed_for_window(
+            "dashboard",
+            "get_overlay_backdrop_capabilities"
+        ));
     }
 
     #[test]

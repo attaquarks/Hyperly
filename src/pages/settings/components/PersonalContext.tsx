@@ -87,7 +87,7 @@ export const PersonalContext = () => {
         isMainTitle
       />
 
-      <Card className="border border-input/50">
+      <Card>
         <CardHeader className="p-4 pb-2">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -148,7 +148,7 @@ export const PersonalContext = () => {
         </CardContent>
       </Card>
 
-      <Card className="border border-input/50">
+      <Card>
         <CardHeader className="p-4 pb-2">
           <CardTitle className="text-sm">Live preview</CardTitle>
           <CardDescription className="text-xs">
@@ -159,7 +159,7 @@ export const PersonalContext = () => {
           </CardDescription>
         </CardHeader>
         <CardContent className="p-4 pt-2">
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-input/50 bg-muted/40 p-3 text-[10px] leading-relaxed">
+          <pre className="glass-control-soft max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl p-3 text-[10px] leading-relaxed">
             {preview || "(Empty)"}
           </pre>
         </CardContent>

@@ -13,7 +13,7 @@ export const AlwaysOnTopToggle = ({ className }: AlwaysOnTopToggleProps) => {
   };
 
   return (
-    <div id="always-on-top" className={`space-y-2 ${className}`}>
+    <div id="always-on-top" className={`glass-panel space-y-3 p-5 ${className ?? ""}`}>
       <Header
         title="Always On Top Mode"
         description="Control whether the window stays above all other applications"

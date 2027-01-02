@@ -7,16 +7,17 @@ import {
 } from "../helpers/app.ts";
 
 /**
- * Overlay clear-glass v2 real-app E2E.
+ * Overlay native-glass real-app E2E.
  *
- * The overlay and both wings render ONE shared OverlayGlass layer (vendored
- * @ybouane/liquidglass over the live Rust desktop backdrop capture). This spec
- * drives the dashboard's minimal Overlay Glass panel (og-* sliders/shape/
- * reset), asserts hyperly.overlay-glass persistence and live data-config
- * updates on .hyperly-glass-layer, checks injected canvas alpha (0 => fully
- * transparent glass with text still visible; >0 => glass visible), verifies
- * Card/Pill window size + cornerRadius, and checks the history/library wings
- * reach data-glass-ready="true" with the same glass layer.
+ * The overlay and both wings render ONE shared CSS OverlayGlass layer; the OS
+ * blurs the real desktop through Rust `overlay_backdrop` (no canvas, no
+ * backdrop frames). This spec drives the dashboard's Overlay Glass panel
+ * (`og-opacity` slider, `og-blur` switch, Card/Pill shape, reset), asserts
+ * `hyperly.overlay-glass` persistence, checks the live glass CSS variables on
+ * `.hyperly-glass-root`/`.hyperly-glass-layer` (opacity 0 => no tint; default
+ * => 0.34 tint alpha), verifies there is no canvas, that blur toggles call the
+ * native adapter, Card/Pill resize to 760x560 / 520x760 with radius 28/36, and
+ * both wings mount the same ready glass with radius 22.
  */
 const OG_STORAGE_KEY = "hyperly.overlay-glass";
 const LEGACY_GLASS_KEY = "hyperly.liquid-glass";
@@ -30,19 +31,23 @@ const shot = async (name: string): Promise<void> => {
   await browser.saveScreenshot(path.join(artifactsDir, `${name}.png`));
 };
 
-type GlassConfig = Record<string, number | boolean>;
-
 type GlassState = {
   overlayRoot: boolean;
   shape: string;
   glassRootCount: number;
-  glassReady: boolean;
   layerCount: number;
-  layerVisibility: string;
   canvasCount: number;
-  config: GlassConfig | null;
-  configRaw: string;
-  alphaMax: number;
+  glassReady: boolean;
+  blurState: string;
+  blurSupported: string;
+  blurApplied: string;
+  material: string;
+  opacityAttr: string;
+  tintAlpha: string;
+  radius: string;
+  layerRadius: string;
+  layerHasGradient: boolean;
+  layerHasShadow: boolean;
   wordmarkText: string;
   wordmarkColor: string;
   wingShell: boolean;
@@ -63,65 +68,26 @@ const readGlassState = (): Promise<GlassState | null> =>
     );
     const layer = document.querySelector<HTMLElement>(".hyperly-glass-layer");
     const layerStyle = layer ? getComputedStyle(layer) : null;
-    const canvas = layer
-      ? layer.querySelector<HTMLCanvasElement>("canvas")
-      : null;
-    let alphaMax = -1;
-    if (canvas && canvas.width > 0 && canvas.height > 0) {
-      try {
-        const probe = document.createElement("canvas");
-        probe.width = 24;
-        probe.height = 24;
-        const ctx = probe.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(
-            canvas,
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-            0,
-            0,
-            24,
-            24
-          );
-          const data = ctx.getImageData(0, 0, 24, 24).data;
-          let max = 0;
-          for (let i = 3; i < data.length; i += 4) {
-            if (data[i] > max) max = data[i];
-          }
-          alphaMax = max;
-        }
-      } catch {
-        alphaMax = -1;
-      }
-    }
-    const configRaw = layer?.dataset.config ?? "";
-    let config: Record<string, number | boolean> | null = null;
-    if (configRaw) {
-      try {
-        const parsed = JSON.parse(configRaw) as Record<
-          string,
-          number | boolean
-        >;
-        config = parsed && typeof parsed === "object" ? parsed : null;
-      } catch {
-        config = null;
-      }
-    }
+    const rootStyle = getComputedStyle(glassRoot);
     const wordmark = document.querySelector<HTMLElement>(".hyperly-wordmark");
     const activeTab = document.querySelector<HTMLElement>(".hyperly-tab-active");
     return {
       overlayRoot: !!overlayRoot,
       shape: overlayRoot?.getAttribute("data-liquid-glass") ?? "",
       glassRootCount: document.querySelectorAll(".hyperly-glass-root").length,
-      glassReady: glassRoot.getAttribute("data-glass-ready") === "true",
       layerCount: document.querySelectorAll(".hyperly-glass-layer").length,
-      layerVisibility: layerStyle ? layerStyle.visibility : "",
-      canvasCount: layer ? layer.querySelectorAll("canvas").length : 0,
-      config,
-      configRaw,
-      alphaMax,
+      canvasCount: glassRoot.querySelectorAll("canvas").length,
+      glassReady: glassRoot.getAttribute("data-glass-ready") === "true",
+      blurState: glassRoot.dataset.blur ?? "",
+      blurSupported: glassRoot.dataset.blurSupported ?? "",
+      blurApplied: glassRoot.dataset.blurApplied ?? "",
+      material: glassRoot.dataset.material ?? "",
+      opacityAttr: glassRoot.dataset.opacity ?? "",
+      tintAlpha: rootStyle.getPropertyValue("--og-tint-alpha").trim(),
+      radius: rootStyle.getPropertyValue("--og-radius").trim(),
+      layerRadius: layerStyle ? layerStyle.borderRadius : "",
+      layerHasGradient: !!layerStyle?.backgroundImage.includes("gradient"),
+      layerHasShadow: !!layerStyle && layerStyle.boxShadow !== "none",
       wordmarkText: wordmark?.textContent ?? "",
       wordmarkColor: wordmark ? getComputedStyle(wordmark).color : "",
       wingShell: !!document.querySelector(".hyperly-wing-shell"),
@@ -174,8 +140,7 @@ const dispatchStorage = async (
         window.dispatchEvent(
           new StorageEvent("storage", {
             key,
-            newValue:
-              value === null ? (fallbacks[key] ?? null) : value,
+            newValue: value === null ? (fallbacks[key] ?? null) : value,
           })
         );
       }
@@ -320,7 +285,24 @@ const switchToWindowLabel = async (label: string): Promise<void> => {
   );
 };
 
-describe("Overlay clear-glass v2", () => {
+const waitForReadyMain = async (
+  predicate: (state: GlassState) => boolean,
+  timeoutMsg: string
+): Promise<GlassState> =>
+  waitForGlassState(
+    (s) =>
+      s.overlayRoot &&
+      s.glassRootCount === 1 &&
+      s.layerCount === 1 &&
+      s.canvasCount === 0 &&
+      s.glassReady &&
+      s.blurSupported !== "" &&
+      s.blurApplied !== "" &&
+      predicate(s),
+    timeoutMsg
+  );
+
+describe("Overlay native glass", () => {
   const original: Record<string, string | null> = {};
 
   before(async () => {
@@ -344,9 +326,8 @@ describe("Overlay clear-glass v2", () => {
       const restore = {
         ...original,
         [OG_STORAGE_KEY]: JSON.stringify({
-          opacity: 0.8,
-          blur: 0.2,
-          brightness: 0,
+          opacity: 0.5,
+          blur: true,
           shape: "card",
         }),
       };
@@ -372,59 +353,52 @@ describe("Overlay clear-glass v2", () => {
     await focusMainWindow();
   });
 
-  it("renders the shared clear-glass layer and applies opacity/blur/brightness live", async () => {
+  it("renders the CSS glass layer and applies opacity/blur settings live", async () => {
     await resetOverlayGlassPrefs();
-    const initial = await waitForGlassState(
+    const initial = await waitForReadyMain(
       (s) =>
-        s.overlayRoot &&
         s.shape === "card" &&
-        s.glassRootCount === 1 &&
-        s.layerCount === 1 &&
-        s.glassReady &&
-        s.layerVisibility === "visible" &&
-        s.canvasCount >= 1 &&
-        s.config !== null &&
-        Number(s.config.opacity) === 0.8 &&
-        Number(s.config.blurAmount) === 0.2 &&
-        Number(s.config.brightness) === 0 &&
-        Number(s.config.cornerRadius) === 28 &&
-        Number(s.config.refraction) === 0 &&
-        Number(s.config.chromAberration) === 0 &&
-        Number(s.config.distortion) === 0 &&
-        Number(s.config.shadowOpacity) === 0 &&
-        s.alphaMax > 0 &&
+        s.blurState === "on" &&
+        s.blurSupported === "true" &&
+        s.blurApplied === "true" &&
+        s.tintAlpha === "0.34" &&
+        s.opacityAttr === "50" &&
+        s.radius === "28px" &&
+        s.layerRadius === "28px" &&
+        s.layerHasGradient &&
+        s.layerHasShadow &&
         Math.abs(s.innerWidth - 760) <= 2 &&
         Math.abs(s.innerHeight - 560) <= 2,
-      "initial clear-glass overlay did not become ready from backdrop frames"
+      "initial overlay glass did not become ready with native blur on"
     );
     const timeOrigin = initial.timeOrigin;
     expect(initial.glassRootCount).toBe(1);
-    expect(initial.alphaMax).toBeGreaterThan(0);
+    expect(initial.canvasCount).toBe(0);
+    expect(initial.material === "blur" || initial.material === "acrylic").toBe(
+      true
+    );
     expect(initial.wordmarkText).toContain("Hyperly");
     expect(initial.wordmarkColor).toBe("rgb(255, 255, 255)");
     expect(initial.tabActiveBg).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    expect(await $("canvas.hyperly-glass-source").isExisting()).toBe(false);
 
     await openDashboardSettings();
     expect(
       await (await $('[data-testid="og-opacity"] [role="slider"]')).getAttribute(
         "aria-valuenow"
       )
-    ).toBe("80");
+    ).toBe("50");
     expect(
-      await (await $('[data-testid="og-blur"] [role="slider"]')).getAttribute(
-        "aria-valuenow"
-      )
-    ).toBe("20");
-    expect(
-      await (
-        await $('[data-testid="og-brightness"] [role="slider"]')
-      ).getAttribute("aria-valuenow")
-    ).toBe("0");
+      await (await $('[data-testid="og-blur"]')).getAttribute("data-state")
+    ).toBe("checked");
     expect(
       await (await $('[data-testid="og-shape-card"]')).getAttribute(
         "aria-pressed"
       )
     ).toBe("true");
+    expect(await (await $('[data-testid="og-brightness"]')).isExisting()).toBe(
+      false
+    );
     expect(await (await $("#liquid-glass-settings")).isExisting()).toBe(false);
     expect(await (await $("#theme [role='slider']")).isExisting()).toBe(false);
     await browser.execute(() => {
@@ -440,12 +414,12 @@ describe("Overlay clear-glass v2", () => {
     expect(panelText).toContain("Overlay Glass");
     expect(panelText).toContain("Opacity");
     expect(panelText).toContain("Blur");
-    expect(panelText).toContain("Brightness");
     expect(panelText).toContain("Reset");
+    expect(panelText).not.toContain("Brightness");
     expect(panelText).not.toContain("Window Transparency");
     await shot("dashboard-overlay-glass-settings");
 
-    // Opacity 0 => injected glass canvas is fully transparent; text remains.
+    // Opacity 0 => no tint alpha; foreground text remains.
     await setSliderByDomKeys("og-opacity", ["Home"], 0, 100, 0, async () => {
       const settings = await readOgSettings();
       return !!settings && Number(settings.opacity) === 0;
@@ -459,106 +433,82 @@ describe("Overlay clear-glass v2", () => {
       (s) =>
         s.overlayRoot &&
         s.glassReady &&
-        s.config !== null &&
-        Number(s.config.opacity) === 0 &&
-        s.alphaMax === 0,
-      "opacity 0 did not clear the injected glass canvas alpha"
+        s.tintAlpha === "0" &&
+        s.opacityAttr === "0" &&
+        s.canvasCount === 0,
+      "opacity 0 did not clear the glass tint alpha"
     );
-    expect(transparent.alphaMax).toBe(0);
+    expect(transparent.tintAlpha).toBe("0");
     expect(transparent.wordmarkText).toContain("Hyperly");
     expect(transparent.wordmarkColor).toBe("rgb(255, 255, 255)");
     expect(transparent.timeOrigin).toBe(timeOrigin);
     await shot("glass-opacity-zero");
 
-    // Reset restores the visible glass (alpha > 0) and defaults.
+    // Reset restores the default tint and blur setting.
     await openDashboardSettings();
     await (await $('[data-testid="og-reset"]')).click();
     await waitForOgSetting(
       (s) =>
-        Number(s.opacity) === 0.8 &&
-        Number(s.blur) === 0.2 &&
-        Number(s.brightness) === 0 &&
+        Number(s.opacity) === 0.5 &&
+        s.blur === true &&
         s.shape === "card",
       "og-reset did not restore defaults"
     );
-
-    // Blur slider updates data-config live on the glass layer.
-    await setSliderByDomKeys(
-      "og-blur",
-      Array(10).fill("ArrowRight"),
-      0,
-      100,
-      30,
-      async () => {
-        const settings = await readOgSettings();
-        return !!settings && Math.abs(Number(settings.blur) - 0.3) < 0.001;
-      }
+    await focusMainWindow();
+    await waitForGlassState(
+      (s) =>
+        s.tintAlpha === "0.34" && s.opacityAttr === "50" && s.blurState === "on",
+      "og-reset did not restore the default glass tint"
     );
+
+    // Blur switch toggles the native backdrop off and on.
+    await openDashboardSettings();
+    const blurSwitch = await $('[data-testid="og-blur"]');
+    await blurSwitch.click();
     await waitForOgSetting(
-      (s) => Math.abs(Number(s.blur) - 0.3) < 0.001,
-      "blur 0.3 did not persist"
+      (s) => s.blur === false,
+      "og-blur did not persist blur=false"
     );
     await focusMainWindow();
-    const blurred = await waitForGlassState(
+    const blurOff = await waitForGlassState(
       (s) =>
-        s.config !== null &&
-        Math.abs(Number(s.config.blurAmount) - 0.3) < 0.001 &&
-        s.alphaMax > 0,
-      "blur change did not update .hyperly-glass-layer data-config live"
+        s.blurState === "off" &&
+        s.blurApplied === "false" &&
+        s.tintAlpha === "0.34",
+      "blur off did not reach the overlay"
     );
-    expect(blurred.timeOrigin).toBe(timeOrigin);
+    expect(blurOff.blurApplied).toBe("false");
+    expect(blurOff.timeOrigin).toBe(timeOrigin);
 
-    // Brightness slider updates data-config live on the glass layer.
     await openDashboardSettings();
-    await setSliderByDomKeys(
-      "og-brightness",
-      Array(10).fill("ArrowLeft"),
-      -50,
-      50,
-      -10,
-      async () => {
-        const settings = await readOgSettings();
-        return !!settings && Math.abs(Number(settings.brightness) + 0.1) < 0.001;
-      }
-    );
+    await (await $('[data-testid="og-blur"]')).click();
     await waitForOgSetting(
-      (s) => Math.abs(Number(s.brightness) + 0.1) < 0.001,
-      "brightness -0.1 did not persist"
+      (s) => s.blur === true,
+      "og-blur did not persist blur=true"
     );
     await focusMainWindow();
-    const dimmed = await waitForGlassState(
+    const blurOn = await waitForGlassState(
       (s) =>
-        s.config !== null &&
-        Math.abs(Number(s.config.brightness) + 0.1) < 0.001 &&
-        s.alphaMax > 0,
-      "brightness change did not update .hyperly-glass-layer data-config live"
+        s.blurState === "on" &&
+        s.blurApplied === "true" &&
+        s.tintAlpha === "0.34",
+      "blur on did not reach the overlay"
     );
-    expect(dimmed.timeOrigin).toBe(timeOrigin);
-
-    await openDashboardSettings();
-    await (await $('[data-testid="og-reset"]')).click();
-    await waitForOgSetting(
-      (s) =>
-        Number(s.opacity) === 0.8 &&
-        Number(s.blur) === 0.2 &&
-        Number(s.brightness) === 0,
-      "final og-reset did not restore defaults"
-    );
+    expect(blurOn.blurApplied).toBe("true");
+    expect(blurOn.timeOrigin).toBe(timeOrigin);
   });
 
   it("switches Card and Pill shapes with window size, corner radius and screenshots", async () => {
     await resetOverlayGlassPrefs();
-    const card = await waitForGlassState(
+    const card = await waitForReadyMain(
       (s) =>
-        s.overlayRoot &&
         s.shape === "card" &&
-        s.glassReady &&
-        s.config !== null &&
-        Number(s.config.cornerRadius) === 28 &&
-        s.alphaMax > 0 &&
+        s.radius === "28px" &&
+        s.layerRadius === "28px" &&
+        s.tintAlpha === "0.34" &&
         Math.abs(s.innerWidth - 760) <= 2 &&
         Math.abs(s.innerHeight - 560) <= 2,
-      "Card shape did not size the overlay to 760x560 with cornerRadius 28"
+      "Card shape did not size the overlay to 760x560 with radius 28"
     );
     await shot("glass-card");
 
@@ -579,12 +529,13 @@ describe("Overlay clear-glass v2", () => {
         s.overlayRoot &&
         s.shape === "pill" &&
         s.glassReady &&
-        s.config !== null &&
-        Number(s.config.cornerRadius) === 36 &&
-        s.alphaMax > 0 &&
+        s.canvasCount === 0 &&
+        s.radius === "36px" &&
+        s.layerRadius === "36px" &&
+        s.tintAlpha === "0.34" &&
         Math.abs(s.innerWidth - 520) <= 2 &&
         Math.abs(s.innerHeight - 760) <= 2,
-      "Pill shape did not size the overlay to 520x760 with cornerRadius 36"
+      "Pill shape did not size the overlay to 520x760 with radius 36"
     );
     expect(pill.timeOrigin).toBe(card.timeOrigin);
     await shot("glass-pill");
@@ -592,7 +543,7 @@ describe("Overlay clear-glass v2", () => {
     await openDashboardSettings();
     await (await $('[data-testid="og-reset"]')).click();
     await waitForOgSetting(
-      (s) => s.shape === "card" && Number(s.opacity) === 0.8,
+      (s) => s.shape === "card" && Number(s.opacity) === 0.5,
       "og-reset did not restore Card shape"
     );
     await focusMainWindow();
@@ -601,8 +552,7 @@ describe("Overlay clear-glass v2", () => {
         s.overlayRoot &&
         s.shape === "card" &&
         s.glassReady &&
-        s.config !== null &&
-        Number(s.config.cornerRadius) === 28 &&
+        s.radius === "28px" &&
         Math.abs(s.innerWidth - 760) <= 2 &&
         Math.abs(s.innerHeight - 560) <= 2,
       "Card shape did not return after og-reset"
@@ -612,8 +562,8 @@ describe("Overlay clear-glass v2", () => {
 
   it("mounts the same ready glass layer in the history and library wings", async () => {
     await resetOverlayGlassPrefs();
-    await waitForGlassState(
-      (s) => s.overlayRoot && s.glassReady && s.alphaMax > 0,
+    await waitForReadyMain(
+      (s) => s.blurApplied === "true" && s.tintAlpha === "0.34",
       "main overlay glass did not settle before opening wings"
     );
 
@@ -624,18 +574,21 @@ describe("Overlay clear-glass v2", () => {
         s.wingShell &&
         s.wingBubble &&
         s.glassRootCount === 1 &&
+        s.layerCount === 1 &&
+        s.canvasCount === 0 &&
         s.glassReady &&
-        s.layerVisibility === "visible" &&
-        s.canvasCount >= 1 &&
-        s.config !== null &&
-        Number(s.config.cornerRadius) === 22 &&
-        Number(s.config.opacity) === 0.8 &&
-        s.alphaMax > 0,
-      "history wing glass layer did not become ready from backdrop frames",
+        s.blurSupported !== "" &&
+        s.blurApplied === "true" &&
+        s.blurState === "on" &&
+        s.radius === "22px" &&
+        s.layerRadius === "22px" &&
+        s.tintAlpha === "0.34" &&
+        s.layerHasGradient,
+      "history wing glass layer did not become ready",
       30_000
     );
     expect(history.wingBubble).toBe(true);
-    expect(history.alphaMax).toBeGreaterThan(0);
+    expect(history.canvasCount).toBe(0);
     await shot("glass-wing");
     await (await $(".hyperly-wing-close")).click();
     await focusMainWindow();
@@ -647,18 +600,21 @@ describe("Overlay clear-glass v2", () => {
         s.wingShell &&
         s.wingBubble &&
         s.glassRootCount === 1 &&
+        s.layerCount === 1 &&
+        s.canvasCount === 0 &&
         s.glassReady &&
-        s.layerVisibility === "visible" &&
-        s.canvasCount >= 1 &&
-        s.config !== null &&
-        Number(s.config.cornerRadius) === 22 &&
-        Number(s.config.opacity) === 0.8 &&
-        s.alphaMax > 0,
-      "library wing glass layer did not become ready from backdrop frames",
+        s.blurSupported !== "" &&
+        s.blurApplied === "true" &&
+        s.blurState === "on" &&
+        s.radius === "22px" &&
+        s.layerRadius === "22px" &&
+        s.tintAlpha === "0.34" &&
+        s.layerHasGradient,
+      "library wing glass layer did not become ready",
       30_000
     );
     expect(library.wingBubble).toBe(true);
-    expect(library.alphaMax).toBeGreaterThan(0);
+    expect(library.canvasCount).toBe(0);
     await shot("glass-wing-library");
     await (await $(".hyperly-wing-close")).click();
     await focusMainWindow();

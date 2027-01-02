@@ -17,7 +17,7 @@ export const AecToggle = () => {
         description="When enabled and a Listen reference is available, microphone audio is routed through the bundled AEC processor. Missing reference or processing failures fall back to the original microphone stream; processing does not guarantee echo removal."
       />
 
-      <div className="flex items-center justify-between rounded-md border border-input/50 p-4">
+      <div className="glass-panel flex items-center justify-between p-4">
         <div className="space-y-1">
           <Label htmlFor="aec-enabled" className="text-sm font-medium">
             Enable AEC

@@ -30,8 +30,8 @@ export const ScreenshotConfigs = ({
     ...(screenshotConfiguration.ocr ?? {}),
   };
   return (
-    <div id="screenshot" className="space-y-3">
-      <div className="space-y-3">
+    <div id="screenshot" className="glass-panel space-y-4 p-5">
+      <div className="space-y-4">
         {/* Screenshot Capture Mode: Selection and Screenshot */}
         <div className="space-y-2">
           <div className="flex flex-col">
@@ -132,7 +132,7 @@ export const ScreenshotConfigs = ({
       </div>
 
       {/* Screen OCR Settings: capture method + processing mode */}
-      <div className="space-y-3 pt-2 border-t border-input/40">
+      <div className="space-y-4 border-t border-[var(--glass-border)] pt-4">
         <div className="flex items-center gap-2">
           <ScanTextIcon className="size-4" />
           <Header

@@ -19,7 +19,7 @@ const Settings = () => {
       {/* Theme */}
       <Theme />
 
-      {/* Liquid Glass material and optics */}
+      {/* Overlay glass tint and native blur */}
       <LiquidGlassSettings />
 
       {/* App Icon Toggle */}

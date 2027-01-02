@@ -46,7 +46,7 @@ export const DeadLetterAudio = () => {
         isMainTitle
       />
 
-      <div className="space-y-3 rounded-md border border-input/50 p-4">
+      <div className="glass-panel space-y-3 p-4">
         <p className="text-xs text-muted-foreground">
           Clearing permanently removes all stored dead-letter audio from this
           device. Chat history, transcripts, and settings are not affected.

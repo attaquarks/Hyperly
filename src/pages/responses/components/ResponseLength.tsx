@@ -20,7 +20,7 @@ export const ResponseLength = () => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="glass-panel space-y-4 p-5">
       <Header
         title="Response Length"
         description="Control how detailed the AI responses should be. Changes apply to all new conversations and will influence how the AI structures responses"
@@ -31,10 +31,8 @@ export const ResponseLength = () => {
         {RESPONSE_LENGTHS.map((length) => (
           <Card
             key={length.id}
-            className={`relative p-4 border lg:border-2 shadow-none cursor-pointer transition-all ${
-              selectedLength === length.id
-                ? "border-primary"
-                : "border-border hover:border-primary/50"
+            className={`glass-card-interactive relative p-4 cursor-pointer ${
+              selectedLength === length.id ? "border-primary/70" : ""
             }`}
             onClick={() => handleLengthChange(length.id)}
           >
