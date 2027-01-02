@@ -14,7 +14,7 @@ const badgeVariants = cva(
         secondary:
           "glass-control-soft border-[var(--glass-border)] text-secondary-foreground [a&]:hover:border-[var(--glass-border-strong)]",
         destructive:
-          "border-transparent bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
+          "border-transparent bg-[var(--destructive-solid)] text-white [a&]:hover:bg-[var(--destructive-solid)]/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
         outline:
           "glass-control-soft text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
       },
